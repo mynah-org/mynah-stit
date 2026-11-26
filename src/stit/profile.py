@@ -8,7 +8,8 @@ from __future__ import annotations
 import time
 from collections import defaultdict
 
-from . import __version__, manifest as mf
+from . import __version__
+from . import manifest as mf
 from .cache import Cache
 from .integrity import info_findings, measure_rows, row_findings, summary_counts
 from .stats import describe, robust_outliers, share
@@ -85,7 +86,8 @@ def statistical_findings(groups: dict, level_key: str) -> list:
 
 def run(manifest: str, valid: str | None = None, rule: mf.GroupRule | None = None, per_group: int | None = None,
         limit: int | None = None, workers: int = 1, cache: str | None = None, analyze: bool = True,
-        require_alignment: bool = False, expect_sr: set | None = None, keep_rows: bool = True) -> dict:
+        require_alignment: bool = False, expect_sr: set | None = None, keep_rows: bool = True,
+        latents_rate: float | None = None, latents_key: str = "latents", latents_axis: int = 0) -> dict:
     """Profile one manifest (and optionally its validation manifest): the report dict (JSON-serialisable)."""
     t0 = time.time()
     rule = rule or mf.GroupRule()
@@ -94,7 +96,8 @@ def run(manifest: str, valid: str | None = None, rule: mf.GroupRule | None = Non
     findings = list(schema) + mf.duplicates(rows)
     sel = mf.unique(mf.select(rows, per_group))
     ch = Cache(cache)
-    facts = measure_rows(sel, analyze=analyze, workers=workers, cache=ch)
+    facts = measure_rows(sel, analyze=analyze, workers=workers, cache=ch, latents_rate=latents_rate,
+                         latents_key=latents_key, latents_axis=latents_axis)
     ch.save()
     findings += row_findings(facts, require_alignment=require_alignment, expect_sr=expect_sr)
     counts = summary_counts(facts)
@@ -107,6 +110,8 @@ def run(manifest: str, valid: str | None = None, rule: mf.GroupRule | None = Non
            "lines": total, "unique_rows": len(mf.unique(rows)), "measured_rows": len(sel),
            "sampling": ("all unique rows" if per_group is None and limit is None else
                         f"first {per_group} lines per language" if per_group else f"first {limit} lines"),
+           "latents_check": ({"frame_rate": latents_rate, "key": latents_key, "axis": latents_axis}
+                             if latents_rate else None),
            "counts": counts, "by_lang": by_lang, "by_corpus": by_corpus, "by_lang_corpus": by_lc}
     if valid:
         vrows, vschema = mf.load(valid, rule)

@@ -20,6 +20,9 @@ Schema ``stit.telemetry/1``, one JSON object per line:
 The reader checks exposure against the intended shares (a language never consumed: FAIL; below half its share:
 HOLD; untagged samples: FAIL) and flags an EOS-probe AUC that fell more than ``auc_drop`` below its best (WARNING).
 These are training-health signals; they do not certify the final model (that is the post-training gate's job).
+The teacher-forced EOS probe in particular is a DIAGNOSTIC of the supervision, not a predictor: checkpoints that
+never stopped in free-running generation had the same probe AUC and recall as checkpoints that stopped correctly
+(docs/failure-modes.md section 7). A drop flags broken supervision; a good value proves nothing about generation.
 """
 from __future__ import annotations
 

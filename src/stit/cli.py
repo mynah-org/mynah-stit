@@ -1,7 +1,10 @@
-"""Command line: ``stit profile | validate | compare | gate | phonemes | telemetry | profiles``.
+"""Command line of stit, the Speech Training Integrity Toolkit (read-only on datasets, CPU only).
 
-Exit codes: 0 = PASS or WARNING, 2 = HOLD (a person must decide), 1 = FAIL or NOT_MEASURED, 3 = usage error.
-Every command is read-only on the dataset; outputs go only where --out / --cache point.
+Exit codes (every command):
+  0  PASS or WARNING (WARNING: read the findings, training may proceed)
+  1  FAIL or NOT_MEASURED (hard integrity violation, failed gate, changed lock, metric without data)
+  2  HOLD (a statistical deviation large enough that a person must decide before training or promotion)
+  3  usage or input error (bad arguments, unreadable input file)
 """
 from __future__ import annotations
 
@@ -12,8 +15,14 @@ from pathlib import Path
 
 from . import __version__
 from .manifest import GroupRule
-from .report import text, write_json
+from .report import KIND_TEXT, header, render, write_json
 from .verdict import EXIT_CODES
+
+EPILOG = """exit codes: 0 PASS/WARNING, 1 FAIL/NOT_MEASURED, 2 HOLD, 3 usage error.
+Silence and speech boundaries are energy estimates, not listening checks.
+Every command is read-only on the data; files are written only where --out / --out-dir / --cache point."""
+
+NOT_PARAMS = {"cmd", "out", "format", "quiet", "workers", "cache", "out_dir", "force"}
 
 
 def _rule(a) -> GroupRule:
@@ -34,89 +43,172 @@ def _shares(s: str | None) -> dict | None:
 def _grouping(p: argparse.ArgumentParser) -> None:
     g = p.add_argument_group("grouping (language / corpus of a row)")
     g.add_argument("--lang-field", default="lang,language", help="row fields holding the language (comma list)")
-    g.add_argument("--corpus-field", default="corpus,source", help="row fields holding the corpus")
+    g.add_argument("--corpus-field", default="corpus,source", help="row fields holding the corpus (comma list)")
     g.add_argument("--lang-regex", action="append", help="regex on the path, group 1 = language (repeatable)")
     g.add_argument("--corpus-regex", action="append", help="regex on the path, group 1 = corpus (repeatable)")
     g.add_argument("--lang-map", action="append", help="rename a language: FROM=TO (repeatable)")
 
 
-def _emit(rep: dict, a) -> int:
-    write_json(rep, getattr(a, "out", None))
-    if not getattr(a, "quiet", False):
-        print(text(rep))
-    return EXIT_CODES.get(rep["verdict"], 1)
+def _output(p: argparse.ArgumentParser, out_help: str = "write the JSON report here") -> None:
+    g = p.add_argument_group("output")
+    g.add_argument("--out", help=out_help)
+    g.add_argument("--format", choices=["text", "json", "md"], default="text",
+                   help="what is printed on stdout (default text; the --out file is always JSON)")
+    g.add_argument("--quiet", action="store_true", help="print nothing on stdout (exit code only)")
 
 
-def main(argv=None) -> int:
-    ap = argparse.ArgumentParser(prog="stit", description="Speech Training Integrity Toolkit (read-only, CPU)")
+class _Parser(argparse.ArgumentParser):
+    """argparse exits 2 on usage errors; 2 means HOLD here, so usage errors exit 3."""
+
+    def error(self, message):
+        self.print_usage(sys.stderr)
+        raise _UsageError(f"{self.prog}: error: {message}")
+
+
+class _UsageError(Exception):
+    pass
+
+
+def _sub(sub, name: str, help: str) -> argparse.ArgumentParser:
+    return sub.add_parser(name, help=help, description=help, epilog=EPILOG,
+                          formatter_class=argparse.RawDescriptionHelpFormatter)
+
+
+def build_parser() -> argparse.ArgumentParser:
+    ap = _Parser(prog="stit", description="Speech Training Integrity Toolkit: profile, validate, "
+                                 "lock and gate speech training data (read-only, CPU).", epilog=EPILOG,
+                                 formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--version", action="version", version=f"stit {__version__}")
-    sub = ap.add_subparsers(dest="cmd", required=True)
+    sub = ap.add_subparsers(dest="cmd", required=True, metavar="COMMAND")
 
-    p = sub.add_parser("profile", help="model-agnostic integrity + audio + alignment profile of a manifest")
+    p = _sub(sub, "profile", "model-agnostic integrity, audio and alignment profile of a manifest")
     p.add_argument("manifest")
     p.add_argument("--valid", help="validation manifest (integrity + train/valid overlap)")
     p.add_argument("--per-lang", type=int, help="measure only the first N lines per language")
     p.add_argument("--limit", type=int, help="read only the first N manifest lines")
-    p.add_argument("--workers", type=int, default=1)
-    p.add_argument("--cache", help="cache file for per-file measurements (path+mtime+size keyed)")
+    p.add_argument("--workers", type=int, default=1, help="processes for file reads (does not change results)")
+    p.add_argument("--cache", help="cache file for per-file measurements (keyed by path, mtime, size, parameters)")
     p.add_argument("--no-audio", action="store_true", help="headers only: no level / silence measurement")
     p.add_argument("--require-alignment", action="store_true", help="unaligned rows are FAIL")
     p.add_argument("--expect-sr", help="comma list of expected sample rates")
+    p.add_argument("--latents-frame-rate", type=float,
+                   help="check latents frame counts: frames per second (12.5 for Pocket TTS / Mimi)")
+    p.add_argument("--latents-key", default="latents", help="tensor name in the safetensors file")
+    p.add_argument("--latents-axis", type=int, default=0, help="frame axis of the latents tensor")
     p.add_argument("--no-rows", action="store_true", help="do not store per-row metrics (needed by compare)")
-    p.add_argument("--out")
-    p.add_argument("--quiet", action="store_true")
+    _output(p)
     _grouping(p)
 
-    v = sub.add_parser("validate", help="validate against a model profile's training contract")
+    v = _sub(sub, "validate", "validate against a model profile's training contract")
     v.add_argument("manifest")
-    v.add_argument("--profile", default="pocket_tts_phonemic")
-    v.add_argument("--valid")
+    v.add_argument("--profile", default="pocket_tts_phonemic", help="see `stit profiles`")
+    v.add_argument("--valid", help="validation manifest")
     v.add_argument("--per-lang", type=int, help="first N aligned lines per language, manifest order")
     v.add_argument("--langs", help="comma list of languages to check")
-    v.add_argument("--limit", type=int)
+    v.add_argument("--limit", type=int, help="read only the first N manifest lines")
     v.add_argument("--seed", type=int, default=0, help="seed of the prompt-cut draw (trainer RNG replica)")
     v.add_argument("--expect-shares", help="intended line share per language: JSON file or en=0.5,sw=0.5")
-    v.add_argument("--workers", type=int, default=1)
-    v.add_argument("--cache")
-    v.add_argument("--out")
-    v.add_argument("--quiet", action="store_true")
+    v.add_argument("--workers", type=int, default=1, help="processes for file reads (does not change results)")
+    v.add_argument("--cache", help="cache file for per-file integrity facts")
+    _output(v)
     _grouping(v)
 
-    c = sub.add_parser("compare", help="distribution shift between two profile reports")
-    c.add_argument("a")
-    c.add_argument("b")
+    c = _sub(sub, "compare", "distribution shift between two profile reports")
+    c.add_argument("a", help="profile report JSON (reference)")
+    c.add_argument("b", help="profile report JSON (new)")
     c.add_argument("--by", default="lang", choices=["lang", "corpus"])
-    c.add_argument("--out")
-    c.add_argument("--quiet", action="store_true")
+    _output(c)
 
-    g = sub.add_parser("gate", help="promotion gate of a candidate's metric JSON (baseline optional)")
-    g.add_argument("--spec", required=True)
-    g.add_argument("--candidate", required=True)
-    g.add_argument("--baseline")
+    g = _sub(sub, "gate", "promotion gate of a candidate's metric JSON (baseline optional)")
+    g.add_argument("--spec", required=True, help="gate spec JSON (see examples/gates_pocket_native.json)")
+    g.add_argument("--candidate", required=True, help="metric JSON of the candidate checkpoint")
+    g.add_argument("--baseline", help="metric JSON of the baseline checkpoint (relative gates)")
     g.add_argument("--level", default="full", choices=["light", "full"])
-    g.add_argument("--out")
-    g.add_argument("--quiet", action="store_true")
+    _output(g)
 
-    ph = sub.add_parser("phonemes", help="phoneme inventory / coverage / exposure of an IPA manifest")
+    ph = _sub(sub, "phonemes", "phoneme inventory / coverage / exposure of an IPA manifest")
     ph.add_argument("manifest")
     ph.add_argument("--reference", help="JSON {lang: [phones]}")
-    ph.add_argument("--consumed", help="JSON {lang: samples} or a stit telemetry file")
+    ph.add_argument("--consumed", help="JSON {lang: samples} or a stit telemetry .jsonl file")
     ph.add_argument("--pairs", help="JSON [[ipa a, ipa b], ...] contrast pairs that must stay distinct")
     ph.add_argument("--min-utts", type=int, default=20)
-    ph.add_argument("--out")
-    ph.add_argument("--quiet", action="store_true")
+    _output(ph)
     _grouping(ph)
 
-    t = sub.add_parser("telemetry", help="read a stit.telemetry/1 JSONL file")
+    t = _sub(sub, "telemetry", "read a stit.telemetry/1 JSONL file")
     t.add_argument("file")
-    t.add_argument("--expect-shares")
+    t.add_argument("--expect-shares", help="intended consumed share per language: JSON file or en=0.5,sw=0.5")
     t.add_argument("--auc-drop", type=float, default=0.05)
-    t.add_argument("--out")
-    t.add_argument("--quiet", action="store_true")
+    _output(t)
 
-    sub.add_parser("profiles", help="list the model profiles")
+    lk = _sub(sub, "lock", "write a sha256 lock of manifests (and optionally the files they reference)")
+    lk.add_argument("manifests", nargs="+")
+    lk.add_argument("--assets", default="none", choices=["none", "stat", "sha256"],
+                    help="referenced audio / latents: not recorded, sizes, or sha256 (reads every byte)")
+    lk.add_argument("--out", required=True, help="lock file to write (refuses to overwrite unless --force)")
+    lk.add_argument("--force", action="store_true", help="overwrite an existing lock file")
+    lk.add_argument("--quiet", action="store_true")
 
-    a = ap.parse_args(argv)
+    vf = _sub(sub, "verify", "re-check a lock written by `stit lock` (exit 1 on any change)")
+    vf.add_argument("lock")
+    _output(vf)
+
+    ex = _sub(sub, "export-worst", "worst N rows per check and language, for listening (Pocket TTS profile)")
+    ex.add_argument("manifest")
+    ex.add_argument("--out-dir", required=True, help="new directory for worst.json (and clips/ with --clips)")
+    ex.add_argument("--n", type=int, default=10, help="rows per check and language")
+    ex.add_argument("--per-lang", type=int, help="first N aligned lines per language, manifest order")
+    ex.add_argument("--langs", help="comma list of languages")
+    ex.add_argument("--limit", type=int, help="read only the first N manifest lines")
+    ex.add_argument("--seed", type=int, default=0, help="seed of the prompt-cut draw")
+    ex.add_argument("--proposal", help="a `stit eos-fix` proposal JSON: also export its largest shifts")
+    ex.add_argument("--clips", action="store_true",
+                    help="also write short WAV clips (on the data host only; never commit them)")
+    ex.add_argument("--workers", type=int, default=1, help="processes for file reads (does not change results)")
+    _output(ex, "also write the report here (OUT_DIR/worst.json is always written)")
+    _grouping(ex)
+
+    ef = _sub(sub, "eos-fix", "propose corrected EOS target ends (Pocket TTS; read-only, never edits a manifest)")
+    ef.add_argument("manifest")
+    ef.add_argument("--limit", type=int, help="read only the first N manifest lines")
+    ef.add_argument("--floor-db", type=float, default=45.0, help="speech floor below the row's loudest frame")
+    ef.add_argument("--safety", type=float, default=0.15, help="seconds kept after the estimated speech end")
+    ef.add_argument("--min-shift", type=float, default=0.2, help="smallest correction proposed (seconds)")
+    ef.add_argument("--word-margin-db", type=float, default=30.0,
+                    help="the removed span must stay this far below the last word's peak")
+    ef.add_argument("--workers", type=int, default=1, help="processes for file reads (does not change results)")
+    _output(ef, "write the proposal JSON here")
+    _grouping(ef)
+
+    sub.add_parser("profiles", help="list the model profiles and the rules they encode")
+    return ap
+
+
+def _inputs(a) -> list:
+    keys = ("manifest", "valid", "a", "b", "spec", "candidate", "baseline", "reference", "pairs", "consumed", "file",
+            "lock", "proposal")
+    out = [getattr(a, k) for k in keys if getattr(a, k, None)]
+    s = getattr(a, "expect_shares", None)
+    if s and Path(s).exists():
+        out.append(s)
+    return out
+
+
+def _emit(rep: dict, a, profile=None) -> int:
+    params = {k: v for k, v in vars(a).items() if k not in NOT_PARAMS}
+    rep["header"] = header(a.cmd, params, _inputs(a), profile)
+    write_json(rep, getattr(a, "out", None))
+    if not getattr(a, "quiet", False):
+        print(render(rep, getattr(a, "format", "text")))
+    return EXIT_CODES.get(rep["verdict"], 1)
+
+
+def main(argv=None) -> int:
+    try:
+        a = build_parser().parse_args(argv)
+    except _UsageError as e:
+        print(e, file=sys.stderr)
+        return 3
     try:
         return _run(a)
     except (OSError, ValueError, KeyError) as e:
@@ -125,10 +217,14 @@ def main(argv=None) -> int:
 
 
 def _run(a) -> int:
+    from .export import text_lines as export_text
+    from .profiles.pocket_eos_fix import text_lines as eosfix_text
+    KIND_TEXT.setdefault("eos_fix", eosfix_text)
+    KIND_TEXT.setdefault("export_worst", export_text)
     if a.cmd == "profiles":
         from .profiles import REGISTRY
         for name, p in REGISTRY.items():
-            print(f"{name}: {p.description}")
+            print(f"{name} (version {p.version}): {p.description}")
             for r in p.requirements:
                 print(f"  - {r}")
         return 0
@@ -137,15 +233,16 @@ def _run(a) -> int:
         rep = run(a.manifest, valid=a.valid, rule=_rule(a), per_group=a.per_lang, limit=a.limit, workers=a.workers,
                   cache=a.cache, analyze=not a.no_audio, require_alignment=a.require_alignment,
                   expect_sr={int(x) for x in a.expect_sr.split(",")} if a.expect_sr else None,
-                  keep_rows=not a.no_rows)
+                  keep_rows=not a.no_rows, latents_rate=a.latents_frame_rate, latents_key=a.latents_key,
+                  latents_axis=a.latents_axis)
         return _emit(rep, a)
     if a.cmd == "validate":
         from .profiles import get
-        rep = get(a.profile).validate(a.manifest, valid=a.valid, rule=_rule(a), per_lang=a.per_lang,
-                                      langs=set(a.langs.split(",")) if a.langs else None, seed=a.seed,
-                                      workers=a.workers, expect_shares=_shares(a.expect_shares), limit=a.limit,
-                                      cache=a.cache)
-        return _emit(rep, a)
+        prof = get(a.profile)
+        rep = prof.validate(a.manifest, valid=a.valid, rule=_rule(a), per_lang=a.per_lang,
+                            langs=set(a.langs.split(",")) if a.langs else None, seed=a.seed,
+                            workers=a.workers, expect_shares=_shares(a.expect_shares), limit=a.limit, cache=a.cache)
+        return _emit(rep, a, prof)
     if a.cmd == "compare":
         from .compare import compare_profiles
         rep = compare_profiles(json.loads(Path(a.a).read_text()), json.loads(Path(a.b).read_text()), a.by)
@@ -183,6 +280,36 @@ def _run(a) -> int:
         rep = summarize(ev, _shares(a.expect_shares), auc_drop=a.auc_drop, bad_lines=bad)
         rep["manifest"] = a.file
         return _emit(rep, a)
+    if a.cmd == "lock":
+        from .lock import make
+        if Path(a.out).exists() and not a.force:
+            raise ValueError(f"{a.out} exists; pass --force to replace it")
+        lk = make(a.manifests, a.assets)
+        Path(a.out).parent.mkdir(parents=True, exist_ok=True)
+        Path(a.out).write_text(json.dumps(lk, indent=1, sort_keys=True, ensure_ascii=False) + "\n", encoding="utf-8")
+        if not a.quiet:
+            n = sum(len(m.get("assets") or {}) for m in lk["manifests"])
+            print(f"stit lock: {len(lk['manifests'])} manifests, {n} referenced files ({a.assets}) -> {a.out}")
+        return 0
+    if a.cmd == "verify":
+        from .lock import verify
+        return _emit(verify(json.loads(Path(a.lock).read_text(encoding="utf-8")), a.lock), a)
+    if a.cmd == "export-worst":
+        from .export import export_worst
+        rep = export_worst(a.manifest, a.out_dir, n=a.n, rule=_rule(a), per_lang=a.per_lang,
+                           langs=set(a.langs.split(",")) if a.langs else None, seed=a.seed, limit=a.limit,
+                           workers=a.workers, proposal=a.proposal, clips=a.clips)
+        code = _emit(rep, a)
+        write_json(rep, str(Path(a.out_dir) / "worst.json"))
+        return code
+    if a.cmd == "eos-fix":
+        from .profiles import get
+        from .profiles.pocket_eos_fix import propose
+        if a.out and Path(a.out).resolve() == Path(a.manifest).resolve():
+            raise ValueError("--out must not be the manifest: stit never modifies a manifest")
+        rep = propose(a.manifest, rule=_rule(a), limit=a.limit, workers=a.workers, floor_db=a.floor_db,
+                      safety=a.safety, min_shift=a.min_shift, word_margin_db=a.word_margin_db)
+        return _emit(rep, a, get("pocket_tts_phonemic"))
     return 3
 
 

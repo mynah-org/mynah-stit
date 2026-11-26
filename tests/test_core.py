@@ -3,14 +3,16 @@ import os
 
 import numpy as np
 import pytest
-from conftest import tone_wav, words_for, write_manifest
+from conftest import tone_wav, write_manifest
 
-from stit import alignment, audio, manifest as mf
+from stit import alignment, audio
+from stit import manifest as mf
 from stit.cli import main
 from stit.compare import compare_rows
 from stit.gate import evaluate
 from stit.integrity import measure_row
-from stit.phonemes import phones, report as phon_report
+from stit.phonemes import phones
+from stit.phonemes import report as phon_report
 from stit.profile import run
 from stit.stats import ks_statistic, psi, robust_outliers
 from stit.telemetry import event, pr_auc, read, roc_auc, summarize

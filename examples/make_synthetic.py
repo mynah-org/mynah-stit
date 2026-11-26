@@ -10,6 +10,7 @@ and a validation file that repeats one training row (train / valid overlap). EXT
 silence to every file, to try `stit compare` on two versions of the same data.
 """
 import json
+import struct
 import sys
 from pathlib import Path
 
@@ -31,6 +32,13 @@ def tone(path, seconds):
     sf.write(str(path), x, SR)
 
 
+def safetensors(path, frames, dim=32):
+    """A minimal valid safetensors file holding zeros of shape [frames, dim] (float32), written with the stdlib."""
+    n = frames * dim * 4
+    h = json.dumps({"latents": {"dtype": "F32", "shape": [frames, dim], "data_offsets": [0, n]}}).encode()
+    Path(path).write_bytes(struct.pack("<Q", len(h)) + h + bytes(n))
+
+
 def words(shift=0.0):
     w = [{"word": WORDS[i], "start": a, "end": b} for i, (a, b) in enumerate(ISLANDS)]
     w[-1]["end"] = round(w[-1]["end"] + shift, 3)
@@ -50,7 +58,7 @@ def main(out: str, tail: float = 0.0) -> None:
         rows.append({"path": f"audio/bb_{i}.wav", "duration": 6.0 + tail, "transcript": TEXT, "words": words(0.5),
                      "lang": "bb", "corpus": "clips"})
     for i in range(3):
-        (root / "latents" / f"cc_{i}.safetensors").write_bytes(b"placeholder")
+        safetensors(root / "latents" / f"cc_{i}.safetensors", 54)          # 4.3 s x 12.5 frames/s
         rows.append({"path": f"audio/cc_{i}.wav", "duration": 4.3, "transcript": TEXT, "words": words(),
                      "latents_file": f"latents/cc_{i}.safetensors", "lang": "cc", "corpus": "books"})
     with open(root / "train.jsonl", "w", encoding="utf-8") as f:

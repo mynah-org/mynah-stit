@@ -1,0 +1,185 @@
+"""Latents integrity, lock / verify, export-worst, the EOS correction proposal and byte-identical reports."""
+import json
+import struct
+
+import numpy as np
+import pytest
+from conftest import tone_wav, write_manifest
+
+from stit import latents
+from stit.cache import Cache
+from stit.cli import main
+from stit.profiles.pocket_eos_fix import decide, end_class, last_spoken, propose
+
+
+def write_safetensors(path, shape, dtype="F32", key="latents", truncate=0):
+    n = int(np.prod(shape)) * 4
+    h = json.dumps({key: {"dtype": dtype, "shape": list(shape), "data_offsets": [0, n]}}).encode()
+    path.write_bytes(struct.pack("<Q", len(h)) + h + b"\0" * (n - truncate))
+    return str(path)
+
+
+# --- latents -------------------------------------------------------------------------------------------------------
+def test_latents_header_and_frames(tmp_path):
+    ok = write_safetensors(tmp_path / "a.safetensors", (54, 32))          # 4.3 s x 12.5 = 53.75
+    r = latents.check(ok, 4.3, 12.5)
+    assert r["frames"] == 54 and "problem" not in r
+    assert latents.check(write_safetensors(tmp_path / "b.safetensors", (75, 32)), 4.3, 12.5)["problem"] == \
+        "frame_mismatch"
+    assert latents.check(write_safetensors(tmp_path / "c.safetensors", (54, 32), truncate=8), 4.3, 12.5)[
+        "problem"] == "truncated"
+    assert latents.check(write_safetensors(tmp_path / "d.safetensors", (54, 32), key="x"), 4.3, 12.5)["problem"] == \
+        "key_missing"
+    (tmp_path / "e.safetensors").write_bytes(b"placeholder")
+    assert latents.check(str(tmp_path / "e.safetensors"), 4.3, 12.5)["problem"] == "unreadable"
+    assert latents.check(str(tmp_path / "nope.safetensors"), 4.3, 12.5)["problem"] == "missing"
+
+
+def test_latents_findings_in_validate(data, tmp_path):
+    root, rows = data
+    (tmp_path / "lat").mkdir()
+    rows = [dict(r) for r in rows[:6]]
+    rows[0]["latents_file"] = write_safetensors(tmp_path / "lat" / "0.safetensors", (54, 32))
+    rows[1]["latents_file"] = write_safetensors(tmp_path / "lat" / "1.safetensors", (20, 32))   # wrong utterance
+    rows[2]["latents_file"] = str(tmp_path / "lat" / "2.safetensors")
+    (tmp_path / "lat" / "2.safetensors").write_bytes(b"\xff" * 4)                               # unreadable
+    m = write_manifest(tmp_path / "lat.jsonl", rows)
+    out = tmp_path / "v.json"
+    assert main(["validate", m, "--out", str(out), "--quiet"]) == 1
+    rep = json.loads(out.read_text())
+    checks = {f["check"] for f in rep["findings"] if f["level"] == "FAIL"}
+    assert {"integrity.latents_frames", "integrity.latents_unreadable"} <= checks
+    assert rep["integrity_counts"]["latents_checked"] == 3 and rep["integrity_counts"]["latents_bad"] == 2
+
+
+# --- EOS target correction proposal: the fixtures of the source tool's tests --------------------------------------
+def test_eos_fix_decide_late_end_is_corrected():
+    db = [-10.0] * 150 + [-80.0] * 150          # speech to 1.5 s, silence after; last word aligned 1.0-2.6 s
+    r = decide(db, 1.0, 2.6, 3.0, 45, 0.15, 0.2, 30)
+    assert r["modify"] and r["est"] == 1.5 and r["new_end"] == 1.65 and abs(r["shift"] - 0.95) < 1e-9
+
+
+def test_eos_fix_decide_keeps_good_and_weak_endings():
+    db = [-10.0] * 150 + [-80.0] * 150
+    assert not decide(db, 1.0, 1.7, 3.0, 45, 0.15, 0.2, 30)["modify"]          # shift < 0.2 s: aligned_end_ok
+    weak = [-10.0] * 150 + [-38.0] * 40 + [-80.0] * 110                        # a weak fricative tail to 1.9 s
+    r = decide(weak, 1.0, 2.6, 3.0, 45, 0.15, 0.2, 30)
+    assert r["est"] == 1.9 and r["new_end"] == 2.05 and r["modify"]           # the tail is kept (+0.15 s)
+    quiet_rel_row = [-10.0] * 100 + [-50.0] * 60 + [-75.0] * 140              # last word itself 35-50 dB down
+    r2 = decide(quiet_rel_row, 1.0, 2.6, 3.0, 45, 0.15, 0.2, 30)
+    assert r2["reason"] in ("no_speech_found", "removed_part_not_quiet")      # never cut a quiet last word
+    assert not r2["modify"]
+
+
+def test_eos_fix_helpers():
+    assert end_class("kʰ") == "aspirated" and end_class("ɡas") == "fricative" and end_class("tak") == "stop"
+    assert end_class("mama") == "other"
+    i, w = last_spoken([{"word": "a", "start": 0, "end": 1}, {"word": "»", "start": None, "end": None}])
+    assert i == 0 and w["word"] == "a"
+    assert last_spoken([{"word": "a", "start": 0, "end": 1}, {"word": "1943", "start": None, "end": None}]) == \
+        (None, None)
+
+
+def test_eos_fix_proposal_end_to_end_is_read_only(data, tmp_path):
+    root, rows = data
+    rows = [dict(r) for r in rows]
+    rows[0]["words"] = rows[0]["words"][:-1] + [{"word": "1943", "start": None, "end": None}]
+    m = write_manifest(tmp_path / "m.jsonl", rows + rows[:2])                  # repeats: first occurrence only
+    before = (tmp_path / "m.jsonl").read_bytes()
+    rep = propose(m)
+    assert rep["unique_rows"] == 12 and (tmp_path / "m.jsonl").read_bytes() == before
+    s = rep["summary"]
+    assert s["aa"]["last_word_unaligned"] == 1 and s["aa"].get("late_aligned_end", 0) == 0
+    assert s["bb"]["late_aligned_end"] == 6                                     # +0.5 s late aligner, silence after
+    r = next(v for v in rep["rows"].values() if v["lang"] == "bb")
+    assert r["modify"] and abs(r["shift"] - 0.35) < 0.02                         # 4.5 -> est 4.0 + 0.15
+    assert main(["eos-fix", m, "--out", m, "--quiet"]) == 3                      # never writes over the manifest
+
+
+# --- lock / verify -------------------------------------------------------------------------------------------------
+@pytest.mark.parametrize("mode", ["none", "stat", "sha256"])
+def test_lock_verify_round_trip(data, tmp_path, mode):
+    root, rows = data
+    m = write_manifest(tmp_path / "m.jsonl", rows)
+    lk = tmp_path / f"lock_{mode}.json"
+    assert main(["lock", m, "--assets", mode, "--out", str(lk), "--quiet"]) == 0
+    first = lk.read_bytes()
+    assert main(["lock", m, "--assets", mode, "--out", str(lk), "--quiet"]) == 3           # no silent overwrite
+    assert main(["lock", m, "--assets", mode, "--out", str(lk), "--force", "--quiet"]) == 0
+    assert lk.read_bytes() == first                                                          # deterministic
+    assert main(["verify", str(lk), "--quiet"]) == 0
+    if mode != "none":
+        tone_wav(rows[1]["path"], 4.3, [(0.3, 1.2)], amp=0.2)          # same size, new content
+        code = main(["verify", str(lk), "--quiet", "--out", str(tmp_path / "v.json")])
+        assert code == (1 if mode == "sha256" else 0)
+    with open(m, "a", encoding="utf-8") as f:
+        f.write(json.dumps(rows[0]) + "\n")
+    assert main(["verify", str(lk), "--quiet", "--out", str(tmp_path / "v2.json")]) == 1
+    v = json.loads((tmp_path / "v2.json").read_text())
+    assert any(f["check"] == "lock.manifest_changed" for f in v["findings"])
+
+
+# --- export-worst --------------------------------------------------------------------------------------------------
+def test_export_worst_json_and_clips(data, tmp_path):
+    root, rows = data
+    m = write_manifest(tmp_path / "m.jsonl", rows)
+    prop = tmp_path / "prop.json"
+    assert main(["eos-fix", m, "--out", str(prop), "--quiet"]) == 0
+    od = tmp_path / "listen"
+    assert main(["export-worst", m, "--out-dir", str(od), "--n", "2", "--proposal", str(prop), "--clips",
+                 "--quiet"]) == 0
+    w = json.loads((od / "worst.json").read_text())["worst"]
+    assert set(w) == {"trail_kept", "late_end_bias", "eos_fix_shift"}
+    top = w["trail_kept"]["bb"][0]
+    assert len(w["trail_kept"]["bb"]) == 2 and top["value"] > w["trail_kept"]["aa"][0]["value"]
+    assert top["window"][0] < top["speech_end_est"] < top["target_end"] <= top["window"][1]
+    assert (od / top["clip"]).exists() and len(w["eos_fix_shift"]["bb"]) == 2
+    assert main(["export-worst", m, "--out-dir", str(od), "--quiet"]) == 3     # never overwrites an export
+
+
+# --- reproducibility -----------------------------------------------------------------------------------------------
+@pytest.mark.parametrize("cmd", [["validate"], ["profile"], ["eos-fix"]])
+def test_two_runs_give_byte_identical_json(data, tmp_path, cmd):
+    root, rows = data
+    m = write_manifest(tmp_path / "m.jsonl", rows)
+    outs = []
+    cache = [] if cmd == ["eos-fix"] else ["--cache", str(tmp_path / "c.json")]
+    for i, extra in enumerate((["--workers", "1"], ["--workers", "2"] + cache)):
+        o = tmp_path / f"r{i}.json"
+        main(cmd + [m, "--out", str(o), "--quiet"] + extra)
+        outs.append(o.read_bytes())
+    assert outs[0] == outs[1]
+    rep = json.loads(outs[0])
+    h = rep["header"]
+    assert h["tool_version"] and h["inputs"][0]["sha256"] and "seconds" not in rep and "cache" not in rep
+    assert list(rep) == sorted(rep)
+    if cmd == ["validate"]:
+        assert h["params"]["seed"] == 0 and h["profile"] == "pocket_tts_phonemic" and h["profile_version"]
+
+
+def test_cache_ignores_other_schema_and_invalidates_on_change(data, tmp_path):
+    root, rows = data
+    c = tmp_path / "c.json"
+    c.write_text(json.dumps({"some": "old flat cache"}))
+    assert Cache(str(c)).data == {}
+    m = write_manifest(tmp_path / "m.jsonl", rows[:2])
+    from stit.profile import run
+    run(m, cache=str(c))
+    assert run(m, cache=str(c))["cache"]["hits"] == 2
+    tone_wav(rows[0]["path"], 4.5, [(0.3, 1.2)])                                  # rewritten file: new size
+    assert run(m, cache=str(c))["cache"]["misses"] == 1
+
+
+def test_formats_and_actionable_messages(data, tmp_path, capsys):
+    root, rows = data
+    m = write_manifest(tmp_path / "m.jsonl", rows)
+    assert main(["validate", m, "--format", "md"]) == 2
+    out = capsys.readouterr().out
+    assert "| lang |" in out and "**VERDICT: HOLD**" in out and "Next step:" in out and "fix:" in out
+    assert main(["validate", m, "--format", "json"]) == 2
+    assert json.loads(capsys.readouterr().out)["verdict"] == "HOLD"
+
+
+def test_usage_errors_exit_3_not_2(capsys):
+    assert main(["validate"]) == 3            # 2 is reserved for HOLD
+    assert main(["nope"]) == 3

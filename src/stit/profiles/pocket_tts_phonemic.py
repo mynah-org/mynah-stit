@@ -20,6 +20,9 @@ docs/failure-modes.md; they flag VULNERABLE data, they do not predict that a giv
   - rows whose target keeps the file end; rows with no valid cut (same-clip prompt: prompt-copy risk);
   - per-language exposure (line share) against the intended shares, when given.
 Internal pauses are reported as information only; only the trained target's trailing region is interpreted.
+Latents (when rows list ``latents_file``): the safetensors header must hold ``latents`` with shape [frames, dim] and
+frames = duration x 12.5 (the Mimi frame rate) within 1.5 frames; missing, unreadable or mismatched files are FAIL.
+The EOS target correction proposal (``stit eos-fix``) lives in ``stit.profiles.pocket_eos_fix``.
 """
 from __future__ import annotations
 
@@ -43,6 +46,8 @@ MIN_CUT_SEC = 1.0
 TRAIL_SEC = 0.2
 MAX_PROMPT_SEC = 5.0
 MAX_DURATION_SEC = 30.0
+LATENTS_FRAME_RATE = 12.5  # Mimi latents per second
+LATENTS_KEY = "latents"
 EXTRA_SEC = 1.0            # audio measured after the target end (what a generation that misses EOS goes on to make)
 FRAME_SEC = 0.02
 FLOOR_DB = 35.0            # relative to the loudest frame of the measured window [cut, target end + EXTRA_SEC]
@@ -180,8 +185,39 @@ def findings_for(lang: str, s: dict) -> list:
     return out
 
 
+def collect(rows: list, per_lang=None, langs=None, seed: int = 0) -> tuple:
+    """(chosen [(row, target)], unaligned Counter): the rows the profile measures, with their trained targets.
+    Sequential on purpose: the prompt-cut RNG is consumed in manifest order, as by the trainer."""
+    rng = random.Random(seed)
+    count: Counter = Counter()
+    chosen, unaligned = [], Counter()
+    for r in rows:
+        if langs and r.lang not in langs:
+            continue
+        if per_lang is not None and count[r.lang] >= per_lang:
+            continue
+        try:
+            t = target_of(r.words, r.duration, rng)
+        except UnalignedEntry:
+            unaligned[r.lang] += 1
+            continue
+        count[r.lang] += 1
+        chosen.append((r, t))
+    return chosen, unaligned
+
+
+def measure_targets(chosen: list, workers: int = 1) -> list:
+    """measure_target for every chosen (row, target), in a process pool when workers > 1 (order preserved)."""
+    jobs = [(r.audio, r.start, r.duration, t) for r, t in chosen]
+    if workers > 1 and len(jobs) > 1:
+        with ProcessPoolExecutor(max_workers=workers) as ex:
+            return list(ex.map(measure_target, jobs, chunksize=max(1, len(jobs) // (workers * 8))))
+    return [measure_target(j) for j in jobs]
+
+
 class PocketTTSPhonemic(Profile):
     name = "pocket_tts_phonemic"
+    version = "2"
     description = "Pocket TTS fine-tuning on IPA text (official Kyutai trainer / Africa TTS fork)"
     requirements = [
         "R1 word alignments required (upstream loader raises on rows without words)",
@@ -190,6 +226,7 @@ class PocketTTSPhonemic(Profile):
         "target = last aligned spoken word + 0.2 s (TRAIL_SEC); punctuation-only trailing tokens skipped; "
         "unaligned last word -> file end",
         "prompt cut at a word boundary with >= 1.0 s (MIN_CUT_SEC) on both sides; voice prompt capped at 5 s",
+        "latents: safetensors 'latents' [frames, dim], frames = duration x 12.5 within 1.5 frames",
     ]
 
     def validate(self, manifest, valid=None, rule=None, per_lang=None, langs=None, seed=0, workers=1,
@@ -198,35 +235,17 @@ class PocketTTSPhonemic(Profile):
         rule = rule or mf.GroupRule()
         rows, schema = mf.load(manifest, rule, limit)
         findings = list(schema) + mf.duplicates(rows)
-        rng = random.Random(seed)
-        count: Counter = Counter()
-        chosen, unaligned = [], Counter()
-        for r in rows:                                   # sequential: the cut RNG order is the manifest order
-            if langs and r.lang not in langs:
-                continue
-            if per_lang is not None and count[r.lang] >= per_lang:
-                continue
-            try:
-                t = target_of(r.words, r.duration, rng)
-            except UnalignedEntry:
-                unaligned[r.lang] += 1
-                continue
-            count[r.lang] += 1
-            chosen.append((r, t))
+        chosen, unaligned = collect(rows, per_lang, langs, seed)
         ch = Cache(cache)
-        facts = measure_rows(mf.unique([r for r, _ in chosen]), analyze=False, workers=workers, cache=ch)
+        facts = measure_rows(mf.unique([r for r, _ in chosen]), analyze=False, workers=workers, cache=ch,
+                             latents_rate=LATENTS_FRAME_RATE, latents_key=LATENTS_KEY)
         ch.save()
         findings += row_findings(facts, require_alignment=True)
         for lg, k in sorted(unaligned.items()):
             findings.append(Finding("pocket.unaligned_rows", FAIL, f"{lg}: {k} rows without word alignment",
                                     "the trainer refuses them (they are skipped): align them or drop them",
                                     group=lg, value=k))
-        jobs = [(r.audio, r.start, r.duration, t) for r, t in chosen]
-        if workers > 1 and len(jobs) > 1:
-            with ProcessPoolExecutor(max_workers=workers) as ex:
-                res = list(ex.map(measure_target, jobs, chunksize=max(1, len(jobs) // (workers * 8))))
-        else:
-            res = [measure_target(j) for j in jobs]
+        res = measure_targets(chosen, workers)
         per = defaultdict(list)
         unread = Counter()
         short = Counter()
@@ -275,6 +294,7 @@ class PocketTTSPhonemic(Profile):
                                             f"({expo[lg]:.4f}) but not in the intended shares", "check the mix",
                                             kind="statistical", group=lg, value=expo[lg]))
         rep = {"tool": "stit", "version": __version__, "kind": "validate", "profile": self.name,
+               "profile_version": self.version,
                "requirements": self.requirements, "manifest": manifest, "lines": len(rows), "seed": seed,
                "sampling": f"first {per_lang} aligned lines per language, manifest order" if per_lang else
                            "every line", "thresholds": {k: {"warn": w, "hold": h} for k, (w, h) in THRESHOLDS.items()},
@@ -303,4 +323,5 @@ class PocketTTSPhonemic(Profile):
         rep["findings"] = [f.to_dict() for f in findings]
         rep["verdict"] = overall(findings)
         rep["seconds"] = round(time.time() - t0, 2)
+        rep["cache"] = {"hits": ch.hits, "misses": ch.misses} if cache else None
         return rep

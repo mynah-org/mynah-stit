@@ -172,7 +172,8 @@ def report(rows, reference: dict | None = None, consumed: dict | None = None, mi
         exp = exposure(S, consumed)
         tu = sum(v[0] for v in exp.values()) or 1
         te = sum(v[1] for v in exp.values()) or 1
-        out["exposure"] = {p: {"unique_occ": u, "trained_occ": round(e), "ratio": round((e / te) / max(1e-12, u / tu), 3)}
+        out["exposure"] = {p: {"unique_occ": u, "trained_occ": round(e),
+                               "ratio": round((e / te) / max(1e-12, u / tu), 3)}
                            for p, (u, e) in sorted(exp.items(), key=lambda kv: -kv[1][1])}
         for L in S:
             if consumed.get(L, 0) == 0:

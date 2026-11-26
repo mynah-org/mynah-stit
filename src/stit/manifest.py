@@ -92,7 +92,8 @@ def parse_line(text: str, line: int, base: Path, rule: GroupRule) -> tuple:
         return None, [Finding("schema.required", FAIL, f"line {line}: missing {', '.join(missing)}",
                               "every row needs path, duration and transcript", examples=[line])]
     try:
-        dur = float(d["duration"]); start = float(d.get("start") or 0.0)
+        dur = float(d["duration"])
+        start = float(d.get("start") or 0.0)
     except (TypeError, ValueError):
         return None, [Finding("schema.types", FAIL, f"line {line}: duration / start not numeric", "fix the row",
                               examples=[line])]

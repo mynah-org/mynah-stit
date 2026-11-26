@@ -4,6 +4,7 @@ from __future__ import annotations
 
 class Profile:
     name: str = ""
+    version: str = "0"           # bumped whenever a rule, threshold or measurement of the profile changes
     description: str = ""
     requirements: list = []
 

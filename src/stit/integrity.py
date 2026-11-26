@@ -15,6 +15,7 @@ from concurrent.futures import ProcessPoolExecutor
 from dataclasses import asdict
 
 from . import alignment, audio
+from . import latents as lat_mod
 from .cache import Cache, file_key
 from .manifest import Row, merge_findings
 from .verdict import FAIL, INFO, WARNING, Finding
@@ -23,15 +24,19 @@ DUR_TOL_SEC = 0.1     # declared vs real duration
 DUR_TOL_REL = 0.01
 
 
-def measure_row(row: dict, analyze: bool = True, floor_db: float = audio.FLOOR_DB) -> dict:
+def measure_row(row: dict, analyze: bool = True, floor_db: float = audio.FLOOR_DB, latents_rate: float | None = None,
+                latents_key: str = "latents", latents_axis: int = 0) -> dict:
     """Facts of one row: existence, header, duration agreement, latents, alignment, and (``analyze``) level and
-    silence estimates of the utterance window. Never raises; problems are facts."""
+    silence estimates of the utterance window. With ``latents_rate`` (frames per second) the latents file's
+    safetensors header is read and its frame count compared with the duration. Never raises; problems are facts."""
     f = {"line": row["line"], "path": row["path"], "lang": row["lang"], "corpus": row["corpus"],
          "duration": row["duration"]}
     lat = row.get("latents")
     f["latents_listed"] = bool(lat)
     if lat:
         f["latents_exists"] = os.path.exists(lat)
+        if latents_rate and f["latents_exists"]:
+            f["latents_check"] = lat_mod.check(lat, row["duration"], latents_rate, latents_key, latents_axis)
     f["audio_exists"] = os.path.exists(row["audio"])
     f.update({"align": alignment.check_words(row.get("words"), row["duration"])})
     if not f["audio_exists"]:
@@ -65,20 +70,23 @@ def _measure(args):
 
 
 def measure_rows(rows: list, analyze: bool = True, workers: int = 1, cache: Cache | None = None,
-                 floor_db: float = audio.FLOOR_DB) -> list:
-    """measure_row for every row, in parallel processes when workers > 1, cached by (file, mtime, size, params)."""
-    params = f"v1|{analyze}|{floor_db}"
+                 floor_db: float = audio.FLOOR_DB, latents_rate: float | None = None, latents_key: str = "latents",
+                 latents_axis: int = 0) -> list:
+    """measure_row for every row, in parallel processes when workers > 1, cached by (file, mtime, size, params).
+    The latents file's own (mtime, size) is part of the key, so a rewritten latents file is checked again."""
+    params = f"v2|{analyze}|{floor_db}|{latents_rate}|{latents_key}|{latents_axis}"
     todo, out = [], [None] * len(rows)
     for i, r in enumerate(rows):
         key = None
         if cache is not None and cache.path is not None:
-            key = file_key(r.audio, f"{params}|{r.start}|{r.duration}|{hash_words(r.words)}|{r.latents}")
+            lkey = file_key(r.latents, "") if r.latents else "-"
+            key = file_key(r.audio, f"{params}|{r.start}|{r.duration}|{hash_words(r.words)}|{r.latents}|{lkey}")
             hit = cache.get(key)
             if hit is not None:
                 out[i] = {**hit, "line": r.line, "lang": r.lang, "corpus": r.corpus, "path": r.path}
                 continue
         todo.append((i, key, asdict(r)))
-    jobs = [(d, analyze, floor_db) for _, _, d in todo]
+    jobs = [(d, analyze, floor_db, latents_rate, latents_key, latents_axis) for _, _, d in todo]
     if workers > 1 and len(jobs) > 1:
         with ProcessPoolExecutor(max_workers=workers) as ex:
             res = list(ex.map(_measure, jobs, chunksize=max(1, len(jobs) // (workers * 8))))
@@ -119,6 +127,19 @@ def row_findings(facts: list, require_alignment: bool = False, expect_sr: set | 
         if f.get("latents_listed") and not f.get("latents_exists"):
             fs.append(Finding("integrity.latents_missing", FAIL, f"{loc}: latents_file listed but missing",
                               "re-run the latent precompute or drop latents_file", group=f["lang"], examples=[loc]))
+        lc = f.get("latents_check") or {}
+        if lc.get("problem") == "frame_mismatch":
+            fs.append(Finding("integrity.latents_frames", FAIL,
+                              f"{loc}: latents have {lc['frames']} frames, the duration implies "
+                              f"{lc['expected_frames']} ({lc['frame_diff']:+} frames)",
+                              "the latents belong to another utterance or window, or the duration is wrong: "
+                              "re-run the latent precompute for these rows", group=f["lang"], examples=[loc]))
+        elif lc.get("problem") in ("unreadable", "key_missing", "size_mismatch", "truncated", "bad_shape"):
+            fs.append(Finding(f"integrity.latents_{lc['problem']}", FAIL,
+                              f"{loc}: latents file {lc['problem'].replace('_', ' ')}"
+                              + (f" ({lc['error']})" if lc.get("error") else "")
+                              + (f"; keys {lc['keys']}" if lc.get("keys") else ""),
+                              "re-copy or re-compute the latents file", group=f["lang"], examples=[loc]))
         if f.get("readable"):
             past = f.get("window_past_end_sec") or 0.0
             if past > max(dur_tol, DUR_TOL_REL * f["duration"]):
@@ -160,6 +181,8 @@ def summary_counts(facts: list) -> dict:
             "audio_missing_with_latents": c(lambda f: f.get("latents_listed") and not f.get("audio_exists")),
             "unreadable": c(lambda f: f.get("audio_exists") and not f.get("readable")),
             "latents_listed": c(lambda f: f.get("latents_listed")),
+            "latents_checked": c(lambda f: "latents_check" in f),
+            "latents_bad": c(lambda f: bool((f.get("latents_check") or {}).get("problem"))),
             "unaligned": c(lambda f: not f["align"].get("aligned")),
             "multichannel": c(lambda f: (f.get("channels") or 1) > 1),
             "samplerates": sorted({f["samplerate"] for f in facts if f.get("samplerate")})}
