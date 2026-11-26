@@ -2,7 +2,7 @@
 
 ## Unit tests (VERIFIED)
 
-71 tests. They use synthetic fixtures only: sine-tone "speech" islands in silence, written to a temp dir. They cover:
+72 tests. They use synthetic fixtures only: sine-tone "speech" islands in silence, written to a temp dir. They cover:
 - known silence;
 - clipping;
 - long-recording windows;
@@ -173,7 +173,7 @@ without the cache and the process pool).
 
 **Packaging (VERIFIED, local).** `python -m build` gives an sdist (with tests, docs and examples) and a pure-Python
 wheel. The wheel, installed with its `test` extra into a fresh virtual environment, passed the 48 tests of that
-release (71 at the pre-publication review, same four interpreters) against the
+release (72 at the pre-publication review, same four interpreters) against the
 installed package on Python 3.9.25, 3.10.0 (pytest resolved to 8.3.5 by the pin), 3.11.14 and 3.12.13; the `stit`
 entry point runs on each.
 
