@@ -205,3 +205,39 @@ def test_eos_fix_help_states_risk_is_not_repair(capsys):
         main(["eos-fix", "--help"])
     out = " ".join(capsys.readouterr().out.split())
     assert "NOT a model repair" in out and "MEASURED" in out
+
+
+# --- tokenizer coverage --------------------------------------------------------------------------------------------
+def _tok(tmp_path, vocab, byte_fallback=True, typ="BPE", pre=None):
+    d = {"model": {"type": typ, "vocab": vocab, "byte_fallback": byte_fallback}, "added_tokens": [],
+         "pre_tokenizer": pre}
+    p = tmp_path / "tokenizer.json"
+    p.write_text(json.dumps(d, ensure_ascii=False), encoding="utf-8")
+    return str(p)
+
+
+def test_tokenizer_coverage_levels(tmp_path):
+    from stit.tokenizer import check, load
+    rows = [("xx", i, "pa tɛ kʊ") for i in range(50)] + [("xx", 99, "ɓa")] + [("yy", 0, "pa")]
+    tok = load(_tok(tmp_path, {"p": 0, "a": 1, "▁t": 2, "ɛ": 3, "k": 4}))      # ʊ and ɓ missing
+    summ, fs = check(rows + rows, tok)                                           # repeats counted once
+    assert summ["xx"]["uncovered_chars"] == {"ʊ": 50, "ɓ": 1} and summ["yy"]["uncovered_chars"] == {}
+    assert [(f.check, f.level, f.group) for f in fs] == [("tokenizer.byte_fallback_chars", "HOLD", "xx")]
+    rare = [("zz", i, "pa") for i in range(199)] + [("zz", 199, "ɓa")]          # ɓ in 0.5 % of utterances
+    assert check(rare, tok)[1][0].level == "WARNING"
+    nofb = load(_tok(tmp_path, {"p": 0, "a": 1}, byte_fallback=False))
+    assert check([("yy", 0, "pə")], nofb)[1][0].level == "FAIL"
+    uni = load(_tok(tmp_path, [["▁p", 0.0], ["a", -1.0]], typ="Unigram"))
+    assert check([("yy", 0, "pa")], uni)[1] == []
+    bl = load(_tok(tmp_path, {"a": 0}, pre={"type": "Sequence", "pretokenizers": [{"type": "ByteLevel"}]}))
+    assert check([("yy", 0, "ʊ")], bl)[1][0].level == "NOT_MEASURED"
+
+
+def test_phonemes_cli_with_tokenizer(data, tmp_path):
+    root, rows = data
+    m = write_manifest(tmp_path / "m.jsonl", rows)
+    t = _tok(tmp_path, {"w": 0, "0": 1, "1": 2, "2": 3})
+    out = tmp_path / "ph.json"
+    assert main(["phonemes", m, "--tokenizer", t, "--out", str(out), "--quiet"]) in (0, 2)
+    rep = json.loads(out.read_text())
+    assert rep["tokenizer"]["pieces"] == 4 and any(i["path"] == t for i in rep["header"]["inputs"])

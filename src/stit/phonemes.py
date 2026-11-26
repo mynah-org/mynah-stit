@@ -120,7 +120,7 @@ def collapsed_pairs(pairs: list, transform) -> list:
 
 
 def report(rows, reference: dict | None = None, consumed: dict | None = None, min_utts: int = 20,
-           contrast_pairs: list | None = None, transform=None) -> dict:
+           contrast_pairs: list | None = None, transform=None, tokenizer: dict | None = None) -> dict:
     """Inventory / coverage / exposure report with findings. rows: (lang, key, transcript) triples; reference:
     {lang: [phones]}; consumed: {lang: samples}; contrast_pairs: [(ipa a, ipa b)] that must stay distinct under
     ``transform`` (default NFC normalisation)."""
@@ -188,6 +188,13 @@ def report(rows, reference: dict | None = None, consumed: dict | None = None, mi
                               f"pairs are identical after normalisation / tokenization: {bad[:5]}",
                               "the model cannot be told the contrast: fix the normaliser or the tokenizer",
                               value=len(bad)))
+    if tokenizer is not None:
+        from .tokenizer import check
+        tsum, tfs = check(rows, tokenizer)
+        out["tokenizer"] = {"type": tokenizer.get("type"), "byte_fallback": tokenizer.get("byte_fallback"),
+                            "byte_level": tokenizer.get("byte_level"), "pieces": len(tokenizer.get("pieces") or ()),
+                            "languages": tsum}
+        fs += tfs
     out["findings"] = [f.to_dict() for f in fs]
     out["verdict"] = overall(fs)
     return out

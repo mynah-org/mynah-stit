@@ -48,13 +48,19 @@
       ASR truncation check); parity with the v2 plan 4,873 / 4,873 (600 lines) and 39,817 / 39,817 (5,000 lines)
 - [x] CI workflow file (tests 3.9–3.12 + macOS 3.12, ruff, package build): written, runs only once pushed
 - [x] Real-data release checks in the sandbox (docs/validation.md)
+- [x] Upstream source links (pocket-tts, its `training/`, PRs / issues #296 #311 #319 #334 #347 #353 #394 #397,
+      africa-tts, africa-tts-base)
+- [x] Risk detection vs model recovery documented (MEASURED: corrected EOS targets did not reduce the cap rate in a
+      matched +1000-step recovery run); HOLD semantics unchanged
 
 ## TODO
 
 - [ ] Owner review and first push (CI runs then; NOT VERIFIED until then)
 - [ ] Consumers: the training projects call `stit validate` / `stit verify` / `stit eos-fix` instead of their
       duplicate implementations (the source tool's plan and stit's proposal are already row-identical)
-- [ ] Tokenizer adapter for HF `tokenizers` JSON (optional extra): byte-fallback share, pieces per phone
+- [x] Tokenizer character coverage for HF `tokenizer.json` (stdlib, no extra): byte fallback / unknown-token
+      characters per language; reproduces the known six byte-fallback characters on real data
+- [ ] Pieces per multi-character phone (needs the real tokenizer's segmentation; optional `tokenizers` extra)
 - [ ] Energy method cross-check against a VAD on a labelled sample (the estimates are NOT VERIFIED against listening)
 - [ ] Listening / ASR check of the proposed EOS corrections (export-worst clips on the data host)
 - [ ] Threshold calibration notes per corpus type once more lines are measured

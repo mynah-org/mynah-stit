@@ -2,7 +2,7 @@
 
 ## Unit tests (VERIFIED)
 
-49 tests. They use synthetic fixtures only: sine-tone "speech" islands in silence, written to a temp dir. They cover:
+52 tests. They use synthetic fixtures only: sine-tone "speech" islands in silence, written to a temp dir. They cover:
 - known silence;
 - clipping;
 - long-recording windows;
@@ -144,6 +144,17 @@ without the cache and the process pool).
 wheel. The wheel, installed with its `test` extra into a fresh virtual environment, passes the 48 tests against the
 installed package on Python 3.9.25, 3.10.0 (pytest resolved to 8.3.5 by the pin), 3.11.14 and 3.12.13; the `stit`
 entry point runs on each.
+
+## Tokenizer coverage (MEASURED, after 0.1.0 review)
+
+`stit phonemes --tokenizer` on the full IPA training manifest of the unified 21-language mix (no audio read;
+23 s, about 2.3 GB of RAM):
+- With the published 4,000-piece phonemic Unigram tokenizer (byte fallback on), the characters without a piece of
+  their own are ˈ ˌ ø ɵ ̝ ɳ, plus ¨ in one utterance. These are exactly the six characters the source project had
+  found read through byte fallback and later added as new pieces (HOLD in 14 languages, WARNING in 1).
+- With that extended 4,006-piece tokenizer: only the stray ¨ remains (WARNING, 1 utterance).
+- With the orthographic English base tokenizer, 71 IPA characters have no piece of their own (HOLD in all 21
+  languages). That is the expected result for a tokenizer that was never meant for IPA.
 
 ## Not verified
 

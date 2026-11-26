@@ -87,6 +87,10 @@ Corpus names (MLS, Common Voice, FLEURS) refer to the public corpora the rows ca
   - Utterances that are not NFC.
   - The inventory against a reference inventory: missing and unexpected phones.
   - Contrast pairs that become identical after normalisation or tokenization: FAIL.
+  - Characters with no piece of their own in a Hugging Face `tokenizer.json` (`stit phonemes --tokenizer`): byte
+    fallback is WARNING, or HOLD above 1 % of a language's utterances; no byte fallback (unknown token) is FAIL. On
+    the unified mix with the published 4,000-piece phonemic tokenizer this finds exactly the six characters of the
+    case above (ˈ ˌ ø ɵ ̝ ɳ) plus one stray character (MEASURED, docs/validation.md).
 - **Limitation.** Training/serving parity (the serving frontend on the original text against the training IPA)
   needs the frontend and stays in the training project. stit only checks the strings it is given.
 

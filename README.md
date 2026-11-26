@@ -67,7 +67,7 @@ One JSON object per line:
 | `compare` | distribution shift (KS, PSI) between two profile reports | a new data version |
 | `telemetry` | reads `stit.telemetry/1` events appended by your training wrapper: consumed exposure, probe trends | during training |
 | `gate` | promotion gate over metric JSON from your evaluation harness; a metric without data blocks | after training |
-| `phonemes` | IPA inventory, coverage, exposure from consumed counts, contrast collapse | frontends / G2P |
+| `phonemes` | IPA inventory, coverage, exposure from consumed counts, contrast collapse; `--tokenizer tokenizer.json` finds characters read only through byte fallback or the unknown token | frontends / G2P / tokenizers |
 | `profiles` | lists the model profiles and the rules they encode | |
 
 Every report command takes `--out FILE` (JSON, the source of truth), `--format text|json|md` (what is printed on

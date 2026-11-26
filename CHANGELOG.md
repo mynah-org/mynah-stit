@@ -5,6 +5,11 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+- `stit phonemes --tokenizer tokenizer.json`: per-language characters without a piece of their own in a Hugging
+  Face tokenizer (stdlib JSON reader; byte fallback WARNING / HOLD, unknown token FAIL, byte-level BPE
+  NOT_MEASURED).
+
 ## [0.1.0] - unreleased (first public version)
 
 ### Added

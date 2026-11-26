@@ -139,6 +139,8 @@ def build_parser() -> argparse.ArgumentParser:
     ph.add_argument("--reference", help="JSON {lang: [phones]}")
     ph.add_argument("--consumed", help="JSON {lang: samples} or a stit telemetry .jsonl file")
     ph.add_argument("--pairs", help="JSON [[ipa a, ipa b], ...] contrast pairs that must stay distinct")
+    ph.add_argument("--tokenizer", help="a Hugging Face tokenizer.json: characters without a piece of their own "
+                    "(byte fallback: WARNING / HOLD; unknown token: FAIL)")
     ph.add_argument("--min-utts", type=int, default=20)
     _output(ph)
     _grouping(ph)
@@ -196,13 +198,18 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def _inputs(a) -> list:
-    keys = ("manifest", "valid", "a", "b", "spec", "candidate", "baseline", "reference", "pairs", "consumed", "file",
-            "lock", "proposal")
+    keys = ("manifest", "valid", "a", "b", "spec", "candidate", "baseline", "reference", "pairs", "consumed",
+            "tokenizer", "file", "lock", "proposal")
     out = [getattr(a, k) for k in keys if getattr(a, k, None)]
     s = getattr(a, "expect_shares", None)
     if s and Path(s).exists():
         out.append(s)
     return out
+
+
+def _tok(path: str) -> dict:
+    from .tokenizer import load
+    return load(path)
 
 
 def _emit(rep: dict, a, profile=None) -> int:
@@ -278,7 +285,8 @@ def _run(a) -> int:
         rep = report([(r.lang, r.key, r.transcript) for r in rows],
                      reference=json.loads(Path(a.reference).read_text()) if a.reference else None,
                      consumed=consumed, min_utts=a.min_utts,
-                     contrast_pairs=[tuple(x) for x in json.loads(Path(a.pairs).read_text())] if a.pairs else None)
+                     contrast_pairs=[tuple(x) for x in json.loads(Path(a.pairs).read_text())] if a.pairs else None,
+                     tokenizer=_tok(a.tokenizer) if a.tokenizer else None)
         rep["manifest"] = a.manifest
         if schema:
             rep["findings"] = [f.to_dict() for f in schema] + rep["findings"]

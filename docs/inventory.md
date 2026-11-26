@@ -35,6 +35,7 @@ Each piece of functionality is classified as one of:
 | `eos_target_fix plan` | conservative EOS target end proposal (`decide`, `end_class`, `last_spoken`, 10 ms levels) | b | `profiles/pocket_eos_fix` (same rule; row-level parity verified exactly) |
 | `eos_target_fix apply / verify` | writing corrected manifests, checking them with the trainer's `_last_word_end` | c | stit never edits data; `verify` needs the trainer |
 | `eos_target_fix sample` | old / new end WAV pairs for listening and ASR | b | `stit export-worst --proposal` (windows in JSON; clips only with `--clips` on the data host) |
+| `text_init` / tokenizer comparison (byte-fallback characters of a tokenizer) | character coverage of a `tokenizer.json` | a | `tokenizer` (`stit phonemes --tokenizer`; stdlib) |
 | `serving_parity` | product frontend vs training IPA per row | c | needs the frontend; `word_diff` is trivial and was not moved |
 | `asr_error_pairs` | paired CER / substitution analysis of two checkpoints | c | evaluation analysis; its outputs can feed `stit gate` |
 | `gen_failures` | tail repeat, prompt copy, truncation (ASR text), silence stats of a generation | c | post-generation evaluation; `silence_stats` is the same energy method as `audio.silence_profile` |
