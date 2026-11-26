@@ -301,3 +301,32 @@ def test_overlap_without_attempted_always_warns(tmp_path):
     rep = json.loads(out.read_text())
     assert not any(f["check"].startswith("overlap.universe") for f in rep["findings"])
     assert rep["pairs"][0]["failed_a"] == 5 and rep["pairs"][0]["failed_b"] == 7    # i0 counted as failed in both
+
+
+def test_bundled_accounting_examples_show_their_planted_problems(tmp_path):
+    import importlib.util
+    from pathlib import Path
+    src = Path(__file__).resolve().parents[1] / "examples" / "make_synthetic.py"
+    spec = importlib.util.spec_from_file_location("make_synthetic", src)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    d = tmp_path / "acc"
+    mod.accounting(d)
+    out = tmp_path / "r.json"
+
+    def run(*args):
+        code = main([*map(str, args), "--out", str(out), "--quiet"])
+        return code, {f["check"] for f in json.loads(out.read_text())["findings"]}
+
+    code, ch = run("eos-positives", d / "batches.jsonl")
+    assert code == 1 and "pocket.eos_positive_on_cropped" in ch
+    code, ch = run("supervision", d / "stages.jsonl")
+    assert code == 1 and "supervision.lang_unsupervised" in ch
+    code, ch = run("universe", d / "run_a.json", d / "run_b.json", "--attempted", d / "attempted.json")
+    rep = json.loads(out.read_text())
+    assert code == 0 and "universe.missing_results" in ch
+    assert {r["rate"] for r in rep["runs"].values()} == {0.2}                 # both 8 / 40 over the attempted items
+    code, ch = run("partitions", d / "fit.jsonl", d / "final.jsonl", "--names", "fit,final")
+    assert code == 1 and "partition.shared_text" in ch
+    code, ch = run("eos-margin", d / "margin.jsonl")
+    assert code == 0 and "eos.no_logits" in ch

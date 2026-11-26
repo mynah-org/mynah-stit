@@ -38,6 +38,17 @@ stit validate demo/train.jsonl --format md > out/validate.md           # Markdow
 pytest -q                                                              # the test suite (synthetic fixtures)
 ```
 
+Supervision and evaluation-accounting inputs, each with one planted problem, are in `demo/accounting/`:
+
+```bash
+stit eos-positives demo/accounting/batches.jsonl        # FAIL: an EOS positive on a cropped row
+stit supervision demo/accounting/stages.jsonl           # FAIL: group cc never reaches the loss
+stit universe demo/accounting/run_a.json demo/accounting/run_b.json --attempted demo/accounting/attempted.json
+stit gate --overlap demo/accounting/run_a.json demo/accounting/run_b.json --attempted demo/accounting/attempted.json
+stit partitions demo/accounting/fit.jsonl demo/accounting/final.jsonl --names fit,final   # FAIL: a shared sentence
+stit eos-margin demo/accounting/margin.jsonl             # WARNING: margins, one empty generation kept in the counts
+```
+
 ## Manifest format
 
 One JSON object per line:
