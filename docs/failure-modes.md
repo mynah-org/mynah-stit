@@ -1,0 +1,175 @@
+# Failure modes of speech-model training data
+
+Extracted from multilingual phonemic (IPA) fine-tuning of Pocket TTS: two published lines (14 European and 7
+African languages) and a unified 21-language mix trained with the upstream trainer, unchanged. Each entry says
+what happened, the cause where it was established, how to detect it, how to prevent it, and what the detection
+cannot tell you.
+
+Labels:
+- **VERIFIED**: read in code, or reproduced exactly.
+- **MEASURED**: our own numbers; the method is stated.
+- **HYPOTHESIS**: proposed, not yet separated from the alternatives.
+- **NOT VERIFIED**: not checked.
+
+Corpus names (MLS, Common Voice, FLEURS) refer to the public corpora the rows came from.
+
+## 1. Original audio missing while precomputed latents exist (a language group never trained)
+
+- **What happened (VERIFIED).** A 21-language run was trained on a host that had the precomputed latents of the
+  African rows but not their audio. Every one of those rows was skipped, so the run was a European-only model. The
+  loss curve looked normal. A later branch on the other host had the reverse problem and skipped every European
+  row. Every conclusion drawn from the run about mixed-language learning had to be retracted.
+- **Cause (VERIFIED in the upstream loader).** In latent mode the loader still reads the original audio for a short
+  "stitch" window after the voice-prompt cut. A row it cannot read is skipped and the batch is filled with other
+  rows. The skip is logged once per 1000 failures. The pre-flight check had covered the latents and the validation
+  audio, but not the training audio.
+- **Detection.** A row that lists a latents file while its audio is missing or unreadable is a hard FAIL
+  (`integrity.audio_missing_with_latents`). During training, count what the training loop actually consumes per
+  language (telemetry `exposure` events) and fail on a language that is never consumed.
+- **Prevention.** Run the integrity check over every row (not a sample) on the training host itself, before every
+  run. Stop the run at the first skipped sample.
+- **Limitation.** stit checks that files exist and decode. It does not run your trainer's loader. A loader that fails
+  for another reason (tokenizer, shape) still needs a trainer-side check (a real loader pass and a forward pass per
+  language).
+
+## 2. Silent sample skipping and unintended per-language exposure
+
+- **What happened (VERIFIED).** The same mechanism as §1 can lower a language's share without removing it
+  completely. Separately, when the language weights of a mix were chosen per language, the per-phone exposure became
+  very uneven (MEASURED: trained share / unique share of 0.44–0.58× for some European phones and 2.2–3.0× for
+  African-only phones, at a 60–70 % African share).
+- **Detection.**
+  - Before training: the line share per language against the intended shares (`pocket.exposure_*`).
+  - During training: the consumed share against the intended share. Below half is HOLD, zero is FAIL
+    (`telemetry.*`).
+  - Per-phone exposure from the consumed counts (`stit phonemes --consumed`).
+- **Limitation.** Exposure is nominal. A phone symbol in the labels is what the model was *told*, not acoustic
+  evidence that the audio contains it.
+
+## 3. Train / validation manifest inconsistencies
+
+- **What happened (VERIFIED).** A continuation started with the wrong validation file: a raw combined file of
+  ~2.9k rows instead of the balanced ~200-row file. One of its audio files existed only on the other host. A run
+  guard stopped the run at the first validation, before any checkpoint was written.
+- **Detection.**
+  - The validation manifest gets the same integrity checks as training.
+  - The same utterance in both splits is FAIL. The same text with different audio is WARNING.
+  - A language with no validation row is WARNING.
+  - Precomputed latents in a validation manifest are FAIL (the upstream trainer validates in audio mode).
+- **Prevention.** Record the sha256 of the train and validation manifests next to each gate report, and refuse to
+  train on a file that differs from the one the gate checked. (Not implemented in stit: it belongs in the training
+  wrapper.)
+
+## 4. Phoneme and tokenizer inconsistencies
+
+- **What happened (MEASURED / VERIFIED).** Frontend conventions differed between training and serving:
+  - punctuation was kept in one frontend version and stripped in another;
+  - an apostrophe-based letter lost its apostrophe before the word split;
+  - stray language-switch flags appeared in the IPA output;
+  - spelling passed through the G2P in a non-Latin script.
+
+  A tokenizer read six IPA characters only through byte fallback, which cost 22–36 % of the tokens. A normalisation
+  key used to match inventories merged contrasts: dental and alveolar consonants, and in an early version Czech ř
+  with r through the raised mark.
+- **Detection.**
+  - Per-language character classes in the labels: foreign script is HOLD above 1 % of utterances; uppercase and
+    digits are WARNING; punctuation is INFO.
+  - Utterances that are not NFC.
+  - The inventory against a reference inventory: missing and unexpected phones.
+  - Contrast pairs that become identical after normalisation or tokenization: FAIL.
+- **Limitation.** Training/serving parity (the serving frontend on the original text against the training IPA)
+  needs the frontend and stays in the training project. stit only checks the strings it is given.
+
+## 5. Corpus-dependent alignment errors
+
+- **What happened (MEASURED, energy-based).** The forced aligner ends the last word late on Common Voice clips:
+  - the median of aligned end minus energy end is +0.37 to +0.54 s for cs, et, ru, tr and lg;
+  - it is −0.06 to −0.13 s on MLS book segments;
+  - it is about 0 to +0.3 s on FLEURS, with a heavy tail.
+
+  Upstream saw the same class of problem. An unaligned sentence-final number made the trim cut the word, and the
+  models learned to stop before final numbers. Trailing punctuation-only tokens disabled the trim for 1.5–8 % of the
+  rows of two corpora.
+- **Detection.** Per corpus and per language, the median of (last aligned spoken word end − energy speech end):
+  `alignment.late_end_bias` in `stit profile`, and `pocket.aligned_end_minus_energy_end_p50` in the Pocket profile.
+  The basic checks are hard FAILs: words outside the utterance, an end before the start, a start before the
+  previous word.
+- **Limitation.** The energy end is an estimate. It is within 35 dB of the window's peak, so noise above the floor
+  counts as speech, and quiet word endings can count as silence. Listen to a few rows before re-aligning a corpus.
+
+## 6. Excessive trailing silence in the end-of-speech (EOS) target
+
+- **Mechanism (VERIFIED in the upstream loader).** The trainer trims each target at the last aligned spoken word +
+  0.2 s (`TRAIL_SEC`), and the single EOS positive is the first frame after the target. A late last-word alignment
+  leaves real silence inside the target, so the model is trained to keep producing silence before it stops. The
+  upstream loader says so itself: training on trailing silence "teaches the model to emit silence instead of EOS".
+- **Measured (energy-based; 300 rows per language, the first 300 in manifest order; the trainer's cut and trim with
+  seed 0; 20 ms frames, −35 dB below the window's peak).**
+
+  | rows | trail kept p50 / p90 (s) | rows with > 1 s kept |
+  |---|---|---|
+  | MLS book segments | 0.05–0.13 / 0.17–0.23 | 0–2 % |
+  | Common Voice clips (cs, et, ru, tr, lg) | 0.39–0.56 / 0.9–1.27 | 8–17 % |
+  | long FLEURS rows (zu, yo, ko) | 0.11–0.31 / 2.0–2.8 | **26–41 %** |
+  | FLEURS ha, sw, am, rw, hi | 0.01–0.09 / 0.49–0.69 | 0–7 % |
+
+  stit reproduces these numbers exactly (docs/validation.md).
+- **Effect on models (MEASURED, but not causal).**
+  - The languages with the worst targets are the ones where fine-tuned checkpoints most often run to the generation
+    cap.
+  - A published checkpoint trained on the same kind of rows (zu: 41 % of rows > 1 s) capped on 0 of 335 items.
+  - The data property marks **vulnerable** languages. It does not predict which checkpoint fails (HYPOTHESIS for
+    the training-side causes: the small EOS weight, a weakly trained unconditional branch).
+- **Detection.** `pocket.trail_gt_1.0` (WARNING > 5 %, HOLD > 20 % of rows), plus the late-end bias (§5).
+  Internal pauses are reported as INFO only, because pauses inside speech are legitimate. Only the region between
+  the last speech and the target end is interpreted.
+- **Prevention (not implemented by stit, it never edits data).**
+  - Re-align the corpora that show a bias.
+  - Trim by energy where the aligner is unreliable.
+  - Down-weight the rows with the longest kept silence.
+
+## 7. WER improvements hiding native-capability regressions
+
+- **What happened (MEASURED).** The checkpoint with the best WER of the mixed run hit the 30 s generation cap on
+  35 % of the African evaluation items, because the end of speech was never taken. ASR ignores trailing silence, so
+  WER-based selection never saw it. The cap rate swung between 4 % and 35 % across checkpoints of one run.
+
+  Other regressions that WER did not flag:
+  - voice-prompt content leaking into short texts;
+  - repeated sentence endings;
+  - premature ends.
+
+  Inference-only tests refuted these as the cause: terminal punctuation, EOS head drift, missing EOS supervision,
+  and the CFG combination. The measured mechanism is a weak end-versus-pause discrimination of the fine-tuned
+  backbone.
+- **Detection.** A promotion gate over the capability metrics, not just WER (`stit gate`):
+  - the EOS cap rate;
+  - wasted seconds after speech;
+  - the speech-after-pause, repeat, prompt-leak, premature-end and failed-generation rates;
+  - the short-text suite;
+  - the speaker margin.
+
+  Thresholds come from the measured distributions of known-good checkpoints. A metric without data is NOT_MEASURED
+  and blocks like FAIL. During training, a teacher-forced EOS probe (end-versus-pause ROC-AUC, recall at the decoder
+  threshold) gives an early signal (telemetry `eos_probe`).
+- **Limitation.** stit computes neither of these. It gates on metric JSON produced by your evaluation harness.
+  Dataset statistics do not predict every regression.
+
+## 8. Prompt-copy risk from rows without a valid prompt cut
+
+- **Mechanism (VERIFIED in the loader; effect HYPOTHESIS).**
+  - A cut needs a word boundary with at least 1 s of audio on both sides.
+  - A row without one trains with a voice prompt taken from the same clip and the full transcript, so the prompt
+    contains the target words.
+  - Short Common Voice sentences in Turkish had no valid cut in 21.9 % of the unique rows (MEASURED).
+  - The mixed models later spoke the prompt's words on short evaluation texts (MEASURED).
+  - The link between the two is a HYPOTHESIS.
+- **Detection.** `pocket.no_cut` (WARNING > 2 %, HOLD > 10 %).
+
+## Not covered (yet)
+
+- Speaker identity per row: FLEURS and Common Voice manifests carry no speaker ids.
+- Label correctness against the audio, such as a G2P writing the wrong phone: this needs a recogniser trusted for
+  that contrast.
+- Duplex / streaming layouts: idle and silence target frames, turn packing, interruption validity. These were
+  analysed in a separate full-duplex study and are a future profile (docs/architecture.md).

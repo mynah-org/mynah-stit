@@ -1,0 +1,120 @@
+{
+ "version": 1,
+ "description": "Native-capability gates for a fine-tuned Pocket TTS checkpoint (example). Metric names are flat keys of the candidate's metric JSON; thresholds were set from the measured distributions of known-good published checkpoints under one decoder setting (cfg 2.0, EOS threshold -1.0, 30 s cap). Re-derive them for your own decoder and evaluation set.",
+ "gates": [
+  {
+   "name": "EOS cap rate AFR clone",
+   "metric": "cap_rate_afr_clone",
+   "max": 0.01,
+   "light": true
+  },
+  {
+   "name": "EOS cap rate EU clone",
+   "metric": "cap_rate_eu_clone",
+   "max": 0.02,
+   "light": true
+  },
+  {
+   "name": "EOS cap rate EU native",
+   "metric": "cap_rate_eu_native",
+   "max": 0.005,
+   "light": true
+  },
+  {
+   "name": "wasted seconds AFR clone",
+   "metric": "wasted_sec_afr_clone",
+   "max": 0.8,
+   "light": true
+  },
+  {
+   "name": "wasted seconds EU clone",
+   "metric": "wasted_sec_eu_clone",
+   "max": 0.9,
+   "light": true
+  },
+  {
+   "name": "wasted seconds EU native",
+   "metric": "wasted_sec_eu_native",
+   "max": 0.4,
+   "light": true
+  },
+  {
+   "name": "speech after a pause AFR",
+   "metric": "late_speech_rate_afr_clone",
+   "max": 0.02,
+   "light": false
+  },
+  {
+   "name": "speech after a pause EU",
+   "metric": "late_speech_rate_eu_clone",
+   "max": 0.03,
+   "light": false
+  },
+  {
+   "name": "repeated ending clone",
+   "metric": "repeat_rate_clone",
+   "max": 0.015,
+   "light": true
+  },
+  {
+   "name": "repeated ending native",
+   "metric": "repeat_rate_native",
+   "max": 0.01,
+   "light": true
+  },
+  {
+   "name": "prompt leak (full set)",
+   "metric": "leak_rate_clone",
+   "max": 0.002,
+   "light": true
+  },
+  {
+   "name": "premature end (audio)",
+   "metric": "premature_rate_clone",
+   "max": 0.005,
+   "light": false
+  },
+  {
+   "name": "failed generations",
+   "metric": "failed_rate_clone",
+   "max": 0.003,
+   "light": true
+  },
+  {
+   "name": "short-text prompt copy",
+   "metric": "short_leak_rate",
+   "max": 0.01,
+   "light": true
+  },
+  {
+   "name": "short-text no audio",
+   "metric": "short_noaudio_rate",
+   "max": 0.15,
+   "light": false
+  },
+  {
+   "name": "speaker margin EU",
+   "metric": "spk_margin_eu",
+   "min": 0.1,
+   "light": false
+  },
+  {
+   "name": "speaker margin AFR",
+   "metric": "spk_margin_afr",
+   "min": 0.1,
+   "light": false
+  },
+  {
+   "name": "WER vs baseline",
+   "metric": "wer_macro",
+   "max_increase": 0.005,
+   "light": true
+  },
+  {
+   "name": "EOS probe end-vs-pause AUC vs baseline",
+   "metric": "eos_probe_auc_end_vs_pause",
+   "max_decrease": 0.03,
+   "light": false
+  }
+ ]
+}

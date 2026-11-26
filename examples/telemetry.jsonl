@@ -1,0 +1,5 @@
+{"schema": "stit.telemetry/1", "step": 500, "kind": "exposure", "data": {"by_lang": {"en": 9000, "sw": 7000}, "untagged": 0}}
+{"schema": "stit.telemetry/1", "step": 1000, "kind": "exposure", "data": {"by_lang": {"en": 9100, "sw": 6900}, "untagged": 0}}
+{"schema": "stit.telemetry/1", "step": 500, "kind": "eos_probe", "data": {"branch": "cfg", "group": "*", "n": 168, "auc_end_vs_pause": 0.94, "recall": {"-1.0": 0.93}}}
+{"schema": "stit.telemetry/1", "step": 1000, "kind": "eos_probe", "data": {"branch": "cfg", "group": "*", "n": 168, "auc_end_vs_pause": 0.86, "recall": {"-1.0": 0.81}}}
+{"schema": "stit.telemetry/1", "step": 1000, "kind": "metric", "data": {"name": "valid_loss", "value": 0.142}}

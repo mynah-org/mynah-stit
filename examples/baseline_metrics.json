@@ -1,0 +1,4 @@
+{"cap_rate_afr_clone": 0.001, "cap_rate_eu_clone": 0.01, "cap_rate_eu_native": 0.0,
+ "wasted_sec_afr_clone": 0.52, "wasted_sec_eu_clone": 0.64, "wasted_sec_eu_native": 0.22,
+ "repeat_rate_clone": 0.01, "repeat_rate_native": 0.002, "leak_rate_clone": 0.0, "failed_rate_clone": 0.001,
+ "short_leak_rate": 0.0, "wer_macro": 0.195, "eos_probe_auc_end_vs_pause": 0.93}
