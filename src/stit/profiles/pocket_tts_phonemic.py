@@ -217,7 +217,7 @@ def measure_targets(chosen: list, workers: int = 1) -> list:
 
 class PocketTTSPhonemic(Profile):
     name = "pocket_tts_phonemic"
-    version = "2"
+    version = "3"
     description = "Pocket TTS fine-tuning on IPA text (official Kyutai trainer / Africa TTS fork)"
     requirements = [
         "R1 word alignments required (upstream loader raises on rows without words)",

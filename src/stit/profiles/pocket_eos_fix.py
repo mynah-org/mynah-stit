@@ -5,9 +5,9 @@ the target keeps non-speech that the single EOS positive has to wait for (docs/f
 unique row (first occurrence of each ``path``) this module estimates where speech really stops, as conservatively
 as an energy measure allows, and proposes a new end for the last spoken word only when it is clearly earlier:
 
-  est      = end of the last 10 ms frame within ``floor_db`` (45 dB) of the row's loudest frame, searched from the
+  est      = end of the last 10 ms frame within ``floor_db`` (50 dB) of the row's loudest frame, searched from the
              last spoken word's start to min(duration, old end + 1 s);
-  new_end  = est + ``safety`` (0.15 s), never before the last word's start + 0.1 s;
+  new_end  = est + ``safety`` (0.25 s), never before the last word's start + 0.1 s;
   modify   only if old_end - new_end >= ``min_shift`` (0.2 s), and only if the audio removed from the target,
            [new_end, old_end), stays ``word_margin_db`` (30 dB) below the last word's own loudest frame (this
            protects weak final consonants, fricatives and aspiration that are quiet for the row but not for the word).
@@ -35,7 +35,12 @@ from ..audio import read_window
 from ..verdict import FAIL, INFO, WARNING, Finding, overall
 
 FRAME = 0.01
-PARAMS = {"floor_db": 45.0, "safety": 0.15, "min_shift": 0.2, "word_margin_db": 30.0}
+# Defaults, parameter set v2 (validated): floor 50 dB, safety 0.25 s. The first set (v1: 45 dB, 0.15 s) was
+# superseded after an ASR truncation check of old / new end pairs found a few plausible real word-end cuts; with v2,
+# a 336-pair ASR check shows end losses at noise level (7 rows lose the end with the new end vs 11 with the old one).
+PARAMS = {"floor_db": 50.0, "safety": 0.25, "min_shift": 0.2, "word_margin_db": 30.0}
+PARAMS_V1_SUPERSEDED = {"floor_db": 45.0, "safety": 0.15, "min_shift": 0.2, "word_margin_db": 30.0}
+PARAMS_VERSION = "eos_fix/2"
 FRICATIVE_END = set("szʃʒfvθðxχçhɦʂʐɕʑ")
 STOP_END = set("ptkbdgqʔc")
 WARN_SHARE = 0.05     # a language with at least this share of rows to correct gets a WARNING
@@ -58,8 +63,8 @@ def end_class(word: str) -> str:
     return "fricative" if ch in FRICATIVE_END else "stop" if ch in STOP_END else "other"
 
 
-def decide(db_row: list, w_start: float, old_end: float, duration: float, floor_db: float = 45.0,
-           safety: float = 0.15, min_shift: float = 0.2, word_margin_db: float = 30.0) -> dict:
+def decide(db_row: list, w_start: float, old_end: float, duration: float, floor_db: float = 50.0,
+           safety: float = 0.25, min_shift: float = 0.2, word_margin_db: float = 30.0) -> dict:
     """Decision for one row (pure). ``db_row``: per-10 ms-frame level in dB re. the row's loudest frame (0 = peak)."""
     n = len(db_row)
     lo = max(0, int(w_start / FRAME))
@@ -111,8 +116,8 @@ def summarize(rows: dict) -> dict:
     return out
 
 
-def propose(manifest: str, rule=None, limit: int | None = None, workers: int = 1, floor_db: float = 45.0,
-            safety: float = 0.15, min_shift: float = 0.2, word_margin_db: float = 30.0) -> dict:
+def propose(manifest: str, rule=None, limit: int | None = None, workers: int = 1, floor_db: float = 50.0,
+            safety: float = 0.25, min_shift: float = 0.2, word_margin_db: float = 30.0) -> dict:
     """The correction proposal report of a manifest (reads audio, writes nothing)."""
     t0 = time.time()
     rows, schema = mf.load(manifest, rule or mf.GroupRule(), limit)
@@ -159,7 +164,10 @@ def propose(manifest: str, rule=None, limit: int | None = None, workers: int = 1
                                 kind="statistical" if lv == WARNING else "info", group=lg, value=share,
                                 threshold=WARN_SHARE))
     return {"tool": "stit", "version": __version__, "kind": "eos_fix", "manifest": manifest,
-            "params": {"floor_db": floor_db, "safety": safety, "min_shift": min_shift,
+            "params": {"params_version": PARAMS_VERSION if {"floor_db": floor_db, "safety": safety,
+                                                            "min_shift": min_shift,
+                                                            "word_margin_db": word_margin_db} == PARAMS else "custom",
+                       "floor_db": floor_db, "safety": safety, "min_shift": min_shift,
                        "word_margin_db": word_margin_db, "frame_sec": FRAME},
             "unique_rows": len(first), "lines": len(rows), "summary": summ, "rows": out,
             "note": "proposal only: energy estimates, nothing was modified",

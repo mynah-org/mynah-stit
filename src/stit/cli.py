@@ -171,8 +171,10 @@ def build_parser() -> argparse.ArgumentParser:
     ef = _sub(sub, "eos-fix", "propose corrected EOS target ends (Pocket TTS; read-only, never edits a manifest)")
     ef.add_argument("manifest")
     ef.add_argument("--limit", type=int, help="read only the first N manifest lines")
-    ef.add_argument("--floor-db", type=float, default=45.0, help="speech floor below the row's loudest frame")
-    ef.add_argument("--safety", type=float, default=0.15, help="seconds kept after the estimated speech end")
+    ef.add_argument("--floor-db", type=float, default=50.0,
+                    help="speech floor below the row's loudest frame (default 50; v1's 45 is superseded)")
+    ef.add_argument("--safety", type=float, default=0.25,
+                    help="seconds kept after the estimated speech end (default 0.25; v1's 0.15 is superseded)")
     ef.add_argument("--min-shift", type=float, default=0.2, help="smallest correction proposed (seconds)")
     ef.add_argument("--word-margin-db", type=float, default=30.0,
                     help="the removed span must stay this far below the last word's peak")

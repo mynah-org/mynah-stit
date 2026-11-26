@@ -2,7 +2,7 @@
 
 ## Unit tests (VERIFIED)
 
-48 tests. They use synthetic fixtures only: sine-tone "speech" islands in silence, written to a temp dir. They cover:
+49 tests. They use synthetic fixtures only: sine-tone "speech" islands in silence, written to a temp dir. They cover:
 - known silence;
 - clipping;
 - long-recording windows;
@@ -99,16 +99,25 @@ Result:
 All runs read-only on the data, CPU only, under `nice`, from the built wheel installed in a separate virtual
 environment on the host that holds the data; outputs only in a scratch directory.
 
-**EOS correction proposal: parity with the source tool's plan.** `stit eos-fix` on the first 600 and the first
+**EOS correction proposal: parity with the source tool's plans.** `stit eos-fix` on the first 600 and the first
 5,000 lines of the unified 21-language precomputed-latents training manifest, compared row by row with the source
-project's `eos_target_fix.py plan` output for the same manifest (default parameters: 45 dB, 0.15 s, 0.2 s, 30 dB):
+project's `eos_target_fix.py plan` output for the same manifest. Values compared per row: decision, reason, est, new
+end, old end, shift, word, word index, end class.
 
-| lines | unique rows compared | values compared (decision, reason, est, new end, old end, shift, word, index, end class) | identical | rows to modify, stit / source |
-|---|---|---|---|---|
-| 600 | 599 | 4,920 | **4,920** | 131 / 131 |
-| 5,000 | 4,903 | 40,175 | **40,175** | 1,008 / 1,008 |
+| parameters | lines | unique rows compared | values compared | identical | rows to modify, stit / source |
+|---|---|---|---|---|---|
+| **v2, current defaults** (50 dB, 0.25 s, 0.2 s, 30 dB) | 600 | 599 | 4,873 | **4,873** | 84 / 84 |
+| **v2, current defaults** | 5,000 | 4,903 | 39,817 | **39,817** | 623 / 623 |
+| v1, superseded (45 dB, 0.15 s, 0.2 s, 30 dB) | 600 | 599 | 4,920 | **4,920** | 131 / 131 |
+| v1, superseded | 5,000 | 4,903 | 40,175 | **40,175** | 1,008 / 1,008 |
 
-The unit tests reproduce the source tool's own `decide()` fixtures (late end corrected, good end kept, weak
+Why v1 was superseded (MEASURED by the source project, not re-run here): an ASR truncation check of old / new end
+pairs found a few plausible real word-end cuts with 45 dB / 0.15 s. With 50 dB / 0.25 s, 39,071 of the 328,546
+lines of the full manifest change, and a 336-pair ASR check shows end losses at noise level (7 with the new end vs
+11 in the opposite direction).
+
+The unit tests reproduce the source tool's own `decide()` fixtures (with the explicit v1 parameters they use) and
+check the v2 defaults, including a weak tail 37 dB below the peak that v1 misses and v2 keeps (late end corrected, good end kept, weak
 fricative tail kept, a last word that is itself quiet never cut, unaligned final number skipped). The parity checks
 the re-implementation of the rule, not whether the proposed ends are right: that needs listening and ASR (NOT
 VERIFIED).

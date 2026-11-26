@@ -52,7 +52,7 @@ def test_latents_findings_in_validate(data, tmp_path):
     assert rep["integrity_counts"]["latents_checked"] == 3 and rep["integrity_counts"]["latents_bad"] == 2
 
 
-# --- EOS target correction proposal: the fixtures of the source tool's tests --------------------------------------
+# --- EOS target correction proposal: the source tool's fixtures (explicit v1 parameters) ---------------------------
 def test_eos_fix_decide_late_end_is_corrected():
     db = [-10.0] * 150 + [-80.0] * 150          # speech to 1.5 s, silence after; last word aligned 1.0-2.6 s
     r = decide(db, 1.0, 2.6, 3.0, 45, 0.15, 0.2, 30)
@@ -69,6 +69,20 @@ def test_eos_fix_decide_keeps_good_and_weak_endings():
     r2 = decide(quiet_rel_row, 1.0, 2.6, 3.0, 45, 0.15, 0.2, 30)
     assert r2["reason"] in ("no_speech_found", "removed_part_not_quiet")      # never cut a quiet last word
     assert not r2["modify"]
+
+
+def test_eos_fix_v2_defaults_supersede_v1():
+    from stit.profiles.pocket_eos_fix import PARAMS, PARAMS_V1_SUPERSEDED
+    assert PARAMS == {"floor_db": 50.0, "safety": 0.25, "min_shift": 0.2, "word_margin_db": 30.0}
+    assert PARAMS_V1_SUPERSEDED["floor_db"] == 45.0 and PARAMS_V1_SUPERSEDED["safety"] == 0.15
+    db = [-10.0] * 150 + [-80.0] * 150
+    r = decide(db, 1.0, 2.6, 3.0)                                              # defaults = v2
+    assert r["modify"] and r["est"] == 1.5 and r["new_end"] == 1.75 and abs(r["shift"] - 0.85) < 1e-9
+    assert not decide(db, 1.0, 1.9, 3.0)["modify"]                             # 1.9 - 1.75 < 0.2: aligned_end_ok
+    weak = [-10.0] * 150 + [-47.0] * 40 + [-80.0] * 110                        # tail 37 dB below the row peak...
+    assert decide(weak, 1.0, 2.6, 3.0, 45, 0.15)["est"] == 1.5                 # ...v1 (45 dB) misses it
+    r = decide(weak, 1.0, 2.6, 3.0)
+    assert r["est"] == 1.9 and r["new_end"] == 2.15 and r["modify"]           # v2 (50 dB) keeps it, + 0.25 s
 
 
 def test_eos_fix_helpers():
@@ -92,7 +106,8 @@ def test_eos_fix_proposal_end_to_end_is_read_only(data, tmp_path):
     assert s["aa"]["last_word_unaligned"] == 1 and s["aa"].get("late_aligned_end", 0) == 0
     assert s["bb"]["late_aligned_end"] == 6                                     # +0.5 s late aligner, silence after
     r = next(v for v in rep["rows"].values() if v["lang"] == "bb")
-    assert r["modify"] and abs(r["shift"] - 0.35) < 0.02                         # 4.5 -> est 4.0 + 0.15
+    assert r["modify"] and abs(r["shift"] - 0.25) < 0.02                         # 4.5 -> est 4.0 + 0.25 (v2)
+    assert rep["params"]["params_version"] == "eos_fix/2"
     assert main(["eos-fix", m, "--out", m, "--quiet"]) == 3                      # never writes over the manifest
 
 

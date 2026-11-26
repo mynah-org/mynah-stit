@@ -137,9 +137,11 @@ Corpus names (MLS, Common Voice, FLEURS) refer to the public corpora the rows ca
 - **Prevention.**
   - Re-align the corpora that show a bias.
   - Or correct the last-word ends where the energy says speech stopped clearly earlier: `stit eos-fix` writes a
-    conservative **proposal** (end of the last 10 ms frame within 45 dB of the row peak + 0.15 s; only shifts of at
+    conservative **proposal** (end of the last 10 ms frame within 50 dB of the row peak + 0.25 s; only shifts of at
     least 0.2 s; never when the removed span is within 30 dB of the last word's own peak; unaligned last words are
-    left alone). stit never applies it. Listen to the largest shifts (`stit export-worst --proposal`) and check by
+    left alone). An earlier parameter set (45 dB, + 0.15 s) was superseded after an ASR truncation check found a
+    few plausible real word-end cuts; with the current set, a 336-pair ASR check shows end losses at noise level
+    (7 vs 11 in the opposite direction; MEASURED by the source project). stit never applies it. Listen to the largest shifts (`stit export-worst --proposal`) and check by
     ASR that no final consonant is cut before you apply it with your own tool. Whether the correction lowers the
     cap rate is NOT VERIFIED: it needs a matched training experiment.
   - Down-weight the rows with the longest kept silence.

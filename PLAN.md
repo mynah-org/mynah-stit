@@ -44,6 +44,8 @@
 - [x] `stit lock` / `stit verify` (none / stat / sha256 asset modes)
 - [x] `stit export-worst` (JSON windows, optional clips on the data host)
 - [x] `stit eos-fix` (read-only proposal; the source tool's rule; parity 40,175 / 40,175 values on 4,903 real rows)
+- [x] `stit eos-fix` defaults moved to the validated v2 set (50 dB, 0.25 s; v1 45 dB / 0.15 s superseded after the
+      ASR truncation check); parity with the v2 plan 4,873 / 4,873 (600 lines) and 39,817 / 39,817 (5,000 lines)
 - [x] CI workflow file (tests 3.9–3.12 + macOS 3.12, ruff, package build): written, runs only once pushed
 - [x] Real-data release checks in the sandbox (docs/validation.md)
 

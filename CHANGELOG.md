@@ -11,14 +11,16 @@ All notable changes to this project are documented here. The format follows
 - `stit profile`: model-agnostic integrity (missing / unreadable audio, latents listed without audio, duration
   agreement, alignment sanity), level and clipping statistics, lead / trail / internal silence estimates, per-corpus
   aligner late-end bias, outliers; per-file cache; process pool.
-- `stit validate --profile pocket_tts_phonemic` (profile version 2): the Pocket TTS phonemic fine-tuning contract.
+- `stit validate --profile pocket_tts_phonemic` (profile version 3): the Pocket TTS phonemic fine-tuning contract.
   Trainer rules as FAIL; the trained EOS target rebuilt with the upstream loader's cut and trim rules (RNG sequence
   replicated) and its trailing non-speech, late-end bias, keeps-file-end, no-cut and exposure checks as WARNING / HOLD.
 - Latents integrity without torch: the safetensors header is read with the standard library; missing, unreadable,
   truncated or mis-sized latents and frame counts that do not match duration x frame rate are FAIL
   (`--latents-frame-rate` in `profile`, always on in the Pocket profile at 12.5 frames/s).
 - `stit eos-fix`: a read-only EOS target correction proposal for Pocket TTS manifests (conservative energy rule;
-  never modifies a manifest).
+  never modifies a manifest). Defaults are parameter set `eos_fix/2`: 50 dB floor, 0.25 s safety, 0.2 s minimum
+  shift, 30 dB word margin. The first set (45 dB, 0.15 s) is superseded: an ASR truncation check found a few
+  plausible real word-end cuts with it.
 - `stit export-worst`: the worst N rows per check and language with listening windows, optionally short WAV clips.
 - `stit lock` / `stit verify`: sha256 locks of manifests, optionally with sizes or sha256 of every referenced file.
 - `stit compare` (KS, PSI), `stit telemetry` (schema `stit.telemetry/1`), `stit gate` (absolute and
