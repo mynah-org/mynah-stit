@@ -284,3 +284,20 @@ def test_mcnemar_on_matched_items():
     p = pair(a, b)
     assert (p["both"], p["only_a"], p["only_b"]) == (10, 20, 2)
     assert p["p_mcnemar"] == float(f"{mcnemar_exact(20, 2):.3g}") and p["p_mcnemar"] < 0.001
+
+
+def test_overlap_without_attempted_always_warns(tmp_path):
+    # the same item is missing from both runs: the item sets agree, yet the denominator is still incomplete
+    a = {f"i{k}": k < 5 for k in range(1, 40)}
+    b = {f"i{k}": k < 7 for k in range(1, 40)}
+    fa, fb, att, out = (tmp_path / x for x in ("a.json", "b.json", "att.json", "ov.json"))
+    fa.write_text(json.dumps(a))
+    fb.write_text(json.dumps(b))
+    assert main(["gate", "--overlap", str(fa), str(fb), "--out", str(out), "--quiet"]) == 0
+    checks = [f["check"] for f in json.loads(out.read_text())["findings"]]
+    assert "overlap.universe_unchecked" in checks
+    att.write_text(json.dumps([f"i{k}" for k in range(40)]))
+    assert main(["gate", "--overlap", str(fa), str(fb), "--attempted", str(att), "--out", str(out), "--quiet"]) == 0
+    rep = json.loads(out.read_text())
+    assert not any(f["check"].startswith("overlap.universe") for f in rep["findings"])
+    assert rep["pairs"][0]["failed_a"] == 5 and rep["pairs"][0]["failed_b"] == 7    # i0 counted as failed in both

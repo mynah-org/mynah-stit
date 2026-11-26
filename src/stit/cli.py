@@ -311,6 +311,12 @@ def _overlap(a) -> int:
                           "from a run (failed generation, no audio) drops out silently",
                           "pass --attempted with the attempted item list so missing results stay in the comparison",
                           kind="statistical"))
+    else:
+        fs.append(Finding("overlap.universe_unchecked", WARNING,
+                          "no attempted list: the runs cover the same items, but an item that produced no result in "
+                          "every run (for example the same failed generation) is invisible to this comparison",
+                          "pass --attempted with the attempted item list so missing results stay in the comparison",
+                          kind="statistical"))
     rep = {"tool": "stit", "version": __version__, "kind": "overlap", **overlap(runs)}
     if universe:
         rep["universe"] = universe
