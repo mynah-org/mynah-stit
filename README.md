@@ -66,7 +66,7 @@ One JSON object per line:
 | `lock` / `verify` | sha256 lock of manifests (optionally sizes or sha256 of every referenced file); `verify` fails on any change | reproducibility gate before a run |
 | `compare` | distribution shift (KS, PSI) between two profile reports | a new data version |
 | `telemetry` | reads `stit.telemetry/1` events appended by your training wrapper: consumed exposure, probe trends | during training |
-| `gate` | promotion gate over metric JSON from your evaluation harness; a metric without data blocks; warns when an EMA milestone still mostly holds the parent (`--ema-decay`, `--ema-steps`); `--overlap` measures how failed items recur across runs and builds a recurring hard-case suite | after training |
+| `gate` | promotion gate over metric JSON from your evaluation harness; a metric without data blocks; warns when an EMA milestone still mostly holds the parent (`--ema-decay`, `--ema-steps`); `--overlap` measures how failed items recur across runs (hypergeometric), compares two runs on matched items (exact McNemar) and builds a recurring hard-case suite | after training |
 | `ema-inertia` | the parent's share d^n of a resumed EMA after n steps | planning milestones |
 | `phonemes` | IPA inventory, coverage, exposure from consumed counts, contrast collapse; `--tokenizer tokenizer.json` finds characters read only through byte fallback or the unknown token | frontends / G2P / tokenizers |
 | `supervision` | effective supervision exposure: what survives each stage (sampled, cut, tokenized, loss-masked, effective), per language / corpus / length bucket; a group that disappears is FAIL | what the loss actually saw |
@@ -154,6 +154,9 @@ The numbers match the source project's reference tools exactly on real manifests
   risks and bookkeeping errors; free-running gates on independent items decide. The recovery that worked (an EOS
   head refitted on free-running states, judged on independent final sets) and the two that did not are in
   [docs/case-study-eos-recovery.md](docs/case-study-eos-recovery.md).
+- **Correct supervision is not a recovered model either.** Restoring the EOS positive that the upstream trainer
+  never gives the longest row of a batch fixed the supervision (VERIFIED on real batches) and reduced caps only
+  modestly in a matched A/B (MEASURED): [docs/case-study-eos-supervision.md](docs/case-study-eos-supervision.md).
 - Reports separate MEASURED facts, STATISTICAL findings (WARNING / HOLD) and causal HYPOTHESES (INFO only).
 
 ## Documentation
@@ -161,7 +164,9 @@ The numbers match the source project's reference tools exactly on real manifests
 - [docs/architecture.md](docs/architecture.md): modules, levels, reproducibility, extension points (ASR, streaming
   and duplex profiles are planned, not implemented).
 - [docs/failure-modes.md](docs/failure-modes.md): what went wrong, how it is detected, the limits.
-- [docs/case-study-eos-recovery.md](docs/case-study-eos-recovery.md): the EOS recovery phase (two negative results,
+- [docs/case-study-eos-supervision.md](docs/case-study-eos-supervision.md): case study 2, supervision correctness
+  (the missing EOS positive, its fix and a matched A/B with two replicas and two controls).
+- [docs/case-study-eos-recovery.md](docs/case-study-eos-recovery.md): case study 1, capability recovery (two negative results,
   one checkpoint-level correction) and the accounting checks it produced.
 - [docs/inventory.md](docs/inventory.md): which source tools were extracted, adapted or left out.
 - [docs/validation.md](docs/validation.md): tests, parity checks and real-data runs.

@@ -267,9 +267,11 @@ holds.
   Part of a cap rate is item difficulty, not checkpoint quality. Compare checkpoints on matched items, and track
   the hard-case suite separately.
 - **Detection.** `stit gate --overlap RUN...` over per-item result files (`{item: failed}`) reports, for each pair
-  of runs, the Jaccard index, the observed overlap against the independence expectation, and a hypergeometric
-  upper-tail p. `--suite-min-failed K --suite-out FILE` writes the items failed in ≥ K runs, with the run files and
-  their sha256, so the suite is fixed before the next experiment.
+  of runs, the Jaccard index, the observed overlap against the independence expectation, a hypergeometric
+  upper-tail p (do failures recur?) and an exact McNemar p on the discordant items (does one run fail less than the
+  other on the same items?). `--suite-min-failed K --suite-out FILE` writes the items failed in ≥ K runs, with the
+  run files and their sha256, so the suite is fixed before the next experiment. Without `--attempted` every
+  comparison carries a WARNING: an item missing from every run cannot be seen in the result files.
 - **EMA inertia (MEASURED arithmetic, VERIFIED formula).** A run resumed with the parent's EMA (decay d) keeps the
   parent's share d^n of the EMA weights after n steps. For 0.999 that is .78 at +250, .61 at +500 and .37 at
   +1000. An EMA milestone of a short run mostly reflects the parent, so it must not be the primary measure of an
@@ -294,10 +296,13 @@ holds.
   - `stit eos-positives`: the Pocket TTS adapter. From the target lengths of real batches it reports which rows got
     an EOS positive. A positive on a max-duration crop is FAIL. Missing positives concentrated in a group are
     WARNING / HOLD.
+- **Follow-up (MEASURED).** The positive was restored on complete rows only, and tested in a matched A/B with two
+  replicas against two controls. The supervision defect is fixed (every batch padded, crops untouched), and caps fell
+  consistently but modestly at +1000 (African raw about .10 → .07), mostly on long texts. The pre-registered
+  acceptance was not met in full, and it is not a recovery. See docs/case-study-eos-supervision.md.
 - **Limitation.** These are exposure measurements. That long targets stop worse *because* of the missing positives
-  is a HYPOTHESIS, not separated from label timing (§6) or free-running drift; a matched arm with the positive
-  restored on complete rows would test it (NOT VERIFIED). Batches from a simulated sampler approximate the real
-  loader. See docs/case-study-eos-recovery.md §5.
+  remains a HYPOTHESIS, not separated from label timing (§6) or free-running drift. Batches from a simulated sampler
+  approximate the real loader; say so when reporting them.
 
 ## 12. Evaluation accounting: denominators, partitions and censoring
 

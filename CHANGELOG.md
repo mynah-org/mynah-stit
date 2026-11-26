@@ -6,6 +6,20 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- `stit gate --overlap`: every pair also reports the discordant counts `only_a` / `only_b` and an exact McNemar p
+  (`p_mcnemar`), the test for "does one run fail less than the other on the same items"; `p_upper` stays the test
+  for recurrence.
+- docs/case-study-eos-supervision.md: case study 2 (supervision correctness, the missing EOS positive and its matched
+  A/B), kept separate from case study 1 (capability recovery, docs/case-study-eos-recovery.md).
+- docs/validation.md: the accounting and supervision checks run on real artifacts, with positive and negative
+  controls.
+
+### Fixed
+- `stit eos-margin`: an item that stopped within the tolerance before the verified end no longer drops out of the
+  margin denominator (its margin is a censored lower bound >= 0); items without logits raise a WARNING with an upper
+  bound on the premature share; items that neither crossed nor capped are flagged as inconsistent input.
+- `stit gate --overlap` without `--attempted` now always warns (`overlap.universe_unchecked`): an item missing from
+  every run is invisible in the result files.
 - `stit supervision`: effective supervision exposure, a stage funnel (nominal, sampled, cut / cropped, tokenized,
   loss-masked, effective) reported by the caller, per language / corpus / length bucket; a group that disappears is
   FAIL, a share that moves is WARNING / HOLD.

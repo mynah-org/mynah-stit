@@ -1,4 +1,10 @@
-# Case study: recovering end-of-speech (EOS) behaviour in a fine-tuned Pocket TTS checkpoint
+# Case study 1: capability recovery, end-of-speech (EOS) behaviour of a fine-tuned Pocket TTS checkpoint (D1)
+
+This is the first of two separate case studies. This one is about **capability recovery**: repairing what one
+trained checkpoint does in free-running generation. The second,
+[case-study-eos-supervision.md](case-study-eos-supervision.md) (E4), is about **supervision correctness**: whether
+the trainer supervised what it claimed to. They are different questions with different evidence, and neither
+result transfers to the other.
 
 This is the record of one recovery phase in the source project, and of what it changed in stit. It describes
 facts only. Labels:
@@ -13,7 +19,8 @@ capped on 15–20 % of the African evaluation items with the production decoder 
 selection did not see this. Teacher forced on real audio, the same checkpoint separated the true end from internal
 pauses almost perfectly.
 
-Three interventions were tried. Two did not beat matched controls. One worked, as a checkpoint-level correction.
+Three recovery interventions were tried. Two did not beat matched controls. One worked, as a checkpoint-level
+correction.
 
 ## 1. Negative result: data-only correction of the EOS targets (experiment X)
 
@@ -131,26 +138,12 @@ seed; counts on attempted items).**
 | Stopped items' end logits are cut at their first crossing; capped items show their full maximum. | Comparing the two as peaks mixes a lower bound with a maximum. | `stit eos-margin` reports `stopped_cross_value` (censored) and `capped_max` separately, and judges groups by shares, not pooled means. |
 | Capped items recurred across raw / EMA weights, milestones, arms and the parent (3–6× chance). | A rate change on a different item set is not a checkpoint change. | `stit gate --overlap` and the hard-case suite (failure-modes §10). Caveat from an independent review: every run used the same noise seed per batch, so part of that overlap may be shared noise rather than item difficulty (NOT VERIFIED). |
 
-## 5. Missing EOS positives on the longest rows (VERIFIED in code; effect HYPOTHESIS)
+## 5. The missing EOS positive is case study 2
 
-- **The rule (VERIFIED in the upstream trainer).** `encode_batch` builds the mask over T = the batch's padded
-  length. The EOS target is `~mask` with frame 0 forced to 0, and the loss covers the valid frames plus the first
-  invalid one. So a row's only positive is frame n, which exists only when n < T. The longest row of each batch,
-  and every row tied with it, is trained only on "continue".
-- **A max-duration crop** is an incomplete utterance. Upstream it gets no positive, because it is the longest row of
-  its batch. A positive there would train a stop in mid-sentence. "Padding every row by one frame" must therefore
-  exclude cropped rows.
-- **Size (MEASURED by an independent review, using a loader simulation with approximate token counts, batch 32).**
-  The longest-row rule removed the positive from 3.3 % of rows overall, but from 30 % of targets of 200–249 frames
-  and 86 % of targets of 250–299 frames.
-- **Effect (HYPOTHESIS).** This may under-train the end of long utterances, which is consistent with the cap rate
-  rising with length. It is not separated from label timing (late alignments, §6 of failure-modes) or from
-  free-running drift. Restoring the positive on complete rows in one matched training arm would test it. That arm
-  was not run (NOT VERIFIED).
-- **stit check.** `stit eos-positives` takes the target lengths of real batches (a trainer-side `batch` telemetry
-  event, or a faithful loader replay) and reports which rows got a positive, per language and length bucket. A
-  positive on a cropped row is FAIL. Missing positives concentrated in a group are WARNING / HOLD, with the causal
-  reading printed separately as a HYPOTHESIS.
+The upstream trainer gives no EOS positive to the longest row of each batch (VERIFIED in code). Restoring it is a
+correction of the training supervision, not of this checkpoint, and it was tested separately in a matched A/B with
+two replicas against two controls. The defect is fixed and verified; the cap reduction was consistent but modest
+and it is not a recovery (MEASURED). See [case-study-eos-supervision.md](case-study-eos-supervision.md).
 
 ## 6. What this does not show
 

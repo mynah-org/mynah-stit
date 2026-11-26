@@ -46,7 +46,8 @@ Effective supervision and evaluation accounting (model-agnostic core, model adap
  batch target lengths ────► profiles/pocket_eos_positives   Pocket TTS contract: EOS positive only when n < T;
    (telemetry "batch")                    longest / tied rows get none, crops must get none; feeds the funnel
  attempted items + runs ──► universe      rates over attempted items (missing = failed, or unknown with bounds)
-                            recurrence    gate --overlap --attempted: matched-item overlap on the full universe
+                            recurrence    gate --overlap --attempted: matched-item overlap and McNemar on the
+                                          full universe
  fit / calib / final ─────► partitions    shared normalised text or clip = FAIL (assert_disjoint refuses)
  per-item stop logits ────► eos_margin    margin at a verified end, first crossing, censoring kept explicit
 ```
@@ -152,8 +153,10 @@ Planned profiles, documented here and not implemented:
   The reader aggregates the events and applies exposure and probe-trend checks. It contains no trainer integration;
   the pure helpers (`roc_auc`, `pr_auc`, `recall_at`) let a trainer-side script fill the probe events.
 - `gate --overlap RUN...` (`recurrence.py`): per-item failure files from several runs (`{item: failed}`). It
-  reports pairwise Jaccard, the observed overlap against chance (|A| x |B| / n on shared items) and a hypergeometric
-  p. With `--suite-min-failed K --suite-out FILE` it writes a recurring hard-case suite (`stit.hard_cases/1`: the
+  reports pairwise Jaccard, the observed overlap against chance (|A| x |B| / n on shared items), a hypergeometric
+  p for recurrence and an exact McNemar p on the discordant items (`only_a` / `only_b`) for a difference between the
+  two runs on the same items. Without `--attempted` it always warns (`overlap.universe_incomplete` when the item
+  sets differ, `overlap.universe_unchecked` otherwise). With `--suite-min-failed K --suite-out FILE` it writes a recurring hard-case suite (`stit.hard_cases/1`: the
   rule, k, the run files with their sha256, and per-item counts). MEASURED in the source project: failures overlap
   3–6× chance (Jaccard .32–.62), so checkpoints must be compared on matched items.
 - EMA inertia (`recurrence.ema_parent_weight`, `stit ema-inertia`): the parent keeps d^n of a resumed EMA

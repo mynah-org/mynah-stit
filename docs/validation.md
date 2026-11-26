@@ -2,7 +2,7 @@
 
 ## Unit tests (VERIFIED)
 
-68 tests. They use synthetic fixtures only: sine-tone "speech" islands in silence, written to a temp dir. They cover:
+71 tests. They use synthetic fixtures only: sine-tone "speech" islands in silence, written to a temp dir. They cover:
 - known silence;
 - clipping;
 - long-recording windows;
@@ -39,10 +39,29 @@
   overlap on the completed universe;
 - partitions: shared normalised text and shared clip are FAIL, unchecked fields WARNING;
 - EOS margins: crossing time, censoring of stopped peaks, censoring above the decoder threshold, no-output and
-  unverified items kept in the counts, the length-trend hypothesis.
+  unverified items kept in the counts (with a WARNING and an upper bound), a stop just before the verified end kept
+  in the margin denominator, the length-trend hypothesis;
+- matched-item McNemar (exact binomial) and the overlap WARNING whenever no attempted list is given.
 
-The new checks (supervision, eos-positives, universe, partitions, eos-margin) have been run on synthetic inputs
-only; none has been run on real batches or real evaluation directories yet (NOT VERIFIED).
+## Accounting and supervision checks on real artifacts (MEASURED, 2026-11-26)
+
+Inputs: the archived outputs of the source project's EOS work (case studies 1 and 2): a loader replay of 1000
+training batches, per-item evaluation results of four runs (two fix replicas, two controls, raw and EMA), and the
+fit / calibration / final item sets of the head refit. Read-only, CPU only, from a source copy of this repository;
+every negative control was built by perturbing a copy. Only JSON summaries left the host.
+
+| check | positive control (real data) | negative control (perturbed copy) |
+|---|---|---|
+| `eos-positives` | 1000 batches, 32,000 rows: 1,045 missing positives, identical to the replay's own accounting in total, per language (21) and per length bucket (6); HOLD on the long buckets | all-complete batches padded by one frame (the fix): 0 missing, PASS. The longest row of 10 batches marked cropped and padded: 10 `cropped_positive`, FAIL (exit 1). The same crops unpadded (upstream): 10 `cropped_no_positive`, no FAIL |
+| `supervision` | sampled → eos_positive from the same batches: HOLD on the ≥ 20 s bucket (share ×0.10 of its sampled share) | every zu row removed from the last stage: `supervision.lang_unsupervised` FAIL for zu |
+| `universe` | 8 runs over 336 attempted items, one item without audio in every run: e.g. 20 / 336 = .0595 against .0567 over results only; the source tool reported n = 335 | 5 capped items deleted from a result file: rate stays .0595 (results only: .042), WARNING `universe.missing_results` = 6. A result for an unattempted item: exit 3 with the offending key. `--missing-as unknown`: bounds [.0565, .0595] |
+| `gate --overlap` (McNemar) | the same per-item cap files as the source project's paired analysis: all 12 pairs (raw and EMA, +1000) give identical discordant counts and identical exact p to 3 decimals (e.g. 9 / 29, p = .002) | 5 capped items dropped from one run, no attempted list: the pair shrinks to 330 items and p falls from .00075 to .00004 (a false gain), with `overlap.universe_incomplete`; with `--attempted` the original counts come back. Runs that lose the same item: `overlap.universe_unchecked` |
+| `partitions` | fit / calibration / final of the head refit (African 364 / 336 / 168, European 196 / 224 / 168) on text and clip: PASS, 0 shared | one fit item copied into final: FAIL on text and clip. A calibration sentence re-cased, re-punctuated and given a new clip path: FAIL on text. Default fields (the sets record no voice prompt): WARNING `partition.field_missing` |
+| determinism | `eos-positives` and `partitions` reports byte-identical across two runs | |
+
+Not run on real data: `eos-margin` (the archived evaluations keep peak logits, not per-step logit sequences; NOT
+VERIFIED on real inputs). The source tools' own outputs disagreed on one item's cap flag in two of the eight runs;
+the comparison above used one tool's files for every run.
 
 `tests/test_pocket.py::test_cut_matches_the_upstream_rule_and_rng_sequence` compares the prompt-cut
 re-implementation with a reference copy of the upstream function on 2000 random alignments. It checks that both
@@ -153,7 +172,8 @@ worker): `cmp` identical. The same property is a unit test for `profile`, `valid
 without the cache and the process pool).
 
 **Packaging (VERIFIED, local).** `python -m build` gives an sdist (with tests, docs and examples) and a pure-Python
-wheel. The wheel, installed with its `test` extra into a fresh virtual environment, passes the 48 tests against the
+wheel. The wheel, installed with its `test` extra into a fresh virtual environment, passed the 48 tests of that
+release (71 at the pre-publication review, same four interpreters) against the
 installed package on Python 3.9.25, 3.10.0 (pytest resolved to 8.3.5 by the pin), 3.11.14 and 3.12.13; the `stit`
 entry point runs on each.
 
