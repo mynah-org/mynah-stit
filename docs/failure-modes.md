@@ -26,8 +26,11 @@ Corpus names (MLS, Common Voice, FLEURS) refer to the public corpora the rows ca
 - **Detection.** A row that lists a latents file while its audio is missing or unreadable is a hard FAIL
   (`integrity.audio_missing_with_latents`). During training, count what the training loop actually consumes per
   language (telemetry `exposure` events) and fail on a language that is never consumed.
+  Latents files are checked too, without torch: the safetensors header must parse, the `latents` tensor must fit in
+  the file, and its frame count must match duration x frame rate (`integrity.latents_*`).
 - **Prevention.** Run the integrity check over every row (not a sample) on the training host itself, before every
-  run. Stop the run at the first skipped sample.
+  run (`stit profile --no-audio --require-alignment --latents-frame-rate 12.5`). Stop the run at the first skipped
+  sample.
 - **Limitation.** stit checks that files exist and decode. It does not run your trainer's loader. A loader that fails
   for another reason (tokenizer, shape) still needs a trainer-side check (a real loader pass and a forward pass per
   language).
@@ -56,9 +59,9 @@ Corpus names (MLS, Common Voice, FLEURS) refer to the public corpora the rows ca
   - The same utterance in both splits is FAIL. The same text with different audio is WARNING.
   - A language with no validation row is WARNING.
   - Precomputed latents in a validation manifest are FAIL (the upstream trainer validates in audio mode).
-- **Prevention.** Record the sha256 of the train and validation manifests next to each gate report, and refuse to
-  train on a file that differs from the one the gate checked. (Not implemented in stit: it belongs in the training
-  wrapper.)
+- **Prevention.** Lock the train and validation manifests when the gates pass (`stit lock --assets stat` or
+  `--assets sha256`), and run `stit verify` in the training wrapper right before the run: it exits 1 on any changed
+  manifest or referenced file. Every stit report also records the sha256 of its inputs in its `header`.
 
 ## 4. Phoneme and tokenizer inconsistencies
 
@@ -113,19 +116,32 @@ Corpus names (MLS, Common Voice, FLEURS) refer to the public corpora the rows ca
   | long FLEURS rows (zu, yo, ko) | 0.11–0.31 / 2.0–2.8 | **26–41 %** |
   | FLEURS ha, sw, am, rw, hi | 0.01–0.09 / 0.49–0.69 | 0–7 % |
 
-  stit reproduces these numbers exactly (docs/validation.md).
+  stit reproduces these numbers exactly (docs/validation.md). On the unified 21-language mix (MEASURED, same
+  method): more than 1 s is kept in 26–43 % of the zu, yo and ko rows, 8–19 % of the Common Voice languages (the
+  aligner ends the last word +0.4 to +0.5 s late) and at most 2 % of the MLS languages.
 - **Effect on models (MEASURED, but not causal).**
   - The languages with the worst targets are the ones where fine-tuned checkpoints most often run to the generation
-    cap.
-  - A published checkpoint trained on the same kind of rows (zu: 41 % of rows > 1 s) capped on 0 of 335 items.
-  - The data property marks **vulnerable** languages. It does not predict which checkpoint fails (HYPOTHESIS for
-    the training-side causes: the small EOS weight, a weakly trained unconditional branch).
+    cap. Across the 7 African languages, the Spearman rank correlation between the share of targets keeping > 1 s
+    and one checkpoint's per-language cap rate is .89; across the 14 European languages, where caps are few, it is
+    .27.
+  - A published checkpoint trained on the same kind of rows (zu: 41 % of rows > 1 s) capped on 0 of 335 items: a
+    counterexample in strength.
+  - The data property marks **vulnerable** languages. It does not predict which checkpoint fails.
+  - HYPOTHESIS (the upstream loader's own stated mechanism, not demonstrated here): a model trained on targets that
+    keep up to 2 s of silence before the single EOS positive learns that "silence, then stop" is legitimate,
+    generates silence of variable length, and can miss the one-frame EOS event; nothing brings the logit back up
+    afterwards, because frames after the end are never trained.
 - **Detection.** `pocket.trail_gt_1.0` (WARNING > 5 %, HOLD > 20 % of rows), plus the late-end bias (§5).
   Internal pauses are reported as INFO only, because pauses inside speech are legitimate. Only the region between
   the last speech and the target end is interpreted.
-- **Prevention (not implemented by stit, it never edits data).**
+- **Prevention.**
   - Re-align the corpora that show a bias.
-  - Trim by energy where the aligner is unreliable.
+  - Or correct the last-word ends where the energy says speech stopped clearly earlier: `stit eos-fix` writes a
+    conservative **proposal** (end of the last 10 ms frame within 45 dB of the row peak + 0.15 s; only shifts of at
+    least 0.2 s; never when the removed span is within 30 dB of the last word's own peak; unaligned last words are
+    left alone). stit never applies it. Listen to the largest shifts (`stit export-worst --proposal`) and check by
+    ASR that no final consonant is cut before you apply it with your own tool. Whether the correction lowers the
+    cap rate is NOT VERIFIED: it needs a matched training experiment.
   - Down-weight the rows with the longest kept silence.
 
 ## 7. WER improvements hiding native-capability regressions
@@ -140,8 +156,10 @@ Corpus names (MLS, Common Voice, FLEURS) refer to the public corpora the rows ca
   - premature ends.
 
   Inference-only tests refuted these as the cause: terminal punctuation, EOS head drift, missing EOS supervision,
-  and the CFG combination. The measured mechanism is a weak end-versus-pause discrimination of the fine-tuned
-  backbone.
+  the CFG combination, and a voice prompt that ends mid-speech (ending every prompt on a pause left the cap counts
+  unchanged; MEASURED). With real audio as context (teacher forcing), every checkpoint, good or bad, separates the
+  true end from internal pauses (ROC-AUC .98–.997, MEASURED): the failure is in free-running generation, not in a
+  weak end-versus-pause discrimination of the supervision.
 - **Detection.** A promotion gate over the capability metrics, not just WER (`stit gate`):
   - the EOS cap rate;
   - wasted seconds after speech;
@@ -150,8 +168,12 @@ Corpus names (MLS, Common Voice, FLEURS) refer to the public corpora the rows ca
   - the speaker margin.
 
   Thresholds come from the measured distributions of known-good checkpoints. A metric without data is NOT_MEASURED
-  and blocks like FAIL. During training, a teacher-forced EOS probe (end-versus-pause ROC-AUC, recall at the decoder
-  threshold) gives an early signal (telemetry `eos_probe`).
+  and blocks like FAIL.
+- **A teacher-forced EOS probe does not predict free-running failures (MEASURED).** Checkpoints with 0 % and with
+  13–35 % caps had the same end-versus-pause AUC, end logit and recall at the decoder threshold on held-out real
+  rows; an EMA checkpoint looked better than its raw parent teacher-forced and capped more in generation. The probe
+  (telemetry `eos_probe`) stays useful as a diagnostic: a drop in AUC or recall flags broken supervision. It is not
+  a promotion signal, and no stit profile or gate claims that it predicts generation.
 - **Limitation.** stit computes neither of these. It gates on metric JSON produced by your evaluation harness.
   Dataset statistics do not predict every regression.
 
@@ -165,6 +187,25 @@ Corpus names (MLS, Common Voice, FLEURS) refer to the public corpora the rows ca
   - The mixed models later spoke the prompt's words on short evaluation texts (MEASURED).
   - The link between the two is a HYPOTHESIS.
 - **Detection.** `pocket.no_cut` (WARNING > 2 %, HOLD > 10 %).
+
+## 9. The no-EOS failure follows the data / recipe class, not the architecture or one implementation
+
+- **Not a general Pocket TTS limitation (MEASURED, inference only).** The released 24-layer Kyutai Pocket TTS models
+  for Italian, Spanish, French, German, Dutch and Portuguese stop correctly on our European sentence items at every
+  EOS threshold from −1 to −4: 0 caps on 96 items at −1, and at most 1 truncation in 16 items per language at −2 and
+  −4, with terminal punctuation (at most 4 in 16 without it).
+- **Not specific to our implementation (MEASURED, inference only).** Africa TTS's released models, trained with the
+  same trainer (the loader is byte-identical, VERIFIED) and the same IPA tokenizer on comparable African data, show
+  the same no-EOS failure on our African items: the 24-layer base at its recommended guidance (cfg 2) caps on 18.5 %
+  at −1, and at its own default threshold −4 it stops but truncates 27 %; the 6-layer distilled model caps on 40 %
+  at −1. No threshold both stops and does not cut. (These comparisons use our items and our IPA frontend; their own
+  frontend and voices might do better: NOT VERIFIED.)
+- **Reading.** The failure follows the training data / recipe class (trailing silence in the trained targets, §6),
+  not the architecture or our code. That the data is the *cause* is a HYPOTHESIS until a matched training experiment
+  with corrected targets is run.
+- **Detection.** The data side is `pocket.trail_gt_1.0` and the late-end bias (§5, §6); the model side is a
+  free-running gate (§7). A threshold change (−1.5 instead of −1) trades caps for truncations: a mitigation, never
+  a pass.
 
 ## Not covered (yet)
 

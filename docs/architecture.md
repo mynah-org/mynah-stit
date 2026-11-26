@@ -12,6 +12,7 @@ manifest.jsonl ──► manifest      schema, grouping (lang / corpus), duplica
                     ▼
                  integrity       per row: exists, decodes, header, duration agreement, latents vs audio,
                     │            alignment facts            (process pool + path/mtime/size cache)
+                    │  latents   safetensors header (stdlib): tensor present, fits the file, frames = dur x rate
                     ▼
                  audio           energy framing: level, clipping, lead / trail / internal silence (estimates)
                  alignment       words inside the utterance, monotonic, last spoken word, late-end bias
@@ -29,7 +30,12 @@ manifest.jsonl ──► manifest      schema, grouping (lang / corpus), duplica
    group)         trend; schema stit.telemetry/1   NOT_MEASURED blocks like FAIL
         └───────────┴──────────────┬───────────────┘
                                    ▼
-                     report: JSON (source of truth) + text summary, verdict, exit code
+                     report: header (versions, params, input sha256) + canonical JSON (source of truth)
+                             + text / md summary, verdict, exit code
+
+  side tools:  lock / verify     sha256 lock of manifests (+ sizes or sha256 of referenced files)
+               eos-fix           Pocket TTS EOS target correction PROPOSAL (profiles/pocket_eos_fix; edits nothing)
+               export-worst      worst rows per check and language, listening windows (+ clips on the data host)
 ```
 
 ## Levels and exit codes
@@ -43,23 +49,39 @@ manifest.jsonl ──► manifest      schema, grouping (lang / corpus), duplica
 | NOT_MEASURED | required metric without data (gates) | 1 |
 | FAIL | hard integrity violation or a failed gate | 1 |
 
-Usage errors exit with 3. Each finding carries a `kind`:
+Usage and input errors exit with 3 (argparse's own exit 2 is remapped, because 2 means HOLD). Every text summary
+ends with a "Next step" line for its verdict. Each finding carries a `kind`:
 - `integrity`: hard checks;
 - `statistical`: thresholds on distributions;
 - `info`.
 
 Reports print the three kinds in separate sections.
 
+## Reproducibility
+
+- `report.dumps` writes canonical JSON: sorted keys, UTF-8, and without the volatile fields (`seconds`, `cache`), so
+  two runs over the same inputs with the same parameters are byte-identical (`tests/test_release.py`, and on real
+  data in docs/validation.md). Process-pool results keep the input order.
+- Every CLI report has a `header` (schema `stit.report/1`): tool version, command, profile name and `version`, every
+  parameter that can change the result (seeds included; `--workers`, `--cache` and output flags are excluded
+  because they cannot), and the sha256 and size of every input file.
+- A profile's `version` is bumped whenever one of its rules, thresholds or measurements changes.
+- The cache file records its schema and the tool version; any other cache is ignored and rebuilt.
+- `stit lock` writes no timestamps: locking the same inputs twice gives the same file.
+
 ## Read-only guarantee
 
-No module opens a dataset file for writing. Outputs go only to `--out` and `--cache`, and tests check that a profile
+No module opens a dataset file for writing. `eos-fix` refuses an `--out` equal to its manifest; `export-worst`
+refuses an output directory that already holds an export; `lock` refuses to replace a lock without `--force`. Outputs go only to `--out` and `--cache`, and tests check that a profile
 run leaves the dataset directory unchanged. Audio is decoded with soundfile; nothing is resampled or rewritten.
 
 ## Performance
 
 - Header checks and window reads run in a process pool (`--workers`).
 - Per-file measurements are cached by (absolute path, mtime, size, analysis parameters, row window, alignment
-  digest), so a re-run only measures changed files.
+  digest, latents file mtime and size), so a re-run only measures changed files.
+- Manifests are loaded into memory: a 136k-line manifest with word alignments takes about 3 GB of RAM. Use
+  `--limit` / `--per-lang` for quick checks on small machines.
 - The Pocket profile draws its prompt cuts sequentially, because the RNG order is the manifest order; only the audio
   reads are parallel.
 
@@ -96,7 +118,8 @@ Planned profiles, documented here and not implemented:
 
 - `telemetry`: an append-only JSONL schema (`stit.telemetry/1`) with three event kinds:
   - `exposure`: consumed samples per language;
-  - `eos_probe`: teacher-forced end-vs-pause metrics;
+  - `eos_probe`: teacher-forced end-vs-pause metrics (a diagnostic of the supervision, NOT a predictor of
+    free-running failures: see failure-modes §7);
   - `metric`.
 
   The reader aggregates the events and applies exposure and probe-trend checks. It contains no trainer integration;

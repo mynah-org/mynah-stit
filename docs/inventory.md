@@ -9,10 +9,10 @@ Each piece of functionality is classified as one of:
 
 | source tool | functionality | class | where in stit / why not |
 |---|---|---|---|
-| `data_gate` | sha256 of a manifest | c | training-wrapper concern (verify before train); documented in failure-modes §3 |
+| `data_gate` | sha256 of a manifest, verified before train | a | `stit lock` / `stit verify` (generalised: several manifests, optional size or sha256 of every referenced file) |
 | `data_gate` | manifest resolution for precomputed latents (`*_latents.jsonl` + meta) | c | trainer convention; stit checks the `latents_file` of each row instead |
 | `data_gate` | first row per (path, start) of a weighted manifest | a | `manifest.unique`, `manifest.duplicates` |
-| `data_gate` | latent frame count vs duration | b | not implemented: needs the latents' tensor reader (safetensors / torch); TODO for a profile option |
+| `data_gate` | latent frame count vs duration | b | `latents` (safetensors header read with the stdlib, no torch) + `--latents-frame-rate`; 12.5 frames/s in the Pocket profile |
 | `data_gate` | every row through the trainer's `_sample`, a forward pass per language, exposure replay of the trainer's loader processes | c | needs the trainer and torch; stit replaces the file-level part (exists / decodes / latents vs audio) and leaves the loader pass to the project |
 | `data_gate` | skipped-sample / non-finite log watchers, fail-fast run wrapper | c | trainer-log specific; the consumed-exposure check is generalised in `telemetry` |
 | `data_gate` | consumed-vs-certified exposure check (never consumed, < 0.5 × share, untagged) | a | `telemetry.summarize` (same rule, FAIL / HOLD levels) |
@@ -32,6 +32,9 @@ Each piece of functionality is classified as one of:
 | `inventory_audit` | `lang_of` path layout | c | private directory layout; replaced by row fields or `--lang-regex` |
 | `phone_sampling_sim` | `no_valid_cut` (MIN_CUT_SEC rule) | b | subsumed by the profile's `choose_cut` (`no_cut` share) |
 | `phone_sampling_sim` | phoneme-aware sampling plan simulation | c | a research recipe, not an integrity check |
+| `eos_target_fix plan` | conservative EOS target end proposal (`decide`, `end_class`, `last_spoken`, 10 ms levels) | b | `profiles/pocket_eos_fix` (same rule; row-level parity verified exactly) |
+| `eos_target_fix apply / verify` | writing corrected manifests, checking them with the trainer's `_last_word_end` | c | stit never edits data; `verify` needs the trainer |
+| `eos_target_fix sample` | old / new end WAV pairs for listening and ASR | b | `stit export-worst --proposal` (windows in JSON; clips only with `--clips` on the data host) |
 | `serving_parity` | product frontend vs training IPA per row | c | needs the frontend; `word_diff` is trivial and was not moved |
 | `asr_error_pairs` | paired CER / substitution analysis of two checkpoints | c | evaluation analysis; its outputs can feed `stit gate` |
 | `gen_failures` | tail repeat, prompt copy, truncation (ASR text), silence stats of a generation | c | post-generation evaluation; `silence_stats` is the same energy method as `audio.silence_profile` |

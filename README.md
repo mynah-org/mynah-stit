@@ -1,7 +1,8 @@
 # mynah-stit: Speech Training Integrity Toolkit
 
-Check a speech dataset before you train on it, watch what the training loop really consumes, and gate checkpoints
-on more than WER. stit runs on CPU, is read-only on your data, and needs only numpy and soundfile.
+Check a speech dataset before you train on it, lock what you checked, watch what the training loop really consumes,
+and gate checkpoints on more than WER. stit runs on CPU, is read-only on your data, and needs only numpy and
+soundfile.
 
 It exists because of real failures in multilingual TTS fine-tuning:
 - a whole language group never trained because only its precomputed latents had been copied;
@@ -10,9 +11,31 @@ It exists because of real failures in multilingual TTS fine-tuning:
 
 See [docs/failure-modes.md](docs/failure-modes.md).
 
+## Quickstart
+
+stit is not on PyPI yet. From a clone (Python 3.9 or later):
+
+```bash
+git clone https://github.com/mynah-org/mynah-stit && cd mynah-stit
+python3 -m venv .venv && . .venv/bin/activate
+pip install -e ".[dev]"
+python examples/make_synthetic.py demo          # sine-tone "speech", no real audio
+stit validate demo/train.jsonl --valid demo/valid.jsonl
+echo "exit code $?"                             # 1: the demo contains hard failures on purpose
 ```
-pip install mynah-stit          # or: pip install -e .  from a clone
-stit --help
+
+The demo prints a FAIL for rows whose latents exist while their audio is missing, a FAIL for the train/valid
+overlap, a HOLD for the group with a late aligner, and a "Next step" line that says what to do.
+
+Then try the other commands on the same files:
+
+```bash
+stit eos-fix demo/train.jsonl --out out/eosfix.json    # proposal only, edits nothing (exit 1: rows without audio)
+stit export-worst demo/train.jsonl --out-dir out/listen --n 3 --proposal out/eosfix.json
+stit lock demo/train.jsonl demo/valid.jsonl --assets sha256 --out out/data.lock.json
+stit verify out/data.lock.json                                         # exit 0; 1 after any change
+stit validate demo/train.jsonl --format md > out/validate.md           # Markdown summary for a PR / issue
+pytest -q                                                              # the test suite (synthetic fixtures)
 ```
 
 ## Manifest format
@@ -34,47 +57,38 @@ One JSON object per line:
 
 ## Commands
 
-```bash
-# 1. Model-agnostic profile: integrity, levels, clipping, lead / trail / internal silence (energy estimates),
-#    alignment checks and the per-corpus late-end bias. Cache per-file measurements for fast re-runs.
-stit profile data/train.jsonl --valid data/valid.jsonl --workers 8 --cache out/cache.json --out out/profile.json
+| command | what it does | typical use |
+|---|---|---|
+| `profile` | model-agnostic integrity, levels, clipping, lead / trail / internal silence, alignment checks, per-corpus late-end bias; `--latents-frame-rate` also checks latents frame counts | any speech dataset |
+| `validate` | a model profile's training contract (`--profile pocket_tts_phonemic`): trainer rules (FAIL), the rebuilt EOS target (WARNING / HOLD), latents frames, exposure | before training |
+| `eos-fix` | Pocket TTS: proposes corrected last-word ends where the energy says speech stopped earlier; writes a proposal JSON, never a manifest | data repair, reviewed by a person |
+| `export-worst` | the worst N rows per check and language, with listening windows (and optional WAV clips on the data host) | listening checks |
+| `lock` / `verify` | sha256 lock of manifests (optionally sizes or sha256 of every referenced file); `verify` fails on any change | reproducibility gate before a run |
+| `compare` | distribution shift (KS, PSI) between two profile reports | a new data version |
+| `telemetry` | reads `stit.telemetry/1` events appended by your training wrapper: consumed exposure, probe trends | during training |
+| `gate` | promotion gate over metric JSON from your evaluation harness; a metric without data blocks | after training |
+| `phonemes` | IPA inventory, coverage, exposure from consumed counts, contrast collapse | frontends / G2P |
+| `profiles` | lists the model profiles and the rules they encode | |
 
-# 2. Validate against a model's training contract (Pocket TTS phonemic fine-tuning)
-stit validate data/train.jsonl --profile pocket_tts_phonemic --valid data/valid.jsonl \
-    --expect-shares en=0.5,sw=0.5 --workers 8 --out out/validate.json
+Every report command takes `--out FILE` (JSON, the source of truth), `--format text|json|md` (what is printed on
+stdout) and `--quiet`. `stit COMMAND --help` lists every flag.
 
-# 3. Distribution shift between two datasets (two profile reports)
-stit compare out/profile_old.json out/profile_new.json --by corpus
+### Exit codes
 
-# 4. During training: read the telemetry your training wrapper appends (schema stit.telemetry/1)
-stit telemetry run/telemetry.jsonl --expect-shares en=0.5,sw=0.5
+| exit code | verdict | what to do |
+|---|---|---|
+| 0 | PASS / WARNING | WARNING: read the findings and their `->` actions; training may proceed |
+| 1 | FAIL / NOT_MEASURED | fix every FAIL line, or produce the missing metric; never downgraded |
+| 2 | HOLD | a person reviews each HOLD line, applies the action or records the decision, then re-runs |
+| 3 | usage or input error | bad arguments or an unreadable input file |
 
-# 5. After training: promotion gate on metric JSON from your evaluation harness
-stit gate --spec examples/gates_pocket_native.json --candidate eval/cand.json --baseline eval/base.json --level full
+### Reproducibility
 
-# Phoneme inventory, coverage against a reference, exposure from consumed counts, contrast collapse
-stit phonemes data/train.jsonl --reference ref_inventory.json --consumed run/telemetry.jsonl --pairs pairs.json
-```
-
-Every command writes a JSON report (`--out`) and prints a short summary. Hard integrity failures and statistical
-findings are printed in separate sections. Exit codes:
-
-| exit code | verdict |
-|---|---|
-| 0 | PASS / WARNING |
-| 2 | HOLD (a person decides) |
-| 1 | FAIL / NOT_MEASURED |
-| 3 | usage error |
-
-Try it without real data:
-
-```bash
-python examples/make_synthetic.py /tmp/stit-demo
-stit validate /tmp/stit-demo/train.jsonl --valid /tmp/stit-demo/valid.jsonl
-```
-
-This prints a FAIL for the rows whose latents exist but whose audio is missing, a FAIL for the train/valid overlap,
-and a HOLD for the group with a late aligner.
+- JSON reports are written with sorted keys and without wall-clock times or cache counters, so two runs over the
+  same inputs are byte-identical (tested, also on real data). Every report has a `header`: tool version, profile
+  and profile version, the parameters that affect the result (seeds included) and the sha256 of every input file.
+- `--workers` and `--cache` never change a result. The cache is keyed by path, mtime, size, analysis parameters and
+  alignment digest (and the latents file's mtime and size); a cache written by another tool version is ignored.
 
 ## Python API
 
@@ -87,7 +101,9 @@ print(rep["verdict"], rep["per_lang"]["sw"]["trail_gt_1.0"])
 prof = stit.profile_dataset("data/train.jsonl", workers=4, cache="out/cache.json")
 gate = stit.gate(spec, candidate_metrics, baseline_metrics, level="full")
 
-from stit.telemetry import event, roc_auc        # for a trainer-side script
+from stit.profiles.pocket_eos_fix import decide, propose  # the correction proposal (decide() is pure)
+from stit.lock import make, verify                        # reproducibility locks
+from stit.telemetry import event, roc_auc                 # for a trainer-side script
 line = event(step, "exposure", {"by_lang": counts})
 ```
 
@@ -96,7 +112,9 @@ line = event(step, "exposure", {"by_lang": counts})
 - **Trainer rules (FAIL when violated).** These were read in the upstream loader:
   - word alignments are required;
   - the original audio is needed even when latents are precomputed;
-  - the validation set is read in audio mode.
+  - the validation set is read in audio mode;
+  - latents files must be readable and hold `latents` [frames, dim] with frames = duration x 12.5, within 1.5
+    frames.
 - **The trained target, rebuilt with the loader's rules.** A prompt cut at a word boundary with at least 1 s on both
   sides and a voice prompt of at most 5 s; the target ends at the last aligned spoken word + 0.2 s. Per language,
   stit measures:
@@ -107,22 +125,24 @@ line = event(step, "exposure", {"by_lang": counts})
   - the line share against the intended shares.
 - **Thresholds.** WARNING and HOLD flag vulnerable data, not a failed model. Internal pauses are information only.
 
-The numbers match the source project's reference tool exactly on real manifests (docs/validation.md).
+The numbers match the source project's reference tools exactly on real manifests (docs/validation.md).
 
 ## What stit does not do
 
 - It does not run your trainer's loader, a model or ASR.
-- It does not edit data.
+- It does not edit data: `eos-fix` writes a proposal; applying it is your decision, with your own tool.
 - Its silence and speech boundaries are energy estimates, not listening checks.
-- Dataset statistics do not predict every regression: use the gate on real evaluations.
+- Dataset statistics do not predict which checkpoint fails, and neither does a teacher-forced EOS probe: gate on
+  real free-running evaluations.
 
 ## Documentation
 
-- [docs/architecture.md](docs/architecture.md): modules, levels, extension points (ASR, streaming and duplex
-  profiles are planned, not implemented).
+- [docs/architecture.md](docs/architecture.md): modules, levels, reproducibility, extension points (ASR, streaming
+  and duplex profiles are planned, not implemented).
 - [docs/failure-modes.md](docs/failure-modes.md): what went wrong, how it is detected, the limits.
 - [docs/inventory.md](docs/inventory.md): which source tools were extracted, adapted or left out.
-- [docs/validation.md](docs/validation.md): tests, the parity check and real-data runs.
+- [docs/validation.md](docs/validation.md): tests, parity checks and real-data runs.
 - [docs/PROVENANCE.md](docs/PROVENANCE.md), [NOTICE.md](NOTICE.md): licences and attribution.
+- [CHANGELOG.md](CHANGELOG.md), [CONTRIBUTING.md](CONTRIBUTING.md), [AGENTS.md](AGENTS.md) (for coding agents).
 
 MIT License.

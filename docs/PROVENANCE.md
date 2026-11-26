@@ -21,6 +21,7 @@
 | `gate.evaluate` | `native_gate.evaluate` | generalised: dotted metric paths, baseline-relative gates |
 | `profiles.pocket_tts_phonemic.measure_target`, `aggregate` | `eos_probe.data_main` | the same framing, floor, keys and rounding (exact parity, docs/validation.md) |
 | `audio.frame_db`, `silence_profile` | `eos_analysis.speech_profile`, `gen_failures.silence_stats` | one shared energy method |
+| `profiles.pocket_eos_fix.decide`, `end_class`, `last_spoken`, `levels`, `summarize` | `eos_target_fix.decide`, `end_class`, `last_spoken`, `_levels`, `plan_main` summary | the same rule, defaults and rounding (row-level parity, docs/validation.md); generic grouping instead of `lang_of` |
 | `examples/gates_pocket_native.json` | `profiles/native_gates_v1.json` | the same metrics and limits; derivations generalised |
 
 ## Re-implemented from upstream (MIT)
@@ -38,7 +39,8 @@
 ## Not transferred
 
 - Anything that needs the trainer, torch or a model: the loader pass, forward checks, EOS probe logits and gradient
-  probes.
+  probes, the trainer-side verification of a corrected manifest.
+- Anything that writes data: applying an EOS correction plan (stit only proposes).
 - Private directory layouts (`lang_of`).
 - Frontend / G2P language tables.
 - Evaluation harness outputs.

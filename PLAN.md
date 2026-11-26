@@ -1,4 +1,4 @@
-# PLAN: mynah-stit MVP
+# PLAN: mynah-stit
 
 ## Done (2026-11-26)
 
@@ -29,14 +29,33 @@
 - [x] Real-data runs: parity with the source tool, exact on both manifests; full-row integrity over a
       107,733-utterance latents manifest
 
-## TODO (not started)
+## Done (2026-11-26, pre-push round for 0.1.0)
 
-- [ ] Latent frame count vs duration (needs a safetensors reader, optional extra)
+- [x] Packaging: PEP 639 license expression, classifiers, URLs, `test` / `dev` extras (pytest < 8.4 on exactly
+      3.10.0), MANIFEST.in; sdist + wheel built; wheel tested in fresh venvs on 3.9, 3.10.0, 3.11, 3.12 (48 passed)
+- [x] Docs: README quickstart, architecture (reproducibility, side tools), failure modes (stage W findings: external
+      baselines, trailing-silence shares, Spearman, probe not predictive, prompt-end refuted), CHANGELOG,
+      CONTRIBUTING, AGENTS.md
+- [x] CLI: `--format text|json|md` everywhere, `--help` per command with exit codes, usage errors exit 3 (not the
+      HOLD code), a "Next step" line per verdict
+- [x] Reproducibility: report header (tool / profile version, params, seeds, input sha256), canonical JSON,
+      byte-identical test, versioned cache (latents file in the key)
+- [x] Latents integrity (stdlib safetensors header): missing / unreadable / truncated / size / frames
+- [x] `stit lock` / `stit verify` (none / stat / sha256 asset modes)
+- [x] `stit export-worst` (JSON windows, optional clips on the data host)
+- [x] `stit eos-fix` (read-only proposal; the source tool's rule; parity 40,175 / 40,175 values on 4,903 real rows)
+- [x] CI workflow file (tests 3.9–3.12 + macOS 3.12, ruff, package build): written, runs only once pushed
+- [x] Real-data release checks in the sandbox (docs/validation.md)
+
+## TODO
+
+- [ ] Owner review and first push (CI runs then; NOT VERIFIED until then)
+- [ ] Consumers: the training projects call `stit validate` / `stit verify` / `stit eos-fix` instead of their
+      duplicate implementations (the source tool's plan and stit's proposal are already row-identical)
 - [ ] Tokenizer adapter for HF `tokenizers` JSON (optional extra): byte-fallback share, pieces per phone
-- [ ] Manifest sha256 in every report + a `stit verify` that refuses a changed manifest
-- [ ] Per-row CSV export of the worst offenders (top-k trail kept / late bias) for listening
 - [ ] Energy method cross-check against a VAD on a labelled sample (the estimates are NOT VERIFIED against listening)
+- [ ] Listening / ASR check of the proposed EOS corrections (export-worst clips on the data host)
 - [ ] Threshold calibration notes per corpus type once more lines are measured
+- [ ] Streaming manifest loader for very large manifests (today about 3 GB of RAM for 136k aligned lines)
 - [ ] Future profiles (interface only today): ASR, streaming TTS, full duplex
-- [ ] CI workflow (GitHub Actions: pytest on 3.9–3.13)
 - [ ] Publish to PyPI (owner decision)

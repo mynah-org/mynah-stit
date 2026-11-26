@@ -1,0 +1,36 @@
+# Changelog
+
+All notable changes to this project are documented here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
+
+## [Unreleased]
+
+## [0.1.0] - unreleased (first public version)
+
+### Added
+- `stit profile`: model-agnostic integrity (missing / unreadable audio, latents listed without audio, duration
+  agreement, alignment sanity), level and clipping statistics, lead / trail / internal silence estimates, per-corpus
+  aligner late-end bias, outliers; per-file cache; process pool.
+- `stit validate --profile pocket_tts_phonemic` (profile version 2): the Pocket TTS phonemic fine-tuning contract.
+  Trainer rules as FAIL; the trained EOS target rebuilt with the upstream loader's cut and trim rules (RNG sequence
+  replicated) and its trailing non-speech, late-end bias, keeps-file-end, no-cut and exposure checks as WARNING / HOLD.
+- Latents integrity without torch: the safetensors header is read with the standard library; missing, unreadable,
+  truncated or mis-sized latents and frame counts that do not match duration x frame rate are FAIL
+  (`--latents-frame-rate` in `profile`, always on in the Pocket profile at 12.5 frames/s).
+- `stit eos-fix`: a read-only EOS target correction proposal for Pocket TTS manifests (conservative energy rule;
+  never modifies a manifest).
+- `stit export-worst`: the worst N rows per check and language with listening windows, optionally short WAV clips.
+- `stit lock` / `stit verify`: sha256 locks of manifests, optionally with sizes or sha256 of every referenced file.
+- `stit compare` (KS, PSI), `stit telemetry` (schema `stit.telemetry/1`), `stit gate` (absolute and
+  baseline-relative gates, NOT_MEASURED blocks), `stit phonemes` (inventory, coverage, exposure, contrast collapse),
+  `stit profiles`.
+- Reports: a `header` with tool and profile versions, parameters (seeds included) and input sha256; canonical JSON
+  (byte-identical across runs); `--format text|json|md`; a "Next step" line per verdict.
+- Exit codes: 0 PASS / WARNING, 1 FAIL / NOT_MEASURED, 2 HOLD, 3 usage or input error.
+- Documentation: failure modes (with MEASURED / VERIFIED / HYPOTHESIS labels), architecture, inventory, validation,
+  provenance; CONTRIBUTING and AGENTS.md.
+- CI workflow (tests on Python 3.9 to 3.12, ruff).
+
+### Known issues
+- On exactly Python 3.10.0, pytest >= 8.4 crashes with an INTERNALERROR (`'NodeId' object has no attribute
+  '_str_cache'`); the `test` extra pins `pytest<8.4` for that interpreter only.

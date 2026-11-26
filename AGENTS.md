@@ -1,0 +1,53 @@
+# AGENTS.md: notes for coding agents
+
+## What this tool is for
+
+stit (Speech Training Integrity Toolkit) checks speech training data and training runs, on CPU:
+- before training: integrity of every row (audio, latents, alignments), a model profile's training contract,
+  data statistics that make a model vulnerable (for example silence kept in end-of-speech targets);
+- for reproducibility: `stit lock` / `stit verify` on the manifests that passed the gates;
+- during training: consumed exposure per language from telemetry events;
+- after training: promotion gates over metric JSON from an evaluation harness.
+
+It does not train, run a model, run ASR or edit data.
+
+## How to run the tests
+
+```bash
+python3 -m venv .venv && . .venv/bin/activate
+pip install -e ".[dev]"
+pytest -q
+ruff check .
+```
+
+Tests use synthetic sine-tone fixtures only; they need no data, network or GPU.
+
+## Rules
+
+1. **Read-only by default.** Never write into a dataset directory and never modify a manifest. `stit eos-fix`
+   produces a proposal; applying it is a human decision made with another tool. Write outputs only to paths the user
+   gave (`--out`, `--out-dir`, `--cache`), and never overwrite an existing export or lock without being asked.
+2. **Energy estimates are estimates.** Speech / silence boundaries come from frame energy against a floor below the
+   loudest frame. They are not voice activity detection and not listening checks. Keep the `_est` suffix and the word
+   "estimate" in messages; never present them as ground truth. Confirm by listening (`stit export-worst`) or ASR.
+3. **Statistics flag vulnerability, not failure.** Do not write code, messages or docs that claim a data statistic
+   or a teacher-forced probe predicts which checkpoint fails; that was measured to be false
+   (docs/failure-modes.md sections 6 and 7).
+4. **A missing measurement is never a pass.** Unmeasured required metrics are NOT_MEASURED and block like FAIL;
+   hard integrity failures are FAIL and are never downgraded to warnings.
+5. **Keep it light.** Runtime dependencies are numpy and soundfile only. Use the standard library for file formats
+   (see `latents.py` for safetensors headers).
+6. **Determinism.** Reports must be byte-identical across runs; record seeds and parameters in the report header;
+   bump a profile's `version` when its rules change.
+7. **No private data in the repository.** No audio, checkpoints, real manifests, credentials, host names or personal
+   paths in code, tests, docs or commit messages.
+
+## Layout
+
+- `src/stit/`: core measurements (`manifest`, `integrity`, `audio`, `alignment`, `latents`, `stats`), reports
+  (`report`, `verdict`), side tools (`lock`, `export`, `compare`, `gate`, `telemetry`, `phonemes`), the CLI (`cli`).
+- `src/stit/profiles/`: model training contracts (`pocket_tts_phonemic`, `pocket_eos_fix`).
+- `tests/`: pytest, synthetic fixtures in `conftest.py`.
+- `docs/`: architecture, failure modes, inventory, validation, provenance.
+
+Exit codes: 0 PASS / WARNING, 1 FAIL / NOT_MEASURED, 2 HOLD, 3 usage or input error.

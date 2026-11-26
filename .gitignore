@@ -8,3 +8,5 @@ dist/
 out/
 *.wav
 *.flac
+demo/
+*.safetensors

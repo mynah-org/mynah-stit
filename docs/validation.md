@@ -1,8 +1,8 @@
-# Validation of the MVP (2026-11-26)
+# Validation (2026-11-26)
 
 ## Unit tests (VERIFIED)
 
-The tests use synthetic fixtures only: sine-tone "speech" islands in silence, written to a temp dir. They cover:
+48 tests. They use synthetic fixtures only: sine-tone "speech" islands in silence, written to a temp dir. They cover:
 - known silence;
 - clipping;
 - long-recording windows;
@@ -24,7 +24,13 @@ The tests use synthetic fixtures only: sine-tone "speech" islands in silence, wr
 - gates (PASS, FAIL, NOT_MEASURED, light level);
 - telemetry;
 - phoneme segmentation, coverage and collapse;
-- CLI exit codes.
+- CLI exit codes (usage errors exit 3, never the HOLD code 2);
+- latents headers: good, frame mismatch, truncated, missing key, unreadable, missing;
+- the EOS correction proposal: the source tool's fixtures, end to end on audio, never writing the manifest;
+- lock / verify in the three asset modes, a same-size rewrite, an appended line;
+- export-worst JSON, clips and the no-overwrite rule;
+- byte-identical JSON across runs, workers and cache; a cache of another schema ignored;
+- text / json / md output and the "Next step" line.
 
 `tests/test_pocket.py::test_cut_matches_the_upstream_rule_and_rng_sequence` compares the prompt-cut
 re-implementation with a reference copy of the upstream function on 2000 random alignments. It checks that both
@@ -88,10 +94,55 @@ Result:
   21.9 % over the unique rows of a later mix; this is a different sample, so the two do not contradict each other.
 - **Internal pauses > 1 s.** de 20 %, fr 24 %, pt 18 % (MLS book reading). Reported as INFO, never as errors.
 
+## Release checks for 0.1.0 (MEASURED)
+
+All runs read-only on the data, CPU only, under `nice`, from the built wheel installed in a separate virtual
+environment on the host that holds the data; outputs only in a scratch directory.
+
+**EOS correction proposal: parity with the source tool's plan.** `stit eos-fix` on the first 600 and the first
+5,000 lines of the unified 21-language precomputed-latents training manifest, compared row by row with the source
+project's `eos_target_fix.py plan` output for the same manifest (default parameters: 45 dB, 0.15 s, 0.2 s, 30 dB):
+
+| lines | unique rows compared | values compared (decision, reason, est, new end, old end, shift, word, index, end class) | identical | rows to modify, stit / source |
+|---|---|---|---|---|
+| 600 | 599 | 4,920 | **4,920** | 131 / 131 |
+| 5,000 | 4,903 | 40,175 | **40,175** | 1,008 / 1,008 |
+
+The unit tests reproduce the source tool's own `decide()` fixtures (late end corrected, good end kept, weak
+fricative tail kept, a last word that is itself quiet never cut, unaligned final number skipped). The parity checks
+the re-implementation of the rule, not whether the proposed ends are right: that needs listening and ASR (NOT
+VERIFIED).
+
+**Latents integrity.** `stit profile --no-audio --require-alignment --latents-frame-rate 12.5` over every row of the
+same manifest: 135,960 lines, 107,733 unique utterances, 107,733 latents headers read and checked; verdict PASS, 0
+missing, unreadable, truncated or mismatched (18 s with 4 workers, about 3 GB of RAM for the loaded manifest). On
+the first 3,000 lines, frames − duration x 12.5 lies in [−1.0, 0] (the encoder floors), inside the 1.5-frame
+tolerance; a latents file of another utterance differs by tens of frames.
+
+**Lock / verify.** `stit lock --assets stat` of the training and validation manifests (215,658 referenced files,
+5.0 s) and `stit verify` (1.6 s): PASS. `--assets sha256` on a 200-row subset (400 files): PASS; the same lock
+against a copy with one appended line: exit 1 (`lock.manifest_changed`).
+
+**Export for listening.** `stit export-worst --n 5 --proposal` on the first 600 lines: worst rows for
+`trail_kept` and `late_end_bias` in 21 languages and the largest proposed shifts in 11 languages, with listening
+windows (JSON only; no clips were written).
+
+**Byte-identical reports.** `stit validate` and `stit eos-fix` run twice on the first 600 lines (4 workers, then 1
+worker): `cmp` identical. The same property is a unit test for `profile`, `validate` and `eos-fix` (with and
+without the cache and the process pool).
+
+**Packaging (VERIFIED, local).** `python -m build` gives an sdist (with tests, docs and examples) and a pure-Python
+wheel. The wheel, installed with its `test` extra into a fresh virtual environment, passes the 48 tests against the
+installed package on Python 3.9.25, 3.10.0 (pytest resolved to 8.3.5 by the pin), 3.11.14 and 3.12.13; the `stit`
+entry point runs on each.
+
 ## Not verified
 
 - The energy estimates against listening or a VAD.
 - The thresholds' predictive value. The data marks vulnerable languages; one published checkpoint trained on 41 %
   of zu rows keeping > 1 s did not fail.
-- Python versions other than 3.12.
+- Python 3.10 and 3.11 in CI (the workflow is written, it runs only once the repository is pushed); locally the
+  suite was run on 3.9, 3.10.0 (with the pytest pin), 3.11 and 3.12.
+- The proposed EOS corrections against listening or ASR, and their effect on a trained model (needs a matched
+  training experiment).
 - Non-WAV/FLAC formats beyond what libsndfile reads.
