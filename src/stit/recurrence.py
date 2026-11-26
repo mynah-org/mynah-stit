@@ -43,6 +43,15 @@ def hypergeom_upper(n: int, a: int, b: int, k: int) -> float:
     return min(1.0, sum(comb(a, i) * comb(n - a, b - i) for i in range(k, min(a, b) + 1)) / tot)
 
 
+def mcnemar_exact(only_a: int, only_b: int) -> float:
+    """Exact two-sided McNemar p-value from the discordant counts (binomial, p = 0.5) (pure)."""
+    n = only_a + only_b
+    if n == 0:
+        return 1.0
+    k = min(only_a, only_b)
+    return min(1.0, 2 * sum(comb(n, i) for i in range(k + 1)) / 2 ** n)
+
+
 def pair(a: dict, b: dict) -> dict:
     """Overlap of the failed sets of two runs on their shared items (pure)."""
     shared = set(a) & set(b)
@@ -53,7 +62,8 @@ def pair(a: dict, b: dict) -> dict:
     inter, union = len(fa & fb), len(fa | fb)
     exp = len(fa) * len(fb) / n if n else 0.0
     return {"shared_items": n, "unknown_excluded": len(shared) - n, "failed_a": len(fa), "failed_b": len(fb),
-            "both": inter,
+            "both": inter, "only_a": len(fa - fb), "only_b": len(fb - fa),
+            "p_mcnemar": float(f"{mcnemar_exact(len(fa - fb), len(fb - fa)):.3g}") if n else None,
             "jaccard": round(inter / union, 3) if union else None,
             "expected_both": round(exp, 2), "observed_over_chance": round(inter / exp, 2) if exp else None,
             "p_upper": float(f"{hypergeom_upper(n, len(fa), len(fb), inter):.3g}") if n else None}

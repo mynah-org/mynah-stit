@@ -131,7 +131,9 @@ def text(rep: dict, md: bool = False) -> str:
         L += T(rep["gates"], ["gate", "metric", "value", "baseline", "verdict"])
     elif k == "overlap":
         L += T(rep["pairs"], ["a", "b", "shared_items", "failed_a", "failed_b", "both", "jaccard", "expected_both",
-                              "observed_over_chance", "p_upper"])
+                              "observed_over_chance", "p_upper", "only_a", "only_b", "p_mcnemar"])
+        L.append("p_upper: failures recur beyond chance (hypergeometric); p_mcnemar: the two runs' failure rates "
+                 "differ on these matched items (exact McNemar on only_a / only_b)")
         if rep.get("suite"):
             L.append(f"hard-case suite: {rep['suite']['suite_size']} of {rep['suite']['items_evaluated']} items "
                      f"({rep['suite']['rule']}, {rep['suite']['n_runs']} runs)")

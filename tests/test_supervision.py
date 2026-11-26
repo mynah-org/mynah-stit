@@ -240,8 +240,10 @@ def test_eos_margin_groups_keep_every_attempted_item():
     assert zu["stopped_cross_value_q"]["n"] == 1                 # the unverified item crossed; kept apart from caps
     assert sw["premature"] == 1 and sw["verified"] == 13
     assert "mean" not in json.dumps(rep)                         # no pooled means of censored quantities
-    checks = {(f["check"], f["group"]) for f in rep["findings"]}
+    checks = {(f["check"], f.get("group")) for f in rep["findings"]}
     assert ("eos.end_margin_below_threshold_lang", "lang:zu") in checks
+    assert ("eos.no_logits", None) in checks                     # the empty generation is named, not just counted
+    assert rep["overall"]["premature_share_upper"] > rep["overall"]["premature_share"]
     assert ("eos.premature_lang", "lang:sw") in checks
     assert rep["attempted"] == 27 and rep["verdict"] == "WARNING"
 
@@ -259,3 +261,26 @@ def test_eos_margin_length_trend_is_a_hypothesis(tmp_path):
     p = tmp_path / "items.jsonl"
     p.write_text("".join(json.dumps(x) + "\n" for x in its))
     assert main(["eos-margin", str(p), "--min-n", "5", "--quiet"]) == 0
+
+
+def test_eos_margin_keeps_a_stop_just_before_the_end_in_the_denominator():
+    from stit.eos_margin import analyze, item_facts
+    # crosses 1 frame (0.08 s) before the verified end, within the 0.1 s tolerance: a good stop, not premature
+    lg = [-6.0] * 49 + [0.5]
+    f = item_facts({"logits": lg, "speech_end": 4.0, "capped": False})
+    assert f["premature"] is False and f["end_margin"] == 1.5 and f["end_margin_censored"] is True
+    good = [{"lang": "xx", "logits": lg, "speech_end": 4.0, "capped": False}] * 9
+    bad = [{"lang": "xx", "logits": [-6.0] * 80, "speech_end": 4.0, "capped": True}]
+    s = analyze(good + bad, min_n=5)["by"]["lang"]["xx"]
+    assert s["end_margin_n"] == 10 and s["end_margin_below_0_share"] == 0.1
+
+
+def test_mcnemar_on_matched_items():
+    from stit.recurrence import mcnemar_exact, pair
+    assert mcnemar_exact(0, 0) == 1.0 and mcnemar_exact(5, 5) == 1.0
+    assert abs(mcnemar_exact(0, 6) - 2 / 64) < 1e-12                # exact binomial, two-sided
+    a = {f"i{k}": k < 30 for k in range(100)}                      # 30 failures
+    b = {f"i{k}": k < 10 or 30 <= k < 32 for k in range(100)}      # 12 failures, 10 shared
+    p = pair(a, b)
+    assert (p["both"], p["only_a"], p["only_b"]) == (10, 20, 2)
+    assert p["p_mcnemar"] == float(f"{mcnemar_exact(20, 2):.3g}") and p["p_mcnemar"] < 0.001

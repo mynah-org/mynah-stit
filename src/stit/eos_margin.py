@@ -76,6 +76,12 @@ def item_facts(it: dict, thr: float = -1.0, frame_rate: float = FRAME_RATE, wind
         m = max(seg) - thr
         f["end_margin"] = round(float(m), 3)
         f["end_margin_censored"] = cross is not None and cross < hi    # the sequence stopped inside the window
+    elif cross is not None and not f.get("premature"):
+        # stopped within the tolerance before the verified end: the sequence ends before the window starts, but the
+        # item crossed, so its margin is known to be >= 0 (a censored lower bound). Dropping it would remove a good
+        # stop from the denominator and inflate the share below 0.
+        f["end_margin"] = round(float(lg[cross]) - thr, 3)
+        f["end_margin_censored"] = True
     return f
 
 
@@ -119,12 +125,25 @@ def analyze(items: list, thr: float = -1.0, frame_rate: float = FRAME_RATE, wind
                              "and with free-running drift, which these numbers do not separate",
                              "separate them with a matched experiment (for example restored EOS positives on long "
                              "targets, or a reader / trajectory swap)"))
+    ov = summarize([item_facts(it, thr, frame_rate, window, tolerance, decoder_threshold) for it in items])
+    if ov["no_logits"]:
+        fs.append(Finding("eos.no_logits", WARNING,
+                          f"{ov['no_logits']} of {ov['attempted']} attempted items have no stop logits (failed or "
+                          "empty generation); the shares above are over items with logits. Counting them as "
+                          f"premature, the premature share is at most {ov['premature_share_upper']}",
+                          "find why these items produced no output and keep them in every rate (stit universe)",
+                          kind="statistical", value=ov["no_logits"]))
+    if ov["ended_without_crossing"]:
+        fs.append(Finding("eos.inconsistent_items", WARNING,
+                          f"{ov['ended_without_crossing']} items neither crossed the threshold nor are marked capped "
+                          "(at the decoder's own threshold)", "check the 'capped' flags and that the logits are the "
+                          "ones the decoder thresholded, up to its stop", kind="statistical",
+                          value=ov["ended_without_crossing"]))
     n = len(items)
     return {"tool": "stit", "version": __version__, "kind": "eos_margin", "threshold": thr,
             "decoder_threshold": thr if decoder_threshold is None else decoder_threshold, "window": window,
             "tolerance": tolerance, "frame_rate": frame_rate, "bucket_edges": edges, "attempted": n,
-            "overall": summarize([item_facts(it, thr, frame_rate, window, tolerance, decoder_threshold)
-                                  for it in items]),
+            "overall": ov,
             "by": out, "findings": [f.to_dict() for f in fs], "verdict": overall(fs)}
 
 
@@ -152,6 +171,8 @@ def summarize(fs: list) -> dict:
             "censored_by_stop": st["censored_by_stop"], "ended_without_crossing": st["ended_without_crossing"],
             "unverified": sum(1 for f in fs if f["has_logits"] and not f["verified"]),
             "verified": len(ver), "premature": prem, "premature_share": round(prem / len(ver), 4) if ver else None,
+            "premature_share_upper": round((prem + st["no_logits"]) / (len(ver) + st["no_logits"]), 4)
+            if ver or st["no_logits"] else None,
             "end_margin_n": len(em),
             "end_margin_below_0": sum(1 for m in em if m < 0),
             "end_margin_below_0_share": round(sum(1 for m in em if m < 0) / len(em), 4) if em else None,
