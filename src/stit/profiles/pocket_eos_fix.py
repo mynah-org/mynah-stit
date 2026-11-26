@@ -17,6 +17,11 @@ The levels are per 10 ms frame, in dB relative to the row's loudest frame, round
 window [start, start + duration). The decision rule is the same as the source project's ``eos_target_fix.py plan``
 (same copyright holder, MIT; see docs/PROVENANCE.md) and the tests reproduce its fixtures.
 
+MEASURED limit: applying such a correction (v2 parameters, 12 % of the manifest lines) in a matched +1000-step
+recovery run did NOT reduce the free-running no-EOS cap rate of the trained model; checkpoint-to-checkpoint
+variance dominated (docs/failure-modes.md section 6). The proposal removes a documented dataset risk; it has not
+been shown to repair a model.
+
 Energy is an ESTIMATE, not ground truth: every input of the decision is recorded per row, and the proposed ends must
 be checked (ASR and listening, for example with ``stit export-worst``) before anyone applies them with their own tool.
 """
@@ -160,7 +165,8 @@ def propose(manifest: str, rule=None, limit: int | None = None, workers: int = 1
                                 f">= {min_shift} s earlier (shift p50 {s['shift_p50']} s, p90 {s['shift_p90']} s; "
                                 "estimate)",
                                 "listen to the worst rows (stit export-worst) and check by ASR before applying the "
-                                "proposed ends with your own tool; stit never edits a manifest",
+                                "proposed ends with your own tool; stit never edits a manifest. Correcting the "
+                                "targets has not been shown to repair a trained model (MEASURED, failure-modes §6)",
                                 kind="statistical" if lv == WARNING else "info", group=lg, value=share,
                                 threshold=WARN_SHARE))
     return {"tool": "stit", "version": __version__, "kind": "eos_fix", "manifest": manifest,

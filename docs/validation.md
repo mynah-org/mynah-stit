@@ -152,6 +152,8 @@ entry point runs on each.
   of zu rows keeping > 1 s did not fail.
 - Python 3.10 and 3.11 in CI (the workflow is written, it runs only once the repository is pushed); locally the
   suite was run on 3.9, 3.10.0 (with the pytest pin), 3.11 and 3.12.
-- The proposed EOS corrections against listening or ASR, and their effect on a trained model (needs a matched
-  training experiment).
+- The proposed EOS corrections against listening by stit itself (the source project's ASR truncation check is
+  reported in failure-modes §6). Their effect on a trained model was MEASURED by the source project in one matched
+  +1000-step recovery run: no reduction of the cap rate (failure-modes §6). A fresh training from corrected data is
+  NOT VERIFIED.
 - Non-WAV/FLAC formats beyond what libsndfile reads.

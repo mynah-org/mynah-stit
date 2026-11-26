@@ -69,8 +69,16 @@ class _UsageError(Exception):
     pass
 
 
-def _sub(sub, name: str, help: str) -> argparse.ArgumentParser:
-    return sub.add_parser(name, help=help, description=help, epilog=EPILOG,
+EOSFIX_NOTE = """propose corrected EOS target ends (Pocket TTS; read-only, never edits a manifest).
+
+The proposal removes a documented dataset risk (trailing non-speech in the trained EOS target). It is NOT a model
+repair: in a matched +1000-step recovery run (MEASURED), training on corrected targets did not reduce the
+free-running no-EOS cap rate; checkpoint-to-checkpoint variance dominated. Check proposals by listening and ASR, and
+gate models on free-running evaluations."""
+
+
+def _sub(sub, name: str, help: str, description: str | None = None) -> argparse.ArgumentParser:
+    return sub.add_parser(name, help=help, description=description or help, epilog=EPILOG,
                           formatter_class=argparse.RawDescriptionHelpFormatter)
 
 
@@ -168,7 +176,8 @@ def build_parser() -> argparse.ArgumentParser:
     _output(ex, "also write the report here (OUT_DIR/worst.json is always written)")
     _grouping(ex)
 
-    ef = _sub(sub, "eos-fix", "propose corrected EOS target ends (Pocket TTS; read-only, never edits a manifest)")
+    ef = _sub(sub, "eos-fix", "propose corrected EOS target ends (Pocket TTS; read-only, never edits a manifest)",
+              EOSFIX_NOTE)
     ef.add_argument("manifest")
     ef.add_argument("--limit", type=int, help="read only the first N manifest lines")
     ef.add_argument("--floor-db", type=float, default=50.0,

@@ -29,6 +29,9 @@ All notable changes to this project are documented here. The format follows
 - Reports: a `header` with tool and profile versions, parameters (seeds included) and input sha256; canonical JSON
   (byte-identical across runs); `--format text|json|md`; a "Next step" line per verdict.
 - Exit codes: 0 PASS / WARNING, 1 FAIL / NOT_MEASURED, 2 HOLD, 3 usage or input error.
+- Documentation: upstream source links (pocket-tts and its `training/`, its EOS-related PRs / issues, africa-tts
+  and its released base model); the distinction between dataset risk detection and demonstrated model recovery
+  (MEASURED: correcting EOS targets did not reduce the cap rate in a matched recovery run).
 - Documentation: failure modes (with MEASURED / VERIFIED / HYPOTHESIS labels), architecture, inventory, validation,
   provenance; CONTRIBUTING and AGENTS.md.
 - CI workflow (tests on Python 3.9 to 3.12, ruff).

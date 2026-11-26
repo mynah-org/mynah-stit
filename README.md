@@ -109,7 +109,9 @@ line = event(step, "exposure", {"by_lang": counts})
 
 ## What the Pocket TTS profile checks
 
-- **Trainer rules (FAIL when violated).** These were read in the upstream loader:
+- **Trainer rules (FAIL when violated).** These were read in the upstream loader
+  ([Kyutai pocket-tts `training/`](https://github.com/kyutai-labs/pocket-tts/tree/main/training), also vendored by
+  [AfriSpeech africa-tts](https://github.com/AfriSpeech/africa-tts)):
   - word alignments are required;
   - the original audio is needed even when latents are precomputed;
   - the validation set is read in audio mode;
@@ -134,6 +136,14 @@ The numbers match the source project's reference tools exactly on real manifests
 - Its silence and speech boundaries are energy estimates, not listening checks.
 - Dataset statistics do not predict which checkpoint fails, and neither does a teacher-forced EOS probe: gate on
   real free-running evaluations.
+- **Detecting a dataset risk is not repairing a model.** The EOS-target checks flag a documented dataset risk, and
+  their HOLD stays a HOLD. In a matched +1000-step recovery run (MEASURED), training on the corrected targets from
+  `stit eos-fix` did not reduce the free-running no-EOS cap rate:
+  - African items at −1: .242 / .116 corrected vs .193 / .090 control (raw), .173 / .167 vs .164 / .161 (EMA);
+  - no corrected language improved, and WER was equal;
+  - checkpoint-to-checkpoint variance dominated.
+
+  A passing data check is not a prediction of model behaviour. See docs/failure-modes.md §6.
 
 ## Documentation
 

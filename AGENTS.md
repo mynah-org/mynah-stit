@@ -32,7 +32,8 @@ Tests use synthetic sine-tone fixtures only; they need no data, network or GPU.
    "estimate" in messages; never present them as ground truth. Confirm by listening (`stit export-worst`) or ASR.
 3. **Statistics flag vulnerability, not failure.** Do not write code, messages or docs that claim a data statistic
    or a teacher-forced probe predicts which checkpoint fails; that was measured to be false
-   (docs/failure-modes.md sections 6 and 7).
+   (docs/failure-modes.md sections 6 and 7). Likewise, removing a flagged data risk (`stit eos-fix`) has not been
+   shown to repair a trained model (MEASURED): keep "risk detection" and "model recovery" apart in wording.
 4. **A missing measurement is never a pass.** Unmeasured required metrics are NOT_MEASURED and block like FAIL;
    hard integrity failures are FAIL and are never downgraded to warnings.
 5. **Keep it light.** Runtime dependencies are numpy and soundfile only. Use the standard library for file formats

@@ -1,5 +1,6 @@
 """Training contract of Pocket TTS fine-tuning on phonemic (IPA) text, as run by the official Kyutai trainer and its
 Africa TTS fork (``training/dataloader/loader.py``; identical in the revisions we read, see docs/PROVENANCE.md).
+Sources: https://github.com/kyutai-labs/pocket-tts (``training/``), https://github.com/AfriSpeech/africa-tts.
 
 Trainer requirements (VERIFIED by reading the upstream loader; violations are FAIL):
   R1  every row needs word alignments: the loader raises on a row without ``words`` (and the batch loop skips it);
@@ -20,6 +21,10 @@ docs/failure-modes.md; they flag VULNERABLE data, they do not predict that a giv
   - rows whose target keeps the file end; rows with no valid cut (same-clip prompt: prompt-copy risk);
   - per-language exposure (line share) against the intended shares, when given.
 Internal pauses are reported as information only; only the trained target's trailing region is interpreted.
+Risk detection is not model repair (MEASURED): in a matched +1000-step recovery run, training on corrected EOS
+targets did not reduce the free-running cap rate (docs/failure-modes.md section 6). A HOLD here asks a person to
+decide; a PASS says nothing about how a trained model will stop. That the data causes the failure in our models
+stays a HYPOTHESIS.
 Latents (when rows list ``latents_file``): the safetensors header must hold ``latents`` with shape [frames, dim] and
 frames = duration x 12.5 (the Mimi frame rate) within 1.5 frames; missing, unreadable or mismatched files are FAIL.
 The EOS target correction proposal (``stit eos-fix``) lives in ``stit.profiles.pocket_eos_fix``.
@@ -156,8 +161,10 @@ def findings_for(lang: str, s: dict) -> list:
     out = []
     msgs = {
         "trail_gt_1.0": ("{v:.1%} of targets keep more than 1 s of non-speech before EOS (estimate)",
-                         "the EOS target asks for silence: re-align the last word or trim by energy; training on "
-                         "trailing silence teaches the model to emit silence instead of EOS"),
+                         "the EOS target asks for silence (a documented risk: upstream reports it teaches the model "
+                         "to emit silence instead of EOS): a person decides; re-align the last word or review a "
+                         "stit eos-fix proposal. Correcting it has not been shown to repair a trained model "
+                         "(MEASURED, failure-modes §6); gate the model on free-running evaluations"),
         "aligned_end_minus_energy_end_p50": ("the last aligned word ends {v:+.2f} s after the energy speech end "
                                              "(median, estimate): aligner late-end bias",
                                              "re-align with a better aligner for this corpus or trim by energy"),

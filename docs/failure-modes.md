@@ -1,9 +1,16 @@
 # Failure modes of speech-model training data
 
 Extracted from multilingual phonemic (IPA) fine-tuning of Pocket TTS: two published lines (14 European and 7
-African languages) and a unified 21-language mix trained with the upstream trainer, unchanged. Each entry says
+African languages) and a unified 21-language mix trained with the upstream trainer
+([Kyutai pocket-tts `training/`](https://github.com/kyutai-labs/pocket-tts/tree/main/training), as vendored by
+[AfriSpeech africa-tts](https://github.com/AfriSpeech/africa-tts)), unchanged. Each entry says
 what happened, the cause where it was established, how to detect it, how to prevent it, and what the detection
 cannot tell you.
+
+**Detecting a dataset risk is not the same as repairing a model.** stit's checks find data properties that are
+documented risks for a trainer. A HOLD on them stays a HOLD. But a passing data check does not predict that a model
+will behave, and (MEASURED, §6) correcting the EOS-target risk did not repair a trained model in the one matched
+experiment run so far.
 
 Labels:
 - **VERIFIED**: read in code, or reproduced exactly.
@@ -90,7 +97,8 @@ Corpus names (MLS, Common Voice, FLEURS) refer to the public corpora the rows ca
   - it is −0.06 to −0.13 s on MLS book segments;
   - it is about 0 to +0.3 s on FLEURS, with a heavy tail.
 
-  Upstream saw the same class of problem. An unaligned sentence-final number made the trim cut the word, and the
+  Upstream ([pocket-tts](https://github.com/kyutai-labs/pocket-tts)) saw the same class of problem ([#394](https://github.com/kyutai-labs/pocket-tts/issues/394),
+  [#397](https://github.com/kyutai-labs/pocket-tts/issues/397)). An unaligned sentence-final number made the trim cut the word, and the
   models learned to stop before final numbers. Trailing punctuation-only tokens disabled the trim for 1.5–8 % of the
   rows of two corpora.
 - **Detection.** Per corpus and per language, the median of (last aligned spoken word end − energy speech end):
@@ -102,7 +110,8 @@ Corpus names (MLS, Common Voice, FLEURS) refer to the public corpora the rows ca
 
 ## 6. Excessive trailing silence in the end-of-speech (EOS) target
 
-- **Mechanism (VERIFIED in the upstream loader).** The trainer trims each target at the last aligned spoken word +
+- **Mechanism (VERIFIED in the upstream loader,
+  [`training/dataloader/loader.py`](https://github.com/kyutai-labs/pocket-tts/blob/main/training/dataloader/loader.py)).** The trainer trims each target at the last aligned spoken word +
   0.2 s (`TRAIL_SEC`), and the single EOS positive is the first frame after the target. A late last-word alignment
   leaves real silence inside the target, so the model is trained to keep producing silence before it stops. The
   upstream loader says so itself: training on trailing silence "teaches the model to emit silence instead of EOS".
@@ -141,10 +150,31 @@ Corpus names (MLS, Common Voice, FLEURS) refer to the public corpora the rows ca
     least 0.2 s; never when the removed span is within 30 dB of the last word's own peak; unaligned last words are
     left alone). An earlier parameter set (45 dB, + 0.15 s) was superseded after an ASR truncation check found a
     few plausible real word-end cuts; with the current set, a 336-pair ASR check shows end losses at noise level
-    (7 vs 11 in the opposite direction; MEASURED by the source project). stit never applies it. Listen to the largest shifts (`stit export-worst --proposal`) and check by
-    ASR that no final consonant is cut before you apply it with your own tool. Whether the correction lowers the
-    cap rate is NOT VERIFIED: it needs a matched training experiment.
+    (7 vs 11 in the opposite direction; MEASURED by the source project). stit never applies it. Listen to the
+    largest shifts (`stit export-worst --proposal`) and check by ASR that no final consonant is cut before you
+    apply it with your own tool.
   - Down-weight the rows with the longest kept silence.
+
+- **Correcting the targets did not repair a trained model (MEASURED, one matched experiment).** A matched recovery
+  run resumed the incumbent checkpoint of the unified 21-language mix (with its optimizer and EMA state) for +1000
+  steps, control versus corrected EOS targets. The corrected run used the proposal described above: 12 % of the
+  manifest lines changed, validated by the ASR truncation check. Everything else was identical: rows, weights, seed
+  and learning rate. Measure: the free-running cap rate on the African evaluation items at EOS threshold −1.
+
+  | AFR cap rate at −1 | raw +500 | raw +1000 | EMA +500 | EMA +1000 |
+  |---|---|---|---|---|
+  | control | .193 | .090 | .164 | .161 |
+  | corrected targets | .242 | .116 | .173 | .167 |
+
+  - The correction did not reduce the cap rate at any milestone, raw or EMA.
+  - No corrected language improved, and WER was equal.
+  - Checkpoint-to-checkpoint variance dominated: the control alone went from .193 to .090 in 500 steps.
+  - **Reading.** stit's EOS-target checks (`pocket.trail_gt_1.0`, the late-end bias) detect a documented dataset
+    risk. Correcting that risk has not been shown to repair a trained model. Keep the HOLD: a person decides.
+    Do not read a passing check as a prediction that a model will stop correctly. The upstream data-cause reading
+    (the loader comment, [#347](https://github.com/kyutai-labs/pocket-tts/issues/347) / [#353](https://github.com/kyutai-labs/pocket-tts/issues/353), [#394](https://github.com/kyutai-labs/pocket-tts/issues/394) /
+    [#397](https://github.com/kyutai-labs/pocket-tts/issues/397)) stays a HYPOTHESIS for our models. A fresh training from corrected data, rather than a
+    +1000-step recovery, was not tested (NOT VERIFIED).
 
 ## 7. WER improvements hiding native-capability regressions
 
@@ -192,19 +222,27 @@ Corpus names (MLS, Common Voice, FLEURS) refer to the public corpora the rows ca
 
 ## 9. The no-EOS failure follows the data / recipe class, not the architecture or one implementation
 
-- **Not a general Pocket TTS limitation (MEASURED, inference only).** The released 24-layer Kyutai Pocket TTS models
+- **Not a general Pocket TTS limitation (MEASURED, inference only).** The released 24-layer [Kyutai Pocket TTS](https://github.com/kyutai-labs/pocket-tts) models
   for Italian, Spanish, French, German, Dutch and Portuguese stop correctly on our European sentence items at every
   EOS threshold from −1 to −4: 0 caps on 96 items at −1, and at most 1 truncation in 16 items per language at −2 and
   −4, with terminal punctuation (at most 4 in 16 without it).
-- **Not specific to our implementation (MEASURED, inference only).** Africa TTS's released models, trained with the
+- **Not specific to our implementation (MEASURED, inference only).** [AfriSpeech africa-tts](https://github.com/AfriSpeech/africa-tts)'s released models
+  ([24-layer base](https://huggingface.co/AfriSpeech/africa-tts-base) and the 6-layer distilled model), trained with the
   same trainer (the loader is byte-identical, VERIFIED) and the same IPA tokenizer on comparable African data, show
   the same no-EOS failure on our African items: the 24-layer base at its recommended guidance (cfg 2) caps on 18.5 %
   at −1, and at its own default threshold −4 it stops but truncates 27 %; the 6-layer distilled model caps on 40 %
   at −1. No threshold both stops and does not cut. (These comparisons use our items and our IPA frontend; their own
   frontend and voices might do better: NOT VERIFIED.)
-- **Reading.** The failure follows the training data / recipe class (trailing silence in the trained targets, §6),
-  not the architecture or our code. That the data is the *cause* is a HYPOTHESIS until a matched training experiment
-  with corrected targets is run.
+- **Reading.** The failure follows the training data / recipe class, not the architecture or our code. That the
+  trailing silence in the trained targets (§6) is the *cause* stays a HYPOTHESIS for our models. The one matched
+  recovery experiment with corrected targets did not lower the cap rate (§6, MEASURED).
+- **Upstream context.** Every EOS-related change in pocket-tts is a data or decoder fix, not a loss change:
+  - terminal punctuation in the prompt ([#296](https://github.com/kyutai-labs/pocket-tts/issues/296));
+  - the robustness fine-tune ([#311](https://github.com/kyutai-labs/pocket-tts/issues/311));
+  - no EOS on the first 6 frames ([#319](https://github.com/kyutai-labs/pocket-tts/issues/319));
+  - voice prompts ending on a pause ([#334](https://github.com/kyutai-labs/pocket-tts/issues/334)), which we refuted as a cause on our models (§7);
+  - re-aligned data against repeated endings ([#347](https://github.com/kyutai-labs/pocket-tts/issues/347), [#353](https://github.com/kyutai-labs/pocket-tts/issues/353));
+  - trim fixes ([#394](https://github.com/kyutai-labs/pocket-tts/issues/394), [#397](https://github.com/kyutai-labs/pocket-tts/issues/397)).
 - **Detection.** The data side is `pocket.trail_gt_1.0` and the late-end bias (§5, §6); the model side is a
   free-running gate (§7). A threshold change (−1.5 instead of −1) trades caps for truncations: a mitigation, never
   a pass.

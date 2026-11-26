@@ -198,3 +198,10 @@ def test_formats_and_actionable_messages(data, tmp_path, capsys):
 def test_usage_errors_exit_3_not_2(capsys):
     assert main(["validate"]) == 3            # 2 is reserved for HOLD
     assert main(["nope"]) == 3
+
+
+def test_eos_fix_help_states_risk_is_not_repair(capsys):
+    with pytest.raises(SystemExit):
+        main(["eos-fix", "--help"])
+    out = " ".join(capsys.readouterr().out.split())
+    assert "NOT a model repair" in out and "MEASURED" in out
