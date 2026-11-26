@@ -1,33 +1,68 @@
 [build-system]
-requires = ["setuptools>=61"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "mynah-stit"
 version = "0.1.0"
-description = "Speech Training Integrity Toolkit: profile, validate and gate speech training data and checkpoints (CPU, read-only)"
+description = "Speech Training Integrity Toolkit: profile, validate, lock and gate speech training data (CPU, read-only)"
 readme = "README.md"
-license = {text = "MIT"}
+license = "MIT"
+license-files = ["LICENSE", "NOTICE.md"]
 requires-python = ">=3.9"
+keywords = ["speech", "tts", "asr", "dataset", "data-validation", "training", "audio"]
 dependencies = ["numpy>=1.21", "soundfile>=0.10"]
 classifiers = [
-    "License :: OSI Approved :: MIT License",
+    "Development Status :: 3 - Alpha",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "Intended Audience :: Science/Research",
+    "Operating System :: OS Independent",
     "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.9",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
     "Topic :: Multimedia :: Sound/Audio :: Speech",
     "Topic :: Scientific/Engineering :: Artificial Intelligence",
 ]
 
 [project.optional-dependencies]
-test = ["pytest>=7"]
+# pytest >= 8.4 crashes with an INTERNALERROR ('NodeId' object has no attribute '_str_cache') on exactly
+# Python 3.10.0; later 3.10.x patch releases are fine.
+test = [
+    "pytest>=7,<8.4; python_full_version == '3.10.0'",
+    "pytest>=7; python_full_version != '3.10.0'",
+]
+dev = [
+    "mynah-stit[test]",
+    "ruff>=0.5",
+    "build>=1",
+]
 
 [project.scripts]
 stit = "stit.cli:main"
 
 [project.urls]
 Homepage = "https://github.com/mynah-org/mynah-stit"
+Repository = "https://github.com/mynah-org/mynah-stit"
+Issues = "https://github.com/mynah-org/mynah-stit/issues"
+Changelog = "https://github.com/mynah-org/mynah-stit/blob/main/CHANGELOG.md"
+Documentation = "https://github.com/mynah-org/mynah-stit/tree/main/docs"
 
 [tool.setuptools.packages.find]
 where = ["src"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py39"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["stit"]
