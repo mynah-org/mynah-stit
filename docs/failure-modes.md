@@ -280,6 +280,42 @@ holds.
 - **Limitation.** Overlap says that failures are item-dependent. It does not say why. A recurring suite is only as
   good as the runs it was built from.
 
+## 11. Supervision the loss never saw: effective exposure and missing EOS positives
+
+- **What happened.** Twice, what the manifest held was not what the loss received:
+  - a language group whose audio was missing was skipped whole (§1);
+  - the upstream EOS rule gives no positive to the longest row of every batch (VERIFIED in code). In one loader
+    simulation that removed the positive from 3.3 % of rows overall, but from 30 % of 200–249-frame targets and 86 %
+    of 250–299-frame targets (MEASURED by an independent review, approximate token counts).
+- **Detection.**
+  - `stit supervision`: a stage funnel (nominal → sampled → cut / cropped → tokenized → loss-masked → effective) with
+    counts and seconds per language, corpus and length bucket. The stages are reported by the caller. A group that
+    disappears is FAIL; a share that moves is WARNING / HOLD.
+  - `stit eos-positives`: the Pocket TTS adapter. From the target lengths of real batches it reports which rows got
+    an EOS positive. A positive on a max-duration crop is FAIL. Missing positives concentrated in a group are
+    WARNING / HOLD.
+- **Limitation.** These are exposure measurements. That long targets stop worse *because* of the missing positives
+  is a HYPOTHESIS, not separated from label timing (§6) or free-running drift; a matched arm with the positive
+  restored on complete rows would test it (NOT VERIFIED). Batches from a simulated sampler approximate the real
+  loader. See docs/case-study-eos-recovery.md §5.
+
+## 12. Evaluation accounting: denominators, partitions and censoring
+
+- **What happened (MEASURED).**
+  - Two failed generations wrote no audio, and a tool that counted audio files dropped them from the denominator.
+  - A refitted EOS head's truncations fell only on items that the conservative labelling had excluded, so an
+    offline replay that counted only labelled items could not see them.
+  - A bias was first chosen on sets that had already informed an earlier choice.
+- **Detection.**
+  - `stit universe` and `stit gate --overlap --attempted`: rates over the attempted items; a missing result is a
+    failure, or an explicit unknown with rate bounds.
+  - `stit partitions`: fit / calibration / final sets must share no normalised text and no clip; overlap is FAIL.
+  - `stit eos-margin`: the margin at a verified speech end and the first-crossing time, per language and length.
+    Stopped items' peaks (censored at the crossing) and capped items' maxima are kept apart.
+- **Limitation.** These checks keep the bookkeeping honest. They do not make a small evaluation set powerful: with
+  336 items, a cap-rate difference below about .05 between two milestones was not detectable (§6,
+  docs/case-study-eos-recovery.md).
+
 ## Not covered (yet)
 
 - Speaker identity per row: FLEURS and Common Voice manifests carry no speaker ids.

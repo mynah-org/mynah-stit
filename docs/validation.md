@@ -2,7 +2,7 @@
 
 ## Unit tests (VERIFIED)
 
-55 tests. They use synthetic fixtures only: sine-tone "speech" islands in silence, written to a temp dir. They cover:
+68 tests. They use synthetic fixtures only: sine-tone "speech" islands in silence, written to a temp dir. They cover:
 - known silence;
 - clipping;
 - long-recording windows;
@@ -30,7 +30,19 @@
 - lock / verify in the three asset modes, a same-size rewrite, an appended line;
 - export-worst JSON, clips and the no-overwrite rule;
 - byte-identical JSON across runs, workers and cache; a cache of another schema ignored;
-- text / json / md output and the "Next step" line.
+- text / json / md output and the "Next step" line;
+- evidence classes (a hypothesis can never carry a blocking level);
+- the supervision funnel: stage order, drops, share shifts, a lost group, the reference stage;
+- the Pocket EOS-positive rule: single-row batch, tied maxima, mixed lengths, padded T, completed and cropped
+  targets (a positive on a crop is FAIL), empty rows, telemetry `batch` events;
+- attempted universes: missing results as failed or unknown (bounds), results for unattempted items refused,
+  overlap on the completed universe;
+- partitions: shared normalised text and shared clip are FAIL, unchecked fields WARNING;
+- EOS margins: crossing time, censoring of stopped peaks, censoring above the decoder threshold, no-output and
+  unverified items kept in the counts, the length-trend hypothesis.
+
+The new checks (supervision, eos-positives, universe, partitions, eos-margin) have been run on synthetic inputs
+only; none has been run on real batches or real evaluation directories yet (NOT VERIFIED).
 
 `tests/test_pocket.py::test_cut_matches_the_upstream_rule_and_rng_sequence` compares the prompt-cut
 re-implementation with a reference copy of the upstream function on 2000 random alignments. It checks that both

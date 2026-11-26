@@ -46,10 +46,16 @@ Tests use synthetic sine-tone fixtures only; they need no data, network or GPU.
 ## Layout
 
 - `src/stit/`: core measurements (`manifest`, `integrity`, `audio`, `alignment`, `latents`, `stats`), reports
-  (`report`, `verdict`), side tools (`lock`, `export`, `compare`, `gate`, `telemetry`, `phonemes`), the CLI (`cli`).
-- `src/stit/profiles/`: model training contracts (`pocket_tts_phonemic`, `pocket_eos_fix`).
+  (`report`, `verdict`), side tools (`lock`, `export`, `compare`, `gate`, `telemetry`, `phonemes`), model-agnostic
+  supervision and evaluation accounting (`supervision`, `universe`, `partitions`, `eos_margin`, `recurrence`), the
+  CLI (`cli`).
+- `src/stit/profiles/`: model training contracts (`pocket_tts_phonemic`, `pocket_eos_fix`, `pocket_eos_positives`).
+  Model-specific rules go into an adapter here, never into the generic core.
 - `tests/`: pytest, synthetic fixtures in `conftest.py`.
 - `docs/`: architecture, failure modes, inventory, validation, provenance.
+
+Rates are taken over the attempted items (`stit universe`): never let an item without output leave a denominator.
+Label causal readings as hypotheses (`verdict.hypothesis`, INFO only), never as a WARNING or a fact.
 
 When comparing checkpoints, use matched items (`stit gate --overlap`) and do not treat a short run's EMA
 milestone as the measure of an intervention (`stit ema-inertia`).

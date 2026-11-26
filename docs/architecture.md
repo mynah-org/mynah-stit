@@ -38,6 +38,33 @@ manifest.jsonl ──► manifest      schema, grouping (lang / corpus), duplica
                export-worst      worst rows per check and language, listening windows (+ clips on the data host)
 ```
 
+Effective supervision and evaluation accounting (model-agnostic core, model adapters on top):
+
+```
+ stage records (caller) ──► supervision   funnel: nominal -> sampled -> cut / cropped -> tokenized -> loss_masked
+                                          -> effective; counts, seconds per lang / corpus / length bucket
+ batch target lengths ────► profiles/pocket_eos_positives   Pocket TTS contract: EOS positive only when n < T;
+   (telemetry "batch")                    longest / tied rows get none, crops must get none; feeds the funnel
+ attempted items + runs ──► universe      rates over attempted items (missing = failed, or unknown with bounds)
+                            recurrence    gate --overlap --attempted: matched-item overlap on the full universe
+ fit / calib / final ─────► partitions    shared normalised text or clip = FAIL (assert_disjoint refuses)
+ per-item stop logits ────► eos_margin    margin at a verified end, first crossing, censoring kept explicit
+```
+
+The core (`supervision`, `universe`, `partitions`, `eos_margin`) knows no model: stage names, item keys and the
+stop-logit sequence are generic (TTS, ASR, S2S turn ends). A model's training contract lives in an adapter under
+`profiles/` that turns its trainer's rules into stage records and findings (`pocket_eos_positives` for the Pocket
+TTS EOS mask). A new trainer gets a new adapter; the funnel does not change.
+
+## Evidence classes
+
+Each finding carries an `evidence` field derived from its `kind`:
+- `MEASURED`: integrity and info findings, facts counted from the inputs;
+- `STATISTICAL`: a deviation against a threshold (WARNING / HOLD), a reason to look and not a cause;
+- `HYPOTHESIS`: a causal reading the inputs do not demonstrate; always INFO, so it never changes a verdict.
+
+Text and Markdown reports print each class in its own section.
+
 ## Levels and exit codes
 
 | level | meaning | exit code |

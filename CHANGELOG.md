@@ -6,6 +6,22 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- `stit supervision`: effective supervision exposure, a stage funnel (nominal, sampled, cut / cropped, tokenized,
+  loss-masked, effective) reported by the caller, per language / corpus / length bucket; a group that disappears is
+  FAIL, a share that moves is WARNING / HOLD.
+- `stit eos-positives` (`profiles/pocket_eos_positives`): the Pocket TTS EOS-positive rule on real batches. The
+  longest row of a batch and rows tied with it get no positive (reported per language and length bucket); a
+  positive on a max-duration crop is FAIL. Telemetry gains a `batch` event kind for its input.
+- `stit universe` and `stit gate --overlap --attempted FILE [--missing-as failed|unknown]`: rates and overlap over
+  the attempted items; `--overlap` warns when runs cover different items without an attempted list.
+- `stit partitions`: fit / calibration / final sets must share no normalised text and no clip (FAIL);
+  `stit.partitions.assert_disjoint` refuses in pipelines.
+- `stit eos-margin`: EOS margin at a verified speech end and first-crossing time per language and length, with
+  stopped (censored) and capped peaks kept apart and every attempted item counted.
+- Findings carry `evidence` (MEASURED / STATISTICAL / HYPOTHESIS); hypotheses are INFO only and printed in their own
+  section.
+- docs/case-study-eos-recovery.md; failure-modes §11 (effective supervision, missing EOS positives) and §12
+  (evaluation accounting).
 - `stit gate --overlap RUN...`: pairwise Jaccard and observed-vs-chance overlap of per-item failures across
   runs, and `--suite-min-failed K --suite-out FILE` for a recurring hard-case suite with its run list.
 - `stit ema-inertia` and a `gate.ema_inertia` WARNING (`--ema-decay`, `--ema-steps`) when a candidate EMA milestone

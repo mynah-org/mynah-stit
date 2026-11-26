@@ -69,6 +69,11 @@ One JSON object per line:
 | `gate` | promotion gate over metric JSON from your evaluation harness; a metric without data blocks; warns when an EMA milestone still mostly holds the parent (`--ema-decay`, `--ema-steps`); `--overlap` measures how failed items recur across runs and builds a recurring hard-case suite | after training |
 | `ema-inertia` | the parent's share d^n of a resumed EMA after n steps | planning milestones |
 | `phonemes` | IPA inventory, coverage, exposure from consumed counts, contrast collapse; `--tokenizer tokenizer.json` finds characters read only through byte fallback or the unknown token | frontends / G2P / tokenizers |
+| `supervision` | effective supervision exposure: what survives each stage (sampled, cut, tokenized, loss-masked, effective), per language / corpus / length bucket; a group that disappears is FAIL | what the loss actually saw |
+| `eos-positives` | Pocket TTS: which batch rows got an EOS positive (none for the longest row of a batch or rows tied with it; a positive on a max-duration crop is FAIL), per language / length bucket | trainer contract on real batches |
+| `universe` | failure rates over the attempted items: a missing result (no audio, failed generation) stays in the denominator, as failed or as unknown with bounds | evaluation accounting |
+| `partitions` | fit / calibration / final item sets must share no text and no clip; overlap is FAIL | independent evaluation |
+| `eos-margin` | stop-logit margin at a verified speech end and first-crossing time, per language and length; stopped (censored) and capped peaks kept apart | EOS diagnostics |
 | `profiles` | lists the model profiles and the rules they encode | |
 
 Every report command takes `--out FILE` (JSON, the source of truth), `--format text|json|md` (what is printed on
@@ -145,12 +150,19 @@ The numbers match the source project's reference tools exactly on real manifests
   - checkpoint-to-checkpoint variance dominated.
 
   A passing data check is not a prediction of model behaviour. See docs/failure-modes.md §6.
+- Dataset and supervision diagnostics cannot predict or prevent every capability regression. They find documented
+  risks and bookkeeping errors; free-running gates on independent items decide. The recovery that worked (an EOS
+  head refitted on free-running states, judged on independent final sets) and the two that did not are in
+  [docs/case-study-eos-recovery.md](docs/case-study-eos-recovery.md).
+- Reports separate MEASURED facts, STATISTICAL findings (WARNING / HOLD) and causal HYPOTHESES (INFO only).
 
 ## Documentation
 
 - [docs/architecture.md](docs/architecture.md): modules, levels, reproducibility, extension points (ASR, streaming
   and duplex profiles are planned, not implemented).
 - [docs/failure-modes.md](docs/failure-modes.md): what went wrong, how it is detected, the limits.
+- [docs/case-study-eos-recovery.md](docs/case-study-eos-recovery.md): the EOS recovery phase (two negative results,
+  one checkpoint-level correction) and the accounting checks it produced.
 - [docs/inventory.md](docs/inventory.md): which source tools were extracted, adapted or left out.
 - [docs/validation.md](docs/validation.md): tests, parity checks and real-data runs.
 - [docs/PROVENANCE.md](docs/PROVENANCE.md), [NOTICE.md](NOTICE.md): licences and attribution.

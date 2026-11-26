@@ -61,6 +61,11 @@
 - [x] Tokenizer character coverage for HF `tokenizer.json` (stdlib, no extra): byte fallback / unknown-token
       characters per language; reproduces the known six byte-fallback characters on real data
 - [x] Recurring-failure overlap (`gate --overlap`, hard-case suite) and EMA inertia (`ema-inertia`, gate WARNING)
+- [x] Effective supervision exposure (`supervision`), the Pocket EOS-positive adapter (`eos-positives`), attempted
+      universes (`universe`, `gate --overlap --attempted`), disjoint partitions (`partitions`), EOS margins with
+      censoring (`eos-margin`), evidence classes in findings; case study of the EOS recovery (2026-11-26, P5)
+- [ ] A trainer-side hook (outside stit) that logs `batch` events, and a faithful loader replay of the upstream
+      bucketing sampler, so `eos-positives` can run on real or replayed batches (today: synthetic tests only)
 - [ ] Pieces per multi-character phone (needs the real tokenizer's segmentation; optional `tokenizers` extra)
 - [ ] Energy method cross-check against a VAD on a labelled sample (the estimates are NOT VERIFIED against listening)
 - [ ] Listening / ASR check of the proposed EOS corrections (export-worst clips on the data host)
