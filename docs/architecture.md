@@ -124,6 +124,14 @@ Planned profiles, documented here and not implemented:
 
   The reader aggregates the events and applies exposure and probe-trend checks. It contains no trainer integration;
   the pure helpers (`roc_auc`, `pr_auc`, `recall_at`) let a trainer-side script fill the probe events.
+- `gate --overlap RUN...` (`recurrence.py`): per-item failure files from several runs (`{item: failed}`). It
+  reports pairwise Jaccard, the observed overlap against chance (|A| x |B| / n on shared items) and a hypergeometric
+  p. With `--suite-min-failed K --suite-out FILE` it writes a recurring hard-case suite (`stit.hard_cases/1`: the
+  rule, k, the run files with their sha256, and per-item counts). MEASURED in the source project: failures overlap
+  3–6× chance (Jaccard .32–.62), so checkpoints must be compared on matched items.
+- EMA inertia (`recurrence.ema_parent_weight`, `stit ema-inertia`): the parent keeps d^n of a resumed EMA
+  (0.999: .78 / .61 / .37 at +250 / +500 / +1000). `gate --ema-decay --ema-steps` warns when it exceeds 0.5. A
+  short run's EMA milestone is not the primary measure of an intervention.
 - `gate`: absolute (`max` / `min`) and baseline-relative (`max_increase` / `max_decrease`, optionally relative)
   gates over dotted metric paths, with `light` / `full` levels. A missing metric is NOT_MEASURED and blocks.
   `examples/gates_pocket_native.json` is the native-capability gate of the source project, with the same metrics

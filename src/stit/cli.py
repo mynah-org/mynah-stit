@@ -22,7 +22,7 @@ EPILOG = """exit codes: 0 PASS/WARNING, 1 FAIL/NOT_MEASURED, 2 HOLD, 3 usage err
 Silence and speech boundaries are energy estimates, not listening checks.
 Every command is read-only on the data; files are written only where --out / --out-dir / --cache point."""
 
-NOT_PARAMS = {"cmd", "out", "format", "quiet", "workers", "cache", "out_dir", "force"}
+NOT_PARAMS = {"cmd", "out", "format", "quiet", "workers", "cache", "out_dir", "force", "suite_out"}
 
 
 def _rule(a) -> GroupRule:
@@ -127,11 +127,23 @@ def build_parser() -> argparse.ArgumentParser:
     c.add_argument("--by", default="lang", choices=["lang", "corpus"])
     _output(c)
 
-    g = _sub(sub, "gate", "promotion gate of a candidate's metric JSON (baseline optional)")
-    g.add_argument("--spec", required=True, help="gate spec JSON (see examples/gates_pocket_native.json)")
-    g.add_argument("--candidate", required=True, help="metric JSON of the candidate checkpoint")
+    g = _sub(sub, "gate", "promotion gate of a candidate's metric JSON (baseline optional), or with --overlap the "
+             "recurrence of per-item failures across runs")
+    g.add_argument("--spec", help="gate spec JSON (see examples/gates_pocket_native.json)")
+    g.add_argument("--candidate", help="metric JSON of the candidate checkpoint")
     g.add_argument("--baseline", help="metric JSON of the baseline checkpoint (relative gates)")
     g.add_argument("--level", default="full", choices=["light", "full"])
+    g.add_argument("--ema-decay", type=float, help="the candidate is an EMA milestone resumed from the parent's EMA")
+    g.add_argument("--ema-steps", type=int, help="steps since the resume (WARNING when decay^steps > 0.5)")
+    g.add_argument("--overlap", nargs="+", metavar="RUN",
+                   help="per-item result files {item: failed_bool}: pairwise Jaccard and overlap vs chance")
+    g.add_argument("--suite-min-failed", type=int, help="with --overlap: items failed in >= K runs form the suite")
+    g.add_argument("--suite-out", help="with --overlap: write the recurring hard-case suite JSON here")
+
+    ei = _sub(sub, "ema-inertia", "parent weight left in an EMA after n steps (decay^n)")
+    ei.add_argument("--decay", type=float, required=True)
+    ei.add_argument("--steps", required=True, help="comma list, e.g. 250,500,1000")
+    _output(ei)
     _output(g)
 
     ph = _sub(sub, "phonemes", "phoneme inventory / coverage / exposure of an IPA manifest")
@@ -200,11 +212,45 @@ def build_parser() -> argparse.ArgumentParser:
 def _inputs(a) -> list:
     keys = ("manifest", "valid", "a", "b", "spec", "candidate", "baseline", "reference", "pairs", "consumed",
             "tokenizer", "file", "lock", "proposal")
-    out = [getattr(a, k) for k in keys if getattr(a, k, None)]
+    out = [getattr(a, k) for k in keys if getattr(a, k, None)] + list(getattr(a, "overlap", None) or [])
     s = getattr(a, "expect_shares", None)
     if s and Path(s).exists():
         out.append(s)
     return out
+
+
+def _overlap(a) -> int:
+    from .recurrence import hard_case_suite, load_run, overlap
+    from .report import sha256_file
+    from .verdict import INFO, WARNING, Finding, overall
+    runs = {p: load_run(p) for p in a.overlap}
+    if len(runs) < 2:
+        raise ValueError("--overlap needs at least two run files")
+    rep = {"tool": "stit", "version": __version__, "kind": "overlap", **overlap(runs)}
+    ratios = [p["observed_over_chance"] for p in rep["pairs"] if p["observed_over_chance"] is not None]
+    fs = []
+    if ratios:
+        hi = sorted(ratios)[len(ratios) // 2]
+        lv = WARNING if hi >= 2 else INFO
+        fs.append(Finding("overlap.recurring_failures", lv,
+                          f"failed items overlap {min(ratios)}-{max(ratios)}x chance across {len(ratios)} run pairs "
+                          f"(median {hi}x)", "failures recur on the same items: compare checkpoints on matched "
+                          "items (same text, prompt, seed) and track a recurring hard-case suite; a rate change on a "
+                          "different item set is not a checkpoint change", kind="statistical" if lv == WARNING
+                          else "info", value=hi, threshold=2))
+    if a.suite_min_failed:
+        suite = hard_case_suite(runs, a.suite_min_failed)
+        suite["schema"] = "stit.hard_cases/1"
+        suite["runs"] = [{"path": p, "sha256": sha256_file(p)} for p in runs]
+        rep["suite"] = {k: suite[k] for k in ("rule", "k", "n_runs", "items_evaluated", "suite_size")}
+        if a.suite_out:
+            Path(a.suite_out).parent.mkdir(parents=True, exist_ok=True)
+            Path(a.suite_out).write_text(json.dumps(suite, indent=1, sort_keys=True, ensure_ascii=False) + "\n",
+                                         encoding="utf-8")
+    rep["findings"] = [f.to_dict() for f in fs]
+    rep["verdict"] = overall(fs)
+    a.manifest = None
+    return _emit(rep, a)
 
 
 def _tok(path: str) -> dict:
@@ -265,10 +311,23 @@ def _run(a) -> int:
         from .compare import compare_profiles
         rep = compare_profiles(json.loads(Path(a.a).read_text()), json.loads(Path(a.b).read_text()), a.by)
         return _emit(rep, a)
+    if a.cmd == "gate" and a.overlap:
+        return _overlap(a)
     if a.cmd == "gate":
+        if not (a.spec and a.candidate):
+            raise ValueError("gate needs --spec and --candidate (or --overlap RUN...)")
         from .gate import evaluate
+        ema = {"decay": a.ema_decay, "steps": a.ema_steps} if a.ema_decay is not None and a.ema_steps is not None \
+            else None
         rep = evaluate(json.loads(Path(a.spec).read_text()), json.loads(Path(a.candidate).read_text()),
-                       json.loads(Path(a.baseline).read_text()) if a.baseline else None, a.level)
+                       json.loads(Path(a.baseline).read_text()) if a.baseline else None, a.level, ema=ema)
+        return _emit(rep, a)
+    if a.cmd == "ema-inertia":
+        from .recurrence import EMA_PARENT_WARN, ema_table
+        tab = ema_table(a.decay, [int(x) for x in a.steps.split(",")])
+        rep = {"tool": "stit", "version": __version__, "kind": "ema_inertia", "decay": a.decay, "table": tab,
+               "note": f"parent weight > {EMA_PARENT_WARN}: the EMA milestone mostly reflects the parent",
+               "findings": [], "verdict": "PASS"}
         return _emit(rep, a)
     if a.cmd == "phonemes":
         from . import manifest as mf

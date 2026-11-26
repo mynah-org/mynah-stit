@@ -66,7 +66,8 @@ One JSON object per line:
 | `lock` / `verify` | sha256 lock of manifests (optionally sizes or sha256 of every referenced file); `verify` fails on any change | reproducibility gate before a run |
 | `compare` | distribution shift (KS, PSI) between two profile reports | a new data version |
 | `telemetry` | reads `stit.telemetry/1` events appended by your training wrapper: consumed exposure, probe trends | during training |
-| `gate` | promotion gate over metric JSON from your evaluation harness; a metric without data blocks | after training |
+| `gate` | promotion gate over metric JSON from your evaluation harness; a metric without data blocks; warns when an EMA milestone still mostly holds the parent (`--ema-decay`, `--ema-steps`); `--overlap` measures how failed items recur across runs and builds a recurring hard-case suite | after training |
+| `ema-inertia` | the parent's share d^n of a resumed EMA after n steps | planning milestones |
 | `phonemes` | IPA inventory, coverage, exposure from consumed counts, contrast collapse; `--tokenizer tokenizer.json` finds characters read only through byte fallback or the unknown token | frontends / G2P / tokenizers |
 | `profiles` | lists the model profiles and the rules they encode | |
 

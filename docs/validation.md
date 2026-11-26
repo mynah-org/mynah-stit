@@ -2,7 +2,7 @@
 
 ## Unit tests (VERIFIED)
 
-52 tests. They use synthetic fixtures only: sine-tone "speech" islands in silence, written to a temp dir. They cover:
+55 tests. They use synthetic fixtures only: sine-tone "speech" islands in silence, written to a temp dir. They cover:
 - known silence;
 - clipping;
 - long-recording windows;

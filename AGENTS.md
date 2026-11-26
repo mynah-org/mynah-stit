@@ -51,4 +51,7 @@ Tests use synthetic sine-tone fixtures only; they need no data, network or GPU.
 - `tests/`: pytest, synthetic fixtures in `conftest.py`.
 - `docs/`: architecture, failure modes, inventory, validation, provenance.
 
+When comparing checkpoints, use matched items (`stit gate --overlap`) and do not treat a short run's EMA
+milestone as the measure of an intervention (`stit ema-inertia`).
+
 Exit codes: 0 PASS / WARNING, 1 FAIL / NOT_MEASURED, 2 HOLD, 3 usage or input error.

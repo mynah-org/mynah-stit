@@ -6,6 +6,10 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- `stit gate --overlap RUN...`: pairwise Jaccard and observed-vs-chance overlap of per-item failures across
+  runs, and `--suite-min-failed K --suite-out FILE` for a recurring hard-case suite with its run list.
+- `stit ema-inertia` and a `gate.ema_inertia` WARNING (`--ema-decay`, `--ema-steps`) when a candidate EMA milestone
+  still holds more than half of the parent's weights.
 - `stit phonemes --tokenizer tokenizer.json`: per-language characters without a piece of their own in a Hugging
   Face tokenizer (stdlib JSON reader; byte fallback WARNING / HOLD, unknown token FAIL, byte-level BPE
   NOT_MEASURED).

@@ -251,6 +251,35 @@ Corpus names (MLS, Common Voice, FLEURS) refer to the public corpora the rows ca
   free-running gate (§7). A threshold change (−1.5 instead of −1) trades caps for truncations: a mitigation, never
   a pass.
 
+## 10. Comparing checkpoints: recurring hard items and EMA inertia
+
+These two effects make a single cap-rate comparison between checkpoints misleading. They concern how *models*
+are measured; they say nothing about the data, and the risk-detection vs model-recovery distinction above still
+holds.
+
+- **Failed items recur (MEASURED).** Free-running no-EOS failures fall on the same items (same text, voice prompt
+  and seed) far more often than chance:
+  - capped items overlap 3–6× chance between raw and EMA weights, between milestones, between arms and with the
+    parent (Jaccard .32–.62);
+  - a recurring hard-case suite was pre-registered from items capped in ≥ 3 of 10 prior runs: 74 of 336 African
+    items and 10 of 224 European items.
+
+  Part of a cap rate is item difficulty, not checkpoint quality. Compare checkpoints on matched items, and track
+  the hard-case suite separately.
+- **Detection.** `stit gate --overlap RUN...` over per-item result files (`{item: failed}`) reports, for each pair
+  of runs, the Jaccard index, the observed overlap against the independence expectation, and a hypergeometric
+  upper-tail p. `--suite-min-failed K --suite-out FILE` writes the items failed in ≥ K runs, with the run files and
+  their sha256, so the suite is fixed before the next experiment.
+- **EMA inertia (MEASURED arithmetic, VERIFIED formula).** A run resumed with the parent's EMA (decay d) keeps the
+  parent's share d^n of the EMA weights after n steps. For 0.999 that is .78 at +250, .61 at +500 and .37 at
+  +1000. An EMA milestone of a short run mostly reflects the parent, so it must not be the primary measure of an
+  intervention: use the raw weights, or a milestone where the parent's share is ≤ 0.5.
+- **Detection.** `stit ema-inertia --decay 0.999 --steps 250,500,1000` prints the table. `stit gate --ema-decay D
+  --ema-steps N` (or an `"ema": {"decay", "steps_since_parent"}` entry in the candidate JSON) adds a WARNING
+  (`gate.ema_inertia`) when d^n > 0.5.
+- **Limitation.** Overlap says that failures are item-dependent. It does not say why. A recurring suite is only as
+  good as the runs it was built from.
+
 ## Not covered (yet)
 
 - Speaker identity per row: FLEURS and Common Voice manifests carry no speaker ids.

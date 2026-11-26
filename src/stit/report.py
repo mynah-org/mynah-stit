@@ -127,6 +127,15 @@ def text(rep: dict, md: bool = False) -> str:
     elif k == "gate":
         L.append(f"level {rep['level']}")
         L += T(rep["gates"], ["gate", "metric", "value", "baseline", "verdict"])
+    elif k == "overlap":
+        L += T(rep["pairs"], ["a", "b", "shared_items", "failed_a", "failed_b", "both", "jaccard", "expected_both",
+                              "observed_over_chance", "p_upper"])
+        if rep.get("suite"):
+            L.append(f"hard-case suite: {rep['suite']['suite_size']} of {rep['suite']['items_evaluated']} items "
+                     f"({rep['suite']['rule']}, {rep['suite']['n_runs']} runs)")
+    elif k == "ema_inertia":
+        L.append(f"decay {rep['decay']}: parent weight = decay^steps")
+        L += T(rep["table"], ["steps", "parent_weight", "mostly_parent"])
     elif k == "compare":
         n = sum(len(v) for v in rep["shift"].values())
         L.append(f"A {rep['a']} vs B {rep['b']}: {len(rep['shift'])} groups, {n} metric comparisons")

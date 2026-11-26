@@ -241,3 +241,54 @@ def test_phonemes_cli_with_tokenizer(data, tmp_path):
     assert main(["phonemes", m, "--tokenizer", t, "--out", str(out), "--quiet"]) in (0, 2)
     rep = json.loads(out.read_text())
     assert rep["tokenizer"]["pieces"] == 4 and any(i["path"] == t for i in rep["header"]["inputs"])
+
+
+# --- recurrence of failed items, EMA inertia -----------------------------------------------------------------------
+def test_overlap_pair_and_suite():
+    from stit.recurrence import hard_case_suite, hypergeom_upper, overlap, pair
+    a = {f"i{k}": k < 10 for k in range(100)}
+    b = {f"i{k}": k < 5 or 50 <= k < 55 for k in range(100)}
+    p = pair(a, b)
+    assert (p["both"], p["failed_a"], p["failed_b"], p["shared_items"]) == (5, 10, 10, 100)
+    assert p["jaccard"] == round(5 / 15, 3) and p["expected_both"] == 1.0 and p["observed_over_chance"] == 5.0
+    assert p["p_upper"] < 0.01 and hypergeom_upper(100, 10, 10, 0) == 1.0
+    c = {k: v for k, v in list(a.items())[:50]}                     # partial run: compared on shared items only
+    assert pair(a, c)["shared_items"] == 50
+    s = hard_case_suite({"r1": a, "r2": b, "r3": c}, 2)
+    assert s["suite_size"] == 10 and s["items"]["i0"] == {"failed": 3, "evaluated": 3}
+    assert "i50" not in s["items"] and s["runs"] == ["r1", "r2", "r3"]
+    assert len(overlap({"r1": a, "r2": b, "r3": c})["pairs"]) == 3
+
+
+def test_overlap_cli_writes_suite(tmp_path):
+    runs = []
+    for r in range(4):
+        d = {f"i{k}": (k < 8) or (k == 20 + r) for k in range(80)}
+        runs.append(tmp_path / f"run{r}.json")
+        runs[-1].write_text(json.dumps(d))
+    suite = tmp_path / "hard.json"
+    out = tmp_path / "ov.json"
+    code = main(["gate", "--overlap", *map(str, runs), "--suite-min-failed", "3", "--suite-out", str(suite),
+                 "--out", str(out), "--quiet"])
+    assert code == 0
+    rep = json.loads(out.read_text())
+    assert len(rep["pairs"]) == 6 and rep["findings"][0]["level"] == "WARNING"
+    s = json.loads(suite.read_text())
+    assert s["suite_size"] == 8 and len(s["runs"]) == 4 and s["runs"][0]["sha256"] and s["k"] == 3
+    (tmp_path / "bad.json").write_text(json.dumps({"x": 1}))
+    assert main(["gate", "--overlap", str(runs[0]), str(tmp_path / "bad.json"), "--quiet"]) == 3
+    assert main(["gate", "--quiet"]) == 3                                         # neither a gate nor an overlap
+
+
+def test_ema_inertia_numbers_and_gate_warning(tmp_path, capsys):
+    from stit.gate import evaluate
+    from stit.recurrence import ema_table
+    assert [r["parent_weight"] for r in ema_table(0.999, [250, 500, 1000])] == [0.779, 0.606, 0.368]
+    spec = {"gates": [{"metric": "cap", "max": 0.5}]}
+    r = evaluate(spec, {"cap": 0.1}, ema={"decay": 0.999, "steps": 500})
+    assert r["verdict"] == "WARNING" and r["findings"][0]["check"] == "gate.ema_inertia"
+    assert evaluate(spec, {"cap": 0.1}, ema={"decay": 0.999, "steps": 1000})["verdict"] == "PASS"
+    assert evaluate(spec, {"cap": 0.1, "ema": {"decay": 0.999, "steps_since_parent": 250}})["verdict"] == "WARNING"
+    assert evaluate(spec, {"cap": 0.9}, ema={"decay": 0.999, "steps": 250})["verdict"] == "FAIL"
+    assert main(["ema-inertia", "--decay", "0.999", "--steps", "250,500,1000"]) == 0
+    assert "0.606" in capsys.readouterr().out

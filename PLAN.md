@@ -60,6 +60,7 @@
       duplicate implementations (the source tool's plan and stit's proposal are already row-identical)
 - [x] Tokenizer character coverage for HF `tokenizer.json` (stdlib, no extra): byte fallback / unknown-token
       characters per language; reproduces the known six byte-fallback characters on real data
+- [x] Recurring-failure overlap (`gate --overlap`, hard-case suite) and EMA inertia (`ema-inertia`, gate WARNING)
 - [ ] Pieces per multi-character phone (needs the real tokenizer's segmentation; optional `tokenizers` extra)
 - [ ] Energy method cross-check against a VAD on a labelled sample (the estimates are NOT VERIFIED against listening)
 - [ ] Listening / ASR check of the proposed EOS corrections (export-worst clips on the data host)
