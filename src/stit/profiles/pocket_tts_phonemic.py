@@ -234,6 +234,8 @@ class PocketTTSPhonemic(Profile):
         "unaligned last word -> file end",
         "prompt cut at a word boundary with >= 1.0 s (MIN_CUT_SEC) on both sides; voice prompt capped at 5 s",
         "latents: safetensors 'latents' [frames, dim], frames = duration x 12.5 within 1.5 frames",
+        "EOS positive = frame n of a row inside a mask of the batch's padded length T: the longest row of each batch "
+        "(and every row tied with it) gets none; a max_duration crop must get none (`stit eos-positives`)",
     ]
 
     def validate(self, manifest, valid=None, rule=None, per_lang=None, langs=None, seed=0, workers=1,

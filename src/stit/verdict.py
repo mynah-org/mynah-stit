@@ -12,6 +12,14 @@ Levels, from least to most blocking:
 Hard integrity violations (``FAIL``) and statistical findings (``WARNING`` / ``HOLD``) are produced by different
 checks and kept in separate sections of a report (``Finding.kind``: ``integrity`` or ``statistical``), so a noisy
 statistic can never hide a broken file and a broken file is never downgraded to a warning.
+
+Every finding also states its evidence class (``Finding.evidence``, derived from ``kind``), so a reader never takes a
+statistic or an interpretation for a measured fact:
+
+- ``MEASURED``     a fact counted or read from the inputs (``integrity`` and ``info`` findings);
+- ``STATISTICAL``  a deviation against a threshold (``statistical``): a reason to look, not a cause;
+- ``HYPOTHESIS``   a causal reading that the inputs do not demonstrate (``hypothesis``; always level ``INFO``, so it
+                   never changes a verdict).
 """
 from __future__ import annotations
 
@@ -19,6 +27,8 @@ from dataclasses import asdict, dataclass, field
 from typing import Any
 
 INFO, PASS, WARNING, HOLD, NOT_MEASURED, FAIL = "INFO", "PASS", "WARNING", "HOLD", "NOT_MEASURED", "FAIL"
+MEASURED, STATISTICAL, HYPOTHESIS = "MEASURED", "STATISTICAL", "HYPOTHESIS"
+EVIDENCE = {"integrity": MEASURED, "info": MEASURED, "statistical": STATISTICAL, "hypothesis": HYPOTHESIS}
 ORDER = {INFO: 0, PASS: 1, WARNING: 2, HOLD: 3, NOT_MEASURED: 4, FAIL: 5}
 EXIT_CODES = {PASS: 0, WARNING: 0, HOLD: 2, NOT_MEASURED: 1, FAIL: 1}
 
@@ -29,14 +39,29 @@ class Finding:
     level: str                      # one of the levels above
     message: str                    # what was found, with numbers
     action: str = ""                # what to do about it
-    kind: str = "integrity"         # "integrity" | "statistical" | "info"
+    kind: str = "integrity"         # "integrity" | "statistical" | "info" | "hypothesis"
     group: str | None = None        # language / corpus / split the finding is about, None = whole dataset
     value: Any = None               # the measured value, when there is one
     threshold: Any = None           # the threshold it was compared with
     examples: list = field(default_factory=list)   # a few offending rows (paths / line numbers)
 
+    def __post_init__(self):
+        if self.kind == "hypothesis" and self.level != INFO:
+            raise ValueError("a hypothesis is never a verdict: its level must be INFO")
+
+    @property
+    def evidence(self) -> str:
+        return EVIDENCE.get(self.kind, MEASURED)
+
     def to_dict(self) -> dict:
-        return {k: v for k, v in asdict(self).items() if v not in (None, [], "")}
+        d = {k: v for k, v in asdict(self).items() if v not in (None, [], "")}
+        d["evidence"] = self.evidence
+        return d
+
+
+def hypothesis(check: str, message: str, action: str = "", group=None) -> Finding:
+    """A causal reading that the measured inputs do not demonstrate (INFO, never a verdict)."""
+    return Finding(check, INFO, message, action, kind="hypothesis", group=group)
 
 
 def overall(findings: list) -> str:

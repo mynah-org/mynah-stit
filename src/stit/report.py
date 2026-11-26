@@ -52,8 +52,10 @@ def dumps(rep: dict, volatile: bool = False) -> str:
     r = rep if volatile else {k: v for k, v in rep.items() if k not in VOLATILE}
     return json.dumps(r, indent=1, ensure_ascii=False, sort_keys=True) + "\n"
 
-SECTIONS = (("integrity", "Integrity (hard failures)"), ("statistical", "Statistical findings"),
-            ("info", "Information"))
+SECTIONS = (("integrity", "Integrity (hard failures; MEASURED)"),
+            ("statistical", "Statistical findings (STATISTICAL: deviations, not causes)"),
+            ("info", "Information (MEASURED)"),
+            ("hypothesis", "Hypotheses (causal readings, NOT demonstrated by these inputs)"))
 
 
 def write_json(rep: dict, path: str | None, volatile: bool = False) -> None:
@@ -75,7 +77,7 @@ def findings_text(findings: list, max_per_section: int = 40, md: bool = False) -
                 lines.append(f"- **{f['level']}** `{f['check']}`: {f['message']}")
             else:
                 lines.append(f"  [{f['level']}] {f['message']}")
-            if f.get("action") and f["level"] not in ("PASS", "INFO"):
+            if f.get("action") and (f["level"] not in ("PASS", "INFO") or kind == "hypothesis"):
                 lines.append(f"  - fix: {f['action']}" if md else f"      -> {f['action']}")
         if len(fs) > max_per_section:
             lines.append(f"  ... {len(fs) - max_per_section} more in the JSON report")

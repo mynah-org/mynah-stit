@@ -9,6 +9,7 @@ Exit codes (every command):
 from __future__ import annotations
 
 import argparse
+import importlib
 import json
 import sys
 from pathlib import Path
@@ -77,6 +78,21 @@ free-running no-EOS cap rate; checkpoint-to-checkpoint variance dominated. Check
 gate models on free-running evaluations."""
 
 
+SUPERVISION_NOTE = """effective supervision exposure: what survives each stage from manifest to loss.
+
+Stages are reported by the caller (a trainer-side hook, a loader replay or a model adapter): nominal -> sampled ->
+cut / cropped -> tokenized -> loss_masked -> effective. Each stage's counts and seconds are shown per language,
+corpus and length bucket; a group that disappears is FAIL, a share that moves is WARNING / HOLD. These measure
+exposure; they do not show that a lower exposure causes a capability gap."""
+
+EOSPOS_NOTE = """Pocket TTS: which batch rows received an EOS positive.
+
+Upstream rule (VERIFIED in the trainer): the EOS positive of a row is frame n (its target length) inside a mask of
+the batch's padded length T, so the longest row of every batch, and every row tied with it, gets none; a row cropped
+to max_duration must get none. Input: target lengths of real batches (a trainer hook, or a faithful loader replay).
+That missing positives under-train long endings is a HYPOTHESIS; test it with a matched arm."""
+
+
 def _sub(sub, name: str, help: str, description: str | None = None) -> argparse.ArgumentParser:
     return sub.add_parser(name, help=help, description=description or help, epilog=EPILOG,
                           formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -139,6 +155,10 @@ def build_parser() -> argparse.ArgumentParser:
                    help="per-item result files {item: failed_bool}: pairwise Jaccard and overlap vs chance")
     g.add_argument("--suite-min-failed", type=int, help="with --overlap: items failed in >= K runs form the suite")
     g.add_argument("--suite-out", help="with --overlap: write the recurring hard-case suite JSON here")
+    g.add_argument("--attempted", help="with --overlap: the attempted items (see `stit universe`); an item without a "
+                   "result stays in every comparison")
+    g.add_argument("--missing-as", default="failed", choices=["failed", "unknown"],
+                   help="with --attempted: an item without a result is a failure (default) or unknown")
 
     ei = _sub(sub, "ema-inertia", "parent weight left in an EMA after n steps (decay^n)")
     ei.add_argument("--decay", type=float, required=True)
@@ -205,14 +225,65 @@ def build_parser() -> argparse.ArgumentParser:
     _output(ef, "write the proposal JSON here")
     _grouping(ef)
 
+    su = _sub(sub, "supervision", "effective supervision exposure: what survives each stage from manifest to loss",
+              SUPERVISION_NOTE)
+    su.add_argument("records", help="JSONL stage records {stage, lang, corpus, seconds | frames, count, drop}")
+    su.add_argument("--stages", help="comma list in pipeline order (default: order of first appearance)")
+    su.add_argument("--reference", help="stage the last stage's shares are compared with (default: the first)")
+    su.add_argument("--bucket-edges", default="2,5,10,20", help="length bucket edges in seconds (comma list)")
+    su.add_argument("--frame-rate", type=float, help="frames per second, for records that give frames")
+    su.add_argument("--warn-ratio", type=float, default=0.8, help="share ratio last/reference below this: WARNING")
+    su.add_argument("--hold-ratio", type=float, default=0.5, help="share ratio below this: HOLD")
+    su.add_argument("--over-ratio", type=float, default=2.0, help="share ratio above this: WARNING")
+    su.add_argument("--min-count", type=int, default=1, help="groups with fewer reference records are not judged")
+    _output(su)
+
+    ep = _sub(sub, "eos-positives", "Pocket TTS: which batch rows received an EOS positive (longest-row and crop "
+              "rules of the upstream trainer)", EOSPOS_NOTE)
+    ep.add_argument("batches", help="JSONL batches {frames, cropped, lang, corpus, T} or telemetry 'batch' events")
+    ep.add_argument("--frame-rate", type=float, default=12.5)
+    ep.add_argument("--bucket-edges", default="50,100,150,200,250,300", help="target-length bucket edges, frames")
+    ep.add_argument("--max-frames", type=int, help="rows at this length count as cropped when 'cropped' is absent")
+    ep.add_argument("--warn", type=float, default=0.05, help="share of complete rows without a positive: WARNING")
+    ep.add_argument("--hold", type=float, default=0.25, help="share of complete rows without a positive: HOLD")
+    ep.add_argument("--min-rows", type=int, default=20, help="groups with fewer complete rows are not judged")
+    _output(ep)
+
+    em = _sub(sub, "eos-margin", "EOS margin at a verified speech end and first-crossing time, per language and "
+              "length, censoring kept explicit")
+    em.add_argument("items", help="JSONL items {key, lang, logits, speech_end (verified, or null), capped}")
+    em.add_argument("--threshold", type=float, default=-1.0, help="analysis threshold on the stop logit")
+    em.add_argument("--decoder-threshold", type=float, help="the threshold the generation used (default: same)")
+    em.add_argument("--window", type=float, default=1.0, help="seconds after the verified end for the margin")
+    em.add_argument("--tolerance", type=float, default=0.1, help="a crossing this long before the end is premature")
+    em.add_argument("--frame-rate", type=float, default=12.5)
+    em.add_argument("--bucket-edges", default="5,10,15,20", help="length bucket edges in seconds")
+    em.add_argument("--min-n", type=int, default=10, help="groups with fewer verified items are not judged")
+    _output(em)
+
+    pa = _sub(sub, "partitions", "refuse overlapping evaluation partitions (fit / calibration / final): shared "
+              "text or audio clip is FAIL")
+    pa.add_argument("partition_files", nargs="+", metavar="PARTITION", help="JSONL or JSON item lists, in role order")
+    pa.add_argument("--names", help="comma list of role names (default: the file names)")
+    pa.add_argument("--fields", default="text,clip,prompt", help="item fields that must not be shared")
+    _output(pa)
+
+    un = _sub(sub, "universe", "failure rates over the attempted items: a missing result stays in the denominator")
+    un.add_argument("runs", nargs="+", metavar="RUN", help="per-item result files {item: failed_bool}")
+    un.add_argument("--attempted", required=True, help="attempted items: JSON list, {key: group} or JSONL {key, lang}")
+    un.add_argument("--missing-as", default="failed", choices=["failed", "unknown"])
+    _output(un)
+
     sub.add_parser("profiles", help="list the model profiles and the rules they encode")
     return ap
 
 
 def _inputs(a) -> list:
     keys = ("manifest", "valid", "a", "b", "spec", "candidate", "baseline", "reference", "pairs", "consumed",
-            "tokenizer", "file", "lock", "proposal")
-    out = [getattr(a, k) for k in keys if getattr(a, k, None)] + list(getattr(a, "overlap", None) or [])
+            "tokenizer", "file", "lock", "proposal", "records", "batches", "items", "attempted")
+    out = [getattr(a, k) for k in keys if getattr(a, k, None)]
+    for k in ("overlap", "partition_files", "runs"):
+        out += list(getattr(a, k, None) or [])
     s = getattr(a, "expect_shares", None)
     if s and Path(s).exists():
         out.append(s)
@@ -226,9 +297,24 @@ def _overlap(a) -> int:
     runs = {p: load_run(p) for p in a.overlap}
     if len(runs) < 2:
         raise ValueError("--overlap needs at least two run files")
-    rep = {"tool": "stit", "version": __version__, "kind": "overlap", **overlap(runs)}
-    ratios = [p["observed_over_chance"] for p in rep["pairs"] if p["observed_over_chance"] is not None]
     fs = []
+    universe = None
+    if a.attempted:
+        from .universe import complete, load_attempted
+        att = load_attempted(a.attempted)
+        universe = {"attempted": len(att), "missing_as": a.missing_as,
+                    "missing_results": {p: sum(1 for k in att if k not in r) for p, r in runs.items()}}
+        runs = {p: complete(att, r, a.missing_as) for p, r in runs.items()}
+    elif len({frozenset(r) for r in runs.values()}) > 1:
+        fs.append(Finding("overlap.universe_incomplete", WARNING,
+                          "the runs evaluated different item sets; pairs use shared items only, so an item missing "
+                          "from a run (failed generation, no audio) drops out silently",
+                          "pass --attempted with the attempted item list so missing results stay in the comparison",
+                          kind="statistical"))
+    rep = {"tool": "stit", "version": __version__, "kind": "overlap", **overlap(runs)}
+    if universe:
+        rep["universe"] = universe
+    ratios = [p["observed_over_chance"] for p in rep["pairs"] if p["observed_over_chance"] is not None]
     if ratios:
         hi = sorted(ratios)[len(ratios) // 2]
         lv = WARNING if hi >= 2 else INFO
@@ -285,6 +371,10 @@ def _run(a) -> int:
     from .profiles.pocket_eos_fix import text_lines as eosfix_text
     KIND_TEXT.setdefault("eos_fix", eosfix_text)
     KIND_TEXT.setdefault("export_worst", export_text)
+    for kind, mod in (("supervision", "supervision"), ("eos_positives", "profiles.pocket_eos_positives"),
+                      ("eos_margin", "eos_margin"), ("partitions", "partitions"), ("universe", "universe")):
+        if kind not in KIND_TEXT:
+            KIND_TEXT[kind] = importlib.import_module(f"stit.{mod}").text_lines
     if a.cmd == "profiles":
         from .profiles import REGISTRY
         for name, p in REGISTRY.items():
@@ -388,7 +478,44 @@ def _run(a) -> int:
         rep = propose(a.manifest, rule=_rule(a), limit=a.limit, workers=a.workers, floor_db=a.floor_db,
                       safety=a.safety, min_shift=a.min_shift, word_margin_db=a.word_margin_db)
         return _emit(rep, a, get("pocket_tts_phonemic"))
+    if a.cmd == "supervision":
+        from .supervision import funnel, load_records
+        rep = funnel(load_records(a.records), stages=a.stages.split(",") if a.stages else None,
+                     bucket_edges=_floats(a.bucket_edges), frame_rate=a.frame_rate, warn_ratio=a.warn_ratio,
+                     hold_ratio=a.hold_ratio, over_ratio=a.over_ratio, min_count=a.min_count, reference=a.reference)
+        rep["manifest"] = a.records
+        return _emit(rep, a)
+    if a.cmd == "eos-positives":
+        from .profiles import get
+        from .profiles.pocket_eos_positives import analyze, load_batches
+        rep = analyze(load_batches(a.batches, a.max_frames), bucket_edges=[int(x) for x in _floats(a.bucket_edges)],
+                      frame_rate=a.frame_rate, warn=a.warn, hold=a.hold, min_rows=a.min_rows)
+        rep["manifest"] = a.batches
+        return _emit(rep, a, get("pocket_tts_phonemic"))
+    if a.cmd == "eos-margin":
+        from .eos_margin import analyze, load
+        rep = analyze(load(a.items), thr=a.threshold, frame_rate=a.frame_rate, window=a.window, tolerance=a.tolerance,
+                      bucket_edges=_floats(a.bucket_edges), decoder_threshold=a.decoder_threshold, min_n=a.min_n)
+        rep["manifest"] = a.items
+        return _emit(rep, a)
+    if a.cmd == "partitions":
+        from .partitions import check, load
+        names = a.names.split(",") if a.names else [Path(p).name for p in a.partition_files]
+        if len(names) != len(a.partition_files) or len(set(names)) != len(names):
+            raise ValueError("--names needs one distinct name per partition file")
+        rep = check({n: load(p) for n, p in zip(names, a.partition_files)}, fields=tuple(a.fields.split(",")))
+        return _emit(rep, a)
+    if a.cmd == "universe":
+        from .recurrence import load_run
+        from .universe import load_attempted, report
+        rep = report(load_attempted(a.attempted), {p: load_run(p) for p in a.runs}, a.missing_as)
+        rep["manifest"] = a.attempted
+        return _emit(rep, a)
     return 3
+
+
+def _floats(s: str) -> list:
+    return [float(x) for x in s.split(",") if x.strip()]
 
 
 if __name__ == "__main__":

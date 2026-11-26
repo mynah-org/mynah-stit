@@ -17,6 +17,11 @@ Schema ``stit.telemetry/1``, one JSON object per line:
     {"schema": "stit.telemetry/1", "step": 1200, "kind": "metric",
      "data": {"name": "valid_loss", "value": 0.142, "group": "sw"}}
 
+    {"schema": "stit.telemetry/1", "step": 1200, "kind": "batch",
+     "data": {"frames": [120, 87, 120], "cropped": [false, false, true], "lang": ["sw", "en", "zu"], "T": 120}}
+        the target lengths of one training batch as the loader built it (read by ``stit eos-positives`` and other
+        model adapters to measure the supervision a batch really carried; ignored by this summary).
+
 The reader checks exposure against the intended shares (a language never consumed: FAIL; below half its share:
 HOLD; untagged samples: FAIL) and flags an EOS-probe AUC that fell more than ``auc_drop`` below its best (WARNING).
 These are training-health signals; they do not certify the final model (that is the post-training gate's job).
@@ -34,7 +39,7 @@ from . import __version__
 from .verdict import FAIL, HOLD, WARNING, Finding, overall
 
 SCHEMA = "stit.telemetry/1"
-KINDS = ("exposure", "eos_probe", "metric")
+KINDS = ("exposure", "eos_probe", "metric", "batch")
 
 
 def event(step: int, kind: str, data: dict) -> str:
@@ -114,6 +119,8 @@ def summarize(events: list, expect_shares: dict | None = None, min_share_ratio: 
         if e["kind"] == "exposure":
             by.update({k: int(v) for k, v in (d.get("by_lang") or {}).items()})
             untagged += int(d.get("untagged") or 0)
+        elif e["kind"] == "batch":
+            continue
         elif e["kind"] == "eos_probe":
             probes[f"{d.get('branch', 'cfg')}|{d.get('group', '*')}"].append({"step": e["step"], **d})
         else:
