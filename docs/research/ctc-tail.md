@@ -233,3 +233,37 @@ content, for TTS output, ASR training rows and speech-to-speech turns alike. Req
 clean floors, an identity check calibrated on the system under test, the collapsed-contrast list reported with every
 verdict, and a second recogniser for agreement. Scores stay likelihood ratios; calibration to a defect probability
 needs labelled listening data.
+
+## 9. Matched confirmation with an ASR recogniser, and the decision logic kept (2026-11-27)
+
+One matched confirmation ran the frozen text and acoustic detectors on identical items (2,450 clips: the first
+confirmation set and the second, both fault-injected and clean). The configuration, the combination rules and every
+script hash were frozen before any transcript existed. Numbers are joint counts on the same audio; the detectors share
+the reference text, the text detectors share one recogniser hypothesis and the CTC detectors share one posteriorgram,
+so they are not independent.
+
+| detector | clean false positives (set 1 / set 2) | cut 20 % | cut 10 % |
+|---|---|---|---|
+| boolean text tail (`content.tail`) | 0 / 0 | 59 % | 8 % |
+| `tail_error_rate` ≥ .30 (share .2) | 3.1 % / 5.6 % | 83 % | 58 % |
+| CTC tail | 3.1 % / 5.6 % | 79 % | 60 % |
+| OR(`tail_error_rate`, CTC tail) | 5.6 % / 9.4 % | 86 % | 66 % |
+| AND(`tail_error_rate`, CTC tail) | 0.6 % / 1.9 % | 76 % | — |
+| OR of all five detectors | 13 % / 18 % | — | — |
+
+- Interior word removed: CTC deletion 68 %; first word removed: head verifier 68 % (it mostly abstains on cut tails).
+  Single-phone removal 3–6 % on every detector and combination: the clean floor.
+- Unsupported: Korean (CTC), Kinyarwanda, unmapped Zulu phones (ǀʰ bʱ ɦ ǂʱ); ejective, click, implosive and length
+  contrasts are located, never verified.
+- Cost per evaluated audio minute: 1.31 GPU-s (recogniser, with model load), ~8.9 wall-s of CPU logits, 1.6 CPU-s of
+  CTC scoring.
+
+**Decision logic (status, not a gate):**
+- AND(`tail_error_rate`, CTC tail) is the candidate for low-false-positive content triage. NOT VERIFIED as a blocking
+  gate: one confirmation, read speech only, languages with high CTC floors (yo, ha, lg, hi, am) cluster the false
+  positives.
+- The boolean text tail is **deprecated as decision logic**: on the matched confirmation it never flagged an item
+  that `tail_error_rate` missed. Its code and every earlier result stay unchanged (its sha256 is recorded in the frozen
+  configurations), so old reports remain reproducible; new suites should use `tail_error_rate`.
+- Scope: word-level content verification and dataset triage. Not single-phone verification, not automatic transcript
+  rejection.
