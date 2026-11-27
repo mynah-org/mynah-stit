@@ -143,3 +143,39 @@ def test_paired_core_accepts_the_robust_methods():
     for m in ("hall", "bca", "boot_t"):
         assert paired.compare(pairs, "numeric", margin=0.03, interval=m)["verdict"] == "PASS"
     assert paired.compare(pairs, "numeric", margin=0.03, interval="t_floor", sd_floor=0.2)["verdict"] == "INCONCLUSIVE"
+
+
+def _obs(item, system, lang, cer, status="MEASURED"):
+    from stit import observation
+    ev = {"name": "asr_cer", "version": "1", "weights_sha256": None, "config_sha256": None}
+    return [observation.make(item, system, ev, m, None if status != "MEASURED" else cer, status=status,
+                             reason="" if status == "MEASURED" else "unreadable", lang=lang)
+            for m in ("cer", "wer")]
+
+
+def test_suite_content_kind_reports_and_decides_per_language():
+    from stit import calibration, suite
+    att, cand, base = {}, [], []
+    for lg in ("it", "sw"):
+        for u in range(24):
+            for s in (5, 6):
+                k = f"{lg}/{u}/s{s}"
+                att[k] = {"lang": lg, "unit": f"t{u}", "condition": "clone"}
+                bad = lg == "sw" and u < 12
+                if not (lg == "it" and u == 0 and s == 5):          # one item without audio in it
+                    cand += _obs(k, "cand", lg, 0.6 if bad else 0.05 + (0.004 if u % 2 else -0.004))
+                base += _obs(k, "base", lg, 0.05)
+    ev = cand[0]["evaluator"]
+    reg = calibration.registry([calibration.cell(ev, "cer", {"clean_fp": {"pass": True, "rate": 0.0}}, lang=lg)
+                                for lg in ("it", "sw")])
+    t = {"id": "content", "kind": "content", "evaluator": "asr_cer", "needs": ["clean_fp"]}
+    rep = suite.evaluate({"schema": suite.SCHEMA, "tests": [t]}, cand, base, att, reg, "cand", "base")
+    by = {(r["group"], r["role"]): r for r in rep["rows"]}
+    assert by[("it", "descriptive")]["counts"]["missing"] == 1 and by[("it|clone", "descriptive")]["attempted"] == 48
+    assert by[("pooled", "descriptive")]["attempted"] == 96
+    assert by[("sw", "confirmatory")]["decision"] == "FAIL" and rep["verdict"] == "FAIL"
+    assert by[("overall", "confirmatory")]["decision"] == "FAIL"
+    assert by[("it", "confirmatory")]["decision"] in ("PASS", "INCONCLUSIVE", "INVESTIGATE")
+    suite.render(rep)
+    rep = suite.evaluate({"schema": suite.SCHEMA, "tests": [t]}, cand, base, att, None, "cand", "base")
+    assert {r["decision"] for r in rep["rows"] if r.get("decision") and r["group"] == "sw"} == {"INVESTIGATE"}

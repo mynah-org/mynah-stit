@@ -24,7 +24,8 @@ reported as bounds). Verdicts:
   NOT_MEASURED and is never described as a defect;
 - runner ERRORs above ``max_error`` (default 0) make the row NOT_MEASURED (infrastructure); rows keep proven failures,
   unknowns by cause (abstained / error / missing) and the policy rate separately.
-Boolean measures only in this slice (value true = the failure the test is about).
+Boolean measures only in this slice (value true = the failure the test is about), except ``"kind": "content"``
+tests: numeric CER / WER observations reported and decided by ``stit.gross`` (``run_content``).
 Suite-level: the sum of the clean false-positive rates of the calibrated checks is compared with ``fp_budget``
 (independent checks at 2 % each flag ~8 % of clean items together); over budget -> WARNING.
 """
@@ -36,7 +37,7 @@ from pathlib import Path
 from . import __version__
 from .calibration import lookup
 from .observation import ABSTAINED, ERROR, MEASURED, evaluator_id
-from .verdict import FAIL, NOT_MEASURED, PASS, WARNING, Finding, overall
+from .verdict import FAIL, HOLD, INFO, NOT_MEASURED, PASS, WARNING, Finding, overall
 
 SCHEMA = "stit.suite/0"
 INCONCLUSIVE = "INCONCLUSIVE"     # a row-level outcome; it blocks like NOT_MEASURED (never a pass)
@@ -230,10 +231,83 @@ def run_test(t: dict, cand: list, base: list | None, attempted: dict | None, reg
     return rows
 
 
+LEVEL = {"PASS": PASS, "FAIL": FAIL, "INVESTIGATE": HOLD, "INCONCLUSIVE": NOT_MEASURED, "NOT_MEASURED": NOT_MEASURED}
+
+
+def _content_rows(t: dict, obs: list | None, system: str | None, uni: dict) -> tuple:
+    """stit.gross item rows from CER / WER observations over the attempted items (pure). No observation for an
+    attempted item = missing audio unless the universe says ``"audio": "failed"`` (the generator reported none)."""
+    measures = (t.get("cer_measure", "cer"), t.get("wer_measure", "wer"))
+    sel = {m: _select(obs, dict(t, measure=m), system) for m in measures}
+    rows, evs = [], set()
+    for item, scope in uni.items():
+        oc, ow = sel[measures[0]].get(item), sel[measures[1]].get(item)
+        r = {"item": item, "lang": scope.get("lang"), "unit": f"{scope.get('lang')}|{scope.get('unit') or item}",
+             "subgroup": scope.get("subgroup") or scope.get("condition"), "audio": scope.get("audio", "ok"),
+             "evaluator": "measured", "cer": None, "wer": None}
+        if oc is None:
+            if r["audio"] == "ok":
+                r["audio"] = "missing"
+        else:
+            evs.add(evaluator_id(oc["evaluator"]))
+            r["evaluator"] = {MEASURED: "measured", ABSTAINED: "abstained", ERROR: "error"}[oc["status"]]
+            r["cer"] = oc["value"] if oc["status"] == MEASURED else None
+            r["wer"] = ow["value"] if ow is not None and ow["status"] == MEASURED else r["cer"]
+        rows.append(r)
+    ev = next(iter(sel[measures[0]].values()))["evaluator"] if sel[measures[0]] else {"name": t.get("evaluator")}
+    return rows, sorted(evs), ev
+
+
+def run_content(t: dict, cand: list, base: list | None, attempted: dict | None, reg: dict | None,
+                cand_system: str | None = None, base_system: str | None = None) -> list:
+    """Rows of a ``"kind": "content"`` test (pure): the descriptive ``stit.gross.report`` rows (per language, per
+    subgroup, pooled) and, with a baseline, one decision row per language plus the pooled decision row.
+
+    Keys: ``margin`` (per language, default .03), ``pooled_margin`` (.01), ``min_units`` (20), ``max_mde``,
+    ``method`` (interval, default "t"), ``needs`` (calibration tests per language), ``langs``, ``condition``.
+    Decision levels: FAIL = a confirmed, calibrated per-language FAIL (blocks the suite); INVESTIGATE -> HOLD (owner
+    review); INCONCLUSIVE -> NOT_MEASURED (never a pass); the pooled row cannot hide a language row."""
+    from . import gross
+    uni = attempted if attempted is not None else {
+        o["item"]: o["scope"] for o in cand if o["measure"] == t.get("cer_measure", "cer")}
+    langs = t.get("langs", ["*"])
+    uni = {i: s for i, s in uni.items() if ("*" in langs or s.get("lang") in langs)
+           and (not t.get("condition") or s.get("condition") == t["condition"])}
+    crows, ids_c, ev = _content_rows(t, cand, cand_system, uni)
+    out = [dict(r, test=t["id"], role="descriptive", verdict=INFO, evaluators=ids_c, universe_given=attempted
+                is not None) for r in gross.report(crows)]
+    if base is None:
+        return out
+    brows, ids_b, _ = _content_rows(t, base, base_system, uni)
+    if ids_b != ids_c:
+        return out + [{"test": t["id"], "group": "decision", "role": "confirmatory", "verdict": NOT_MEASURED,
+                       "reason": f"baseline evaluator {ids_b} differs from the candidate's {ids_c}"}]
+    kw = {"margin": t.get("margin", 0.03), "min_units": t.get("min_units", 20), "method": t.get("method", "t")}
+    per, cal = {}, {}
+    for lg in sorted({r["lang"] for r in crows}, key=str):
+        cl = [r for r in crows if r["lang"] == lg]
+        bl = [r for r in brows if r["lang"] == lg]
+        per[lg] = gross.compare(cl, bl, **kw)
+        ok, _, _ = lookup(reg, ev, t.get("cer_measure", "cer"), t.get("needs", []), lang=lg,
+                            condition=t.get("condition"))
+        cal[lg] = ok
+    pooled = gross.compare(crows, brows, **dict(kw, margin=t.get("pooled_margin", 0.01))) if len(per) > 1 else None
+    dec = gross.decide(per, pooled, cal, min_units=kw["min_units"], max_mde=t.get("max_mde"))
+    for lg, r in dec["languages"].items():
+        out.append({"test": t["id"], "group": lg, "role": "confirmatory", "verdict": LEVEL[r["verdict"]],
+                    "decision": r["verdict"], "reason": r["reason"], "calibration": "ok" if cal[lg] else "missing",
+                    "content_compare": {k: per[lg][k] for k in ("mean", "gross")}})
+    out.append({"test": t["id"], "group": "overall", "role": "confirmatory", "verdict": LEVEL[dec["verdict"]],
+                "decision": dec["verdict"], "reason": dec["reason"], "not_established": dec["not_established"],
+                "pooled": dec["pooled"], "definition_sha256": gross.DEFINITION_SHA256})
+    return out
+
+
 def evaluate(suite: dict, cand: list, base: list | None = None, attempted: dict | None = None, reg: dict | None = None,
              cand_system: str | None = None, base_system: str | None = None) -> dict:
     """The suite report (pure)."""
-    rows = [r for t in suite["tests"] for r in run_test(t, cand, base, attempted, reg, cand_system, base_system)]
+    rows = [r for t in suite["tests"] for r in (run_content if t.get("kind") == "content" else run_test)(
+        t, cand, base, attempted, reg, cand_system, base_system)]
     findings = []
     if attempted is None:
         findings.append(Finding("suite.no_universe", WARNING, "no attempted-item universe given: denominators are "
@@ -269,6 +343,9 @@ def load_attempted(path: str) -> dict:
         if k in out:
             raise ValueError(f"{path}: item {k} listed twice")
         out[k] = {"lang": r.get("lang"), "condition": r.get("condition"), "unit": r.get("unit")}
+        for opt in ("audio", "subgroup"):                  # used by "kind": "content" tests
+            if r.get(opt) is not None:
+                out[k][opt] = r[opt]
     return out
 
 
@@ -280,6 +357,16 @@ def render(rep: dict) -> str:
     """Human-readable summary of a suite report (pure)."""
     lines = [f"suite {rep.get('suite')}: {rep['verdict']}", ""]
     for r in rep["rows"]:
+        if "counts" in r or "decision" in r:                  # "kind": "content" rows (stit.gross)
+            if "counts" in r:
+                c = r["counts"]
+                lines.append(f"{'INFO':12s} {r['test']} (descriptive) [{r['group']}] attempted {r['attempted']} "
+                             f"units {r['units']} CER {r['cer']} WER {r['wer']} gross {r['gross_rate']} missing "
+                             f"{c['missing']} failed {c['failed']} abstained {c['abstained']} error {c['error']} | "
+                             f"conditional CER {r['conditional']['cer']} (DESCRIPTIVE)")
+            else:
+                lines.append(f"{r['verdict']:12s} {r['test']} [{r['group']}] {r['decision']} | {r.get('reason')}")
+            continue
         rate = r.get("rate") if r.get("rate") is not None else r.get("rate_bounds")
         tag = "" if r.get("role", "confirmatory") == "confirmatory" else " (descriptive)"
         s = (f"{r['verdict']:12s} {r['test']}{tag} [{r['group']}] attempted {r.get('attempted')} bad {r.get('bad')} "
