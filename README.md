@@ -18,6 +18,7 @@ stit is not on PyPI yet. From a clone (Python 3.9 or later):
 ```bash
 git clone https://github.com/mynah-org/mynah-stit && cd mynah-stit
 python3 -m venv .venv && . .venv/bin/activate
+pip install -U pip                              # editable installs need pip >= 21.3
 pip install -e ".[dev]"
 python examples/make_synthetic.py demo          # sine-tone "speech", no real audio
 stit validate demo/train.jsonl --valid demo/valid.jsonl
@@ -172,6 +173,8 @@ The numbers match the source project's reference tools exactly on real manifests
 
 ## Documentation
 
+- [docs/methodology.md](docs/methodology.md): the four layers (dataset integrity, effective supervision, capability
+  regression, checkpoint recovery), the real case behind each, the order of use and runnable commands.
 - [docs/architecture.md](docs/architecture.md): modules, levels, reproducibility, extension points (ASR, streaming
   and duplex profiles are planned, not implemented).
 - [docs/failure-modes.md](docs/failure-modes.md): what went wrong, how it is detected, the limits.

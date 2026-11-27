@@ -108,8 +108,9 @@ run leaves the dataset directory unchanged. Audio is decoded with soundfile; not
 - Header checks and window reads run in a process pool (`--workers`).
 - Per-file measurements are cached by (absolute path, mtime, size, analysis parameters, row window, alignment
   digest, latents file mtime and size), so a re-run only measures changed files.
-- Manifests are loaded into memory: a 136k-line manifest with word alignments takes about 3 GB of RAM. Use
-  `--limit` / `--per-lang` for quick checks on small machines.
+- Manifests are loaded into memory: a 328,546-line manifest with word alignments peaked at 2.9 GB (measured, with
+  the conditions, in validation.md "Resource measurements"). Use `--limit` / `--per-lang` for quick checks on small
+  machines.
 - The Pocket profile draws its prompt cuts sequentially, because the RNG order is the manifest order; only the audio
   reads are parallel.
 

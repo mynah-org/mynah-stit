@@ -112,8 +112,26 @@ matched-item tests are used.
   vs 60 (both p < .001). The +500 differences are checkpoint variance, not an effect.
 - Long texts (the longest third within each language, +1000, raw): 11 and 18 caps of 115 for the replicas against
   21 and 26 for the controls. Short and middle thirds are similar across arms.
-- The teacher-forced EOS margin at the verified end was not run (NOT MEASURED); the median free-running peak after
-  the speech end did not move consistently.
+- Free running: the median peak EOS logit after the speech end did not move consistently.
+- **Teacher-forced EOS logits** (MEASURED after the A/B, inference only):
+  - Setup:
+    - rows cut by the trainer's own loader functions: 191 held-out validation rows and a length-stratified subset of
+      794 training rows;
+    - the CFG branch the decoder thresholds;
+    - all four arms and the parent, raw and EMA;
+    - paired per row, bootstrap 95 % CI;
+    - the two machines' files held the same rows, the shared parent's logits agreeing to 0.0000.
+  - EMA +1000, fix − control in all four pairings:
+    - the end logit rises by +.08 pooled (CI above 0 in 4 / 4);
+    - the rise grows with target length: about 0 below 100 frames, +.05 … +.08 at 100–199, +.15 … +.22 at 200–249
+      and **+.28 … +.43 at 250–375**, exactly where positives had been missing;
+    - the margin over the highest pause frame rises on the long rows (+.26 … +.31);
+    - the margin over speech frames barely moves (pooled −.01 … +.03, CI includes 0).
+  - Raw weights are noisier (the two controls differ by .26), but the long rows are positive in every pairing.
+  - The fix therefore moves what its supervision changed. It shifts the end logit of long targets more than it
+    separates the end from speech, and the size (+.1 … +.4 logit) is an order of magnitude below the −2.8
+    recalibration of case study 1's head.
+  - Teacher-forced separation was already high (AUC end vs pause ≈ .99); the failure lives in free running.
 - Other gates at +1000: premature stops ≤ 1 and no truncations in every arm; short suite unchanged; CER within
   about ±.01, except one replica +.011 on the European set against one control; prompt leak 2 / 560 for one replica
   against 1 and 0 for the controls (noise level, but formally worse). Every arm, controls included, fails the native
@@ -121,8 +139,12 @@ matched-item tests are used.
 
 **Verdict against the pre-registered acceptance.**
 - Direction consistent in all 8 matched comparisons at +1000 (raw and EMA), 5 of 8 significant in paired tests.
-- Not met: +500 not separable from checkpoint variance; the long-target margin not measured as moved; one gate
-  formally worse. The pre-registered "credible improvement" is **NOT MET in full**.
+- Not met:
+  - +500 is not separable from checkpoint variance;
+  - the long-target margin is not seen to move in free running (teacher-forced, the end logit of long targets rises,
+    but its margin over speech frames does not);
+  - one gate is formally worse.
+  - The pre-registered "credible improvement" is **NOT MET in full**.
 - The result is a consistent, modest reduction of African caps at +1000 (raw about .10 → .07, EMA about .17 → .12),
   concentrated on long texts. **It is not a recovery**: the fix replicas still cap on 6–13 % of African items, against
   0 for the refitted head of case study 1.

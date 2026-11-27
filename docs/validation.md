@@ -154,13 +154,15 @@ the re-implementation of the rule, not whether the proposed ends are right: that
 VERIFIED).
 
 **Latents integrity.** `stit profile --no-audio --require-alignment --latents-frame-rate 12.5` over every row of the
-same manifest: 135,960 lines, 107,733 unique utterances, 107,733 latents headers read and checked; verdict PASS, 0
-missing, unreadable, truncated or mismatched (18 s with 4 workers, about 3 GB of RAM for the loaded manifest). On
+weighted training manifest of the same mix: 328,546 lines, 107,733 unique utterances, 107,733 latents headers read
+and checked; verdict PASS, 0 missing, unreadable, truncated or mismatched. (Correction 2026-11-27: an earlier
+revision gave 135,960 lines, which is the unweighted union manifest; the run used the weighted one. Run time and
+memory are in "Resource measurements" below, with their conditions.) On
 the first 3,000 lines, frames − duration x 12.5 lies in [−1.0, 0] (the encoder floors), inside the 1.5-frame
 tolerance; a latents file of another utterance differs by tens of frames.
 
-**Lock / verify.** `stit lock --assets stat` of the training and validation manifests (215,658 referenced files,
-5.0 s) and `stit verify` (1.6 s): PASS. `--assets sha256` on a 200-row subset (400 files): PASS; the same lock
+**Lock / verify.** `stit lock --assets stat` of the training and validation manifests (215,658 referenced files)
+and `stit verify`: PASS. `--assets sha256` on a 200-row subset (400 files): PASS; the same lock
 against a copy with one appended line: exit 1 (`lock.manifest_changed`).
 
 **Export for listening.** `stit export-worst --n 5 --proposal` on the first 600 lines: worst rows for
@@ -179,14 +181,49 @@ entry point runs on each.
 
 ## Tokenizer coverage (MEASURED, after 0.1.0 review)
 
-`stit phonemes --tokenizer` on the full IPA training manifest of the unified 21-language mix (no audio read;
-23 s, about 2.3 GB of RAM):
+`stit phonemes --tokenizer` on the full IPA training manifest of the unified 21-language mix (no audio read; time and
+memory in "Resource measurements"):
 - With the published 4,000-piece phonemic Unigram tokenizer (byte fallback on), the characters without a piece of
   their own are ˈ ˌ ø ɵ ̝ ɳ, plus ¨ in one utterance. These are exactly the six characters the source project had
   found read through byte fallback and later added as new pieces (HOLD in 14 languages, WARNING in 1).
 - With that extended 4,006-piece tokenizer: only the stray ¨ remains (WARNING, 1 utterance).
 - With the orthographic English base tokenizer, 71 IPA characters have no piece of their own (HOLD in all 21
   languages). That is the expected result for a tokenizer that was never meant for IPA.
+
+## Resource measurements (MEASURED 2026-11-27)
+
+Reproducible measurements of one setup, not performance guarantees: time depends on storage, page cache, CPU and
+manifest shape, memory mostly on manifest size and word alignments.
+
+**Setup.**
+- Hardware: aarch64, 20 cores (10 Cortex-X925 + 10 Cortex-A725), 121 GiB RAM, data on a local NVMe SSD; Linux 6.17.
+- Software: stit 0.1.0 (commit 99c165d) installed from source into a fresh virtual environment; Python 3.12.3,
+  numpy 2.5.5, soundfile 0.14.0, cffi 2.1.1.
+- Run under `nice -n 19`, CPU only, read-only on the data, outputs in a scratch directory.
+- Timing and peak memory by GNU `time` (wall, user, sys, max RSS).
+- Data: the weighted training manifest of the 21-language mix (328,546 lines, 393 MB, 107,733 unique utterances
+  with word alignments, one latents file each), its IPA twin (328,546 lines) and a 192-line validation manifest.
+- **Cache conditions:** without root the page cache cannot be dropped. "Run 1" is the first read of these files on
+  that day, after other jobs had used the host. "Run 2" follows immediately (warm cache). Nothing was cached by
+  stit itself (`--cache` not used).
+
+| command | workers | run 1 wall | run 2 wall | max RSS |
+|---|---|---|---|---|
+| `profile --no-audio --require-alignment --latents-frame-rate 12.5 --no-rows` (107,733 latents headers) | 4 | 40.9 s | 15.5 s | 2.9 GB |
+| same | 1 | 18.3 s | 18.3 s | 2.9 GB |
+| `lock --assets stat` (2 manifests, 215,658 referenced files) | — | 4.8 s | 4.6 s | 0.26 GB |
+| `verify` of that lock | — | 1.6 s | 1.6 s | 0.15 GB |
+| `phonemes --tokenizer` (4,006 pieces, 328,546 IPA lines) | — | 22.1 s | 22.1 s | 2.3 GB |
+
+- The four-worker run 1 was the first one to touch the latents headers; the single-worker runs came after it, so
+  they read from a warm cache. With a warm cache, four workers are 1.2× faster than one, because the run is
+  dominated by loading the manifest.
+- The report of the four-worker run is byte-identical to the single-worker one (`cmp`).
+- Memory is dominated by the loaded manifest: about 2.9 GB for 328,546 lines with word alignments. Use `--limit` /
+  `--per-lang` on small machines.
+- Earlier figures in this document and in `architecture.md` ("18 s with 4 workers", "about 3 GB for a 136k-line
+  manifest", "5.0 s", "1.6 s", "23 s, about 2.3 GB") were recorded without their conditions. They are superseded by
+  this table.
 
 ## Not verified
 

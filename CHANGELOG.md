@@ -6,6 +6,12 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- docs/methodology.md: the four integrity layers (dataset, effective supervision, capability regression, checkpoint
+  recovery), the real case behind each, verified limits, the order of use and commands that run on the demo data.
+- docs/validation.md "Resource measurements": time and peak memory of profile, lock / verify and phonemes on a
+  328,546-line manifest, with hardware, software versions, worker counts and cache conditions.
+- Case study 2: the teacher-forced EOS logits of the matched A/B (length-graded effect of the fix).
+
 - `stit gate --overlap`: every pair also reports the discordant counts `only_a` / `only_b` and an exact McNemar p
   (`p_mcnemar`), the test for "does one run fail less than the other on the same items"; `p_upper` stays the test
   for recurrence.
@@ -15,6 +21,9 @@ All notable changes to this project are documented here. The format follows
   controls.
 
 ### Fixed
+- docs/validation.md named the wrong manifest size for the latents run (135,960 lines; it was the 328,546-line
+  weighted manifest); earlier timings without conditions are superseded.
+- README quickstart: upgrade pip first (editable installs from pyproject need pip >= 21.3).
 - `stit eos-margin`: an item that stopped within the tolerance before the verified end no longer drops out of the
   margin denominator (its margin is a censored lower bound >= 0); items without logits raise a WARNING with an upper
   bound on the premature share; items that neither crossed nor capped are flagged as inconsistent input.
