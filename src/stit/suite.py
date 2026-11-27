@@ -123,6 +123,12 @@ def _compare(t: dict, items: list, co: dict, bo: dict, unit_of) -> dict:
     margin = t["compare"].get("margin")
     if not per_unit:
         out["verdict"] = NOT_MEASURED
+    elif margin is not None and up + down == 0:
+        # no discordant unit: the bootstrap interval degenerates to [0, 0]; the exact 95 % upper bound of a zero count
+        # (rule of three, 3 / n) is the honest bound on the per-item increase
+        hi = round(3 / max(1, n_items), 4)
+        out.update(interval95=[0.0, hi], margin=margin, bound="rule of three (no discordant unit)")
+        out["verdict"] = PASS if hi <= margin else INCONCLUSIVE
     elif margin is not None:
         # non-inferiority on an interval: the per-item increase, bootstrapped over units (seeded); PASS only when the
         # whole interval is under the declared margin, FAIL when it is entirely above, otherwise INCONCLUSIVE

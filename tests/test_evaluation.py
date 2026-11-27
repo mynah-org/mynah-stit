@@ -232,3 +232,13 @@ def test_no_power_is_inconclusive_never_pass(tmp_path):
     assert c["verdict"] == "INCONCLUSIVE"
     (tmp_path / "a.jsonl").write_text(json.dumps({"item": "x", "lang": "en", "unit": "t1"}) + "\n")
     assert suite.load_attempted(str(tmp_path / "a.jsonl"))["x"]["unit"] == "t1"
+
+
+def test_margin_with_no_discordant_units_needs_enough_items():
+    small = {str(i): {"lang": "en"} for i in range(5)}
+    t = dict(TEST, min_n=1, max_rate=0.5, warn_rate=None, compare={"margin": 0.02})
+    r = _run(t, _obs("c", {k: False for k in small}), _obs("b", {k: False for k in small}), small)["rows"][0]
+    assert r["compare"]["verdict"] == "INCONCLUSIVE"                       # 3 / 5 = .6 > .02
+    big = {str(i): {"lang": "en"} for i in range(200)}
+    r = _run(t, _obs("c", {k: False for k in big}), _obs("b", {k: False for k in big}), big)["rows"][0]
+    assert r["compare"]["verdict"] == "PASS" and r["compare"]["interval95"][1] == 0.015   # 3 / 200
