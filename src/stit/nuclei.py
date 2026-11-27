@@ -143,7 +143,8 @@ def next_vowel_context(phones: list, j: int, other: str = "C#") -> str:
 
 
 def inventory_omissions(phones, kept: set) -> dict:
-    """Audit helper: {phone: count} of vowel phones (by this module's rule) that a miner's ``p[0] in kept`` test drops."""
+    """Audit helper: {phone: count} of vowel phones (by this module's rule) that a miner's ``p[0] in kept``
+    test drops."""
     out = {}
     for p in phones:
         if is_vowel(p) and not (p and p[0] in kept):

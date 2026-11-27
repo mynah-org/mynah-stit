@@ -3,8 +3,16 @@ import unicodedata
 
 import pytest
 
-from stit.nuclei import (VOWEL_BASES, base, inventory_omissions, is_syllabic_consonant, is_vowel,
-                         next_vowel_context, vowel_indices, word_nuclei)
+from stit.nuclei import (
+    VOWEL_BASES,
+    base,
+    inventory_omissions,
+    is_syllabic_consonant,
+    is_vowel,
+    next_vowel_context,
+    vowel_indices,
+    word_nuclei,
+)
 from stit.phonetics import VOWEL, segment
 
 NFD = lambda s: unicodedata.normalize("NFD", s)  # noqa: E731
