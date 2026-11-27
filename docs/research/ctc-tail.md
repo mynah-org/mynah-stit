@@ -113,7 +113,7 @@ Reading:
 This is NOT a calibrated gate: one confirmation of 8 recordings per language, real read speech only (synthetic
 speech has other end errors), one recogniser, thresholds global rather than per language.
 
-## 4. Can the same primitives do more? (design only, HYPOTHESIS)
+## 4. Can the same primitives do more? (design written before section 5; kept as written)
 
 The primitives are a forward pass over the expected phones and (missing so far) the matching backward pass.
 Together they give, for every expected position j and frame t, the posterior that position j is being emitted at t,
@@ -136,3 +136,100 @@ and for every junction (end of j-1 at t, start of j+1 at t+1) the likelihood of 
   violations (no audio, audio shorter than the minimal path) stay FAIL as in `stit validate`.
 - **Run-on and repetitions** are not seen by the prefix posterior (the repeated end is "complete"); they need a
   free-continuation model after position L, or the text detector's `tail_repeat`.
+
+## 5. Forward-backward edit scores (prototype, second increment)
+
+Code: `forward_backward`, `deletion_scores`, `wildcard_scores`, `edit_scan`, `verify_head` in `ctc_tail.py`.
+
+**Method (VERIFIED by the tests).** With the full forward variables `A[t, s]` and backward variables `Bk[t, s]`
+over `blank l1 blank ... lL blank`, `A[t, s]` for `s <= 2q` depends only on the labels before `q` and `Bk[t, s]` for
+`s >= 2q` only on the labels from `q` on. One junction sum over frames per position therefore gives the exact CTC
+likelihood of an edited reference:
+- **deletion** of labels `q..q+n-1`: leave the left part (the blank after `l_{q-1}`, or `l_{q-1}` itself when it differs
+  from `l_{q+n}`) at frame `t`, enter `l_{q+n}` at `t + 1`; O(T) per position and gap length;
+- **substitution** of `l_q` by a wildcard phone whose emission is the summed posterior of every non-blank token except
+  the expected one (a segmentation-free goodness-of-pronunciation ratio);
+- **insertion** of `n` wildcard phones (summed non-blank posterior) before `l_q`, including the start and the end.
+The tests compare every score with a direct CTC forward pass on the edited label sequence (the wildcard as an extra
+token column) and, for tiny cases, with a brute-force sum over all frame paths; the forward and backward passes
+agree at every frame. `verify_head` is the tail verifier on the time-reversed audio and reference (CTC is
+time-symmetric): the posterior of the START position. Substitutions are scanned for one phone only: a run of
+wildcards whose emission includes the expected tokens always explains the audio at least as well as the reference.
+
+All outputs are log-likelihood RATIOS between two label sequences over the same frames. They rank hypotheses; they
+are not probabilities that the speech has a defect, and their scale depends on the recogniser and the language.
+
+**Measured on real read speech (MEASURED; development = the 160 recordings of section 3; confirmation = 160 NEW
+FLEURS test recordings, 8 x 20 languages, disjoint by sentence and clip from every earlier set, with code, mapping and
+thresholds frozen before any of their log-posteriors were computed).** Thresholds: the 98th percentile of the
+development clean scores, per score. Planted deletions use `stit.faults.drop_segment`, cut at the midpoints to the
+neighbouring phones of the recogniser's own alignment of the clean clip (circular: the same recogniser places the
+cut). Korean abstains; abstentions stay in the denominators. Exact 95 % intervals.
+
+| class | development | confirmation |
+|---|---|---|
+| clean, interior deletion score above threshold (false alarm) | 4 / 160 (0.7-6.3 %) | 10 / 160 (3.0-11.2 %) |
+| one phone removed | 3 / 160 | 9 / 159 (2.6-10.5 %) |
+| three phones removed | 38 / 160 | 38 / 159 (18-31 %) |
+| one interior word removed | 102 / 160 | 108 / 159 (60-75 %), located within 2 tokens in 98 |
+| first word removed: head verifier | 109 / 160 | 107 / 158 (60-75 %); head false alarm on clean 10 / 160 both sets |
+
+- The signal is at the right place but the scan maximum is dominated by the clean floor: with the position known, the
+  deletion ratio separates the planted span from the same span of the clean clip with AUC .83 (one phone), .98-.99
+  (three phones), .97-.99 (a word). On clean audio the best single-phone deletion already gains a median ~9 nats: the
+  recogniser does not hear every phone the frontend expects. One or two missing phones are below that floor.
+- **Substitution:** position-known, a reference with one phone replaced separates from the correct one at AUC .96 /
+  .97, but a scan over all positions flags only 4 / 160 and 6 / 160 at 2-3 % clean false alarms: every clean clip has
+  positions where another phone fits better. A substitution score is usable only where the position is given (a
+  targeted contrast probe), not as a free search. Contrasts the mapping collapses (ejectives, implosives, clicks to
+  plain; long to short) cannot be tested at all.
+- **Wrong references:** the per-frame fit separates own vs another sentence at AUC .97 on both sets; one replaced word
+  only at AUC .64 (fit) and .74-.80 (maximum edit score).
+- The insertion threshold did not transfer: interior insertions fired on 4 / 160 clean development clips and 30 / 160
+  clean confirmation clips (not explained; read speech may contain words the transcript lacks; NOT VERIFIED).
+
+## 6. Transcript integrity for datasets (design, with a small check)
+
+The same primitives answer "does this transcript fit this audio", per row, without training anything:
+
+| finding | primitive | meaning |
+|---|---|---|
+| transcript is another sentence | fit / rate floor (abstention) | identity failure |
+| transcript longer at the end / start | tail / head verifier | words the audio lacks |
+| transcript has an extra interior word | deletion scan (word spans) | words the audio lacks |
+| audio has words the transcript lacks | insertion scan (start, interior, end) | missing transcript words |
+| one word or phone differs | substitution / edit maximum | weak; HOLD only |
+
+Output is a HOLD list with the rule and the position, never a silent filter; missing audio or audio shorter than the
+minimal path stays FAIL as in `stit validate`. Each rule needs its own clean-floor calibration per corpus and language.
+
+Measured (reference faults on clean real recordings; rules frozen with the thresholds above; any rule = flagged):
+
+| transcript | development | confirmation |
+|---|---|---|
+| correct (false alarm, union of six rules) | 27 / 160 | 48 / 160 (23-38 %) |
+| first / interior / last word missing | 106 / 112 / 136 of 160 | 117 / 118 / 138 of 160 |
+| extra first / interior / last word | 128 / 125 / 126 of 160 | 131 / 121 / 125 of 160 |
+| one word replaced | 87 / 160 | 100 / 160 |
+| another sentence | 152 / 160 | 151 / 160 |
+
+The union is too noisy to gate on (a quarter of correct rows held on new data); single rules are 3-6 % each except
+insertion. Usable today as a ranking for listening, not as a filter.
+
+## 7. On synthetic speech (summary)
+
+Applied unchanged to two TTS systems' outputs and the real recordings of the same texts. On the real recordings the
+frozen verifier flags 12 / 300 (2.1-6.9 %; Korean and an unvalidated language excluded). Clips that are fluent but
+mispronounced throughout have a poor per-frame fit that can still sit inside the floor calibrated on real speech; the
+prefix posterior then collapses to an early position, so "missing" on such a clip means "the reference stops fitting",
+not "the audio stops". An identity check calibrated on synthetic speech (for example the fit against the real
+recording of the same text) is needed before an acoustic "missing" on TTS output can be read as a truncation.
+
+## 8. Toward a general sequence-verification primitive (design only, HYPOTHESIS)
+
+One forward-backward over a reference, edited hypotheses scored by junction sums, gives missing (deletion, head,
+tail), substituted (wildcard), inserted and, with a free-continuation or repeat state after a position, repeated
+content, for TTS output, ASR training rows and speech-to-speech turns alike. Requirements before any gate: per-language
+clean floors, an identity check calibrated on the system under test, the collapsed-contrast list reported with every
+verdict, and a second recogniser for agreement. Scores stay likelihood ratios; calibration to a defect probability
+needs labelled listening data.
