@@ -165,11 +165,11 @@ ones (checked with `stit partitions`), and reusing `stit.universe` for the attem
   is INVESTIGATE; PASS needs >= 20 sentences, calibration, an optional MDE80 bound and no FAIL evidence. A confirmed
   per-language FAIL makes the overall verdict FAIL whatever the pooled row says. Suites: `"kind": "content"`.
 - **Simulated on real per-sentence CER** (one lineage, one recogniser; no interval method is calibrated per language):
-  at a true change equal to the margin, rows with >= 20 sentences FAIL 2.5-4.6 % with the t interval and false PASS
-  2.4-7.8 % (nominal 2.5 % each), up to 22-24 % FAIL in the worst language; Hall / BCa / bootstrap-t are worse; the t
-  interval with the unit sd floored at the A/A seed-noise sd (`t_floor`) gives 0.9-2.9 % / 0.03-4.7 % (worst
+  at a true change equal to the margin, rows with >= 20 sentences FAIL 1.9-5.9 % with the t interval and false PASS
+  2.0-7.8 % (nominal 2.5 % each), up to 22-24 % FAIL in the worst language; Hall / BCa / bootstrap-t are worse; the t
+  interval with the unit sd floored at the A/A seed-noise sd (`t_floor`) gives 0.01-2.9 % / 0.03-4.7 % (worst
   language 10-13 % FAIL). 12-sentence rows FAIL 8 % at the margin (worst 36 %). The gross row FAILs <= 0.02 % per
-  language on A/A and full-set nulls and 55-85 % at a 20 % per-item gross rate. Point-estimate warnings are opt-in:
+  language on A/A and full-set nulls and 55-89 % at a 20 % per-item gross rate. Point-estimate warnings are opt-in:
   at 1 x margin they send most null 21-language evaluations to INVESTIGATE.
 
 ## Not yet done
