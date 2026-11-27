@@ -210,7 +210,7 @@ def compare(cand: list, base: list, margin: float = 0.03, alpha: float = 0.05, m
 
 
 def language_status(c: dict, calibrated: bool = True, min_units: int = 20, max_mde: float | None = None,
-                    warn_point: bool | float = True, gross_warn_net: int | None = 2) -> dict:
+                    warn_point: bool | float = False, gross_warn_net: int | None = None) -> dict:
     """Decision of one language from ``compare`` output (pure).
 
     FAIL         confirmed: >= ``min_units`` sentences, calibrated evaluator, and the mean row FAILs (interval above
@@ -220,7 +220,10 @@ def language_status(c: dict, calibrated: bool = True, min_units: int = 20, max_m
                  >= ``gross_warn_net`` more gross-failure sentences than the baseline;
     PASS         the mean row PASSes with >= ``min_units`` sentences, a calibrated evaluator, MDE80 <= ``max_mde``
                  (when declared) and no warning;
-    INCONCLUSIVE otherwise (not established; never a defect)."""
+    INCONCLUSIVE otherwise (not established; never a defect).
+    Defaults: no point-estimate or gross-count warnings. Simulated on real per-sentence CER (P4 gross-failure study):
+    warnings at 1 x margin / net 2 sent 68-84 % of null 21-language evaluations to INVESTIGATE; at 2 x margin (no
+    gross-count warning) 11-30 %, catching more localised degradations: an owner-chosen watch, not a default."""
     m, g = c["mean"], c["gross"]
     units = m.get("units", 0)
     eligible = units >= min_units

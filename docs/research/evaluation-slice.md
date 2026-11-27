@@ -147,6 +147,31 @@ ones (checked with `stit partitions`), and reusing `stit.universe` for the attem
   real-speech result it was applied to, and a numeric tail threshold was chosen on the audio-level held-out set;
   both results are development results until confirmed on data that played no part in choosing them.
 
+## Gross content failures and the per-language decision (`stit.gross`, `stit.robust`)
+
+- **Frozen definition** `gross_content_failure` v1 (`stit.gross.DEFINITION`, sha256 pinned by a test): a scored item
+  (audio present, recogniser measured) with CER >= 0.5. Chosen on historical development sets only (10,920 items, 21
+  languages): the per-bin count falls through [.5, 1) and rises again at >= 1, 1.9 % of items are >= .5 and 97 % of
+  those also have WER >= .8. Gross failures are mostly per-generation events (130 sentences gross in some
+  observations only, 3 in all). A change is a new version.
+- **Denominators.** Unconditional CER / WER over every attempted item: missing audio and generation failures are
+  scored as an empty hypothesis (CER = WER = 1) and also counted in their own rates; evaluator abstentions and errors
+  are not model results, are excluded from every mean and counted separately (the paired core's unequal-abstention
+  bound then applies). Gross, tail and partial-content rates are separate rows. Conditional CER / WER over the
+  non-gross items is DESCRIPTIVE. Rows per language, per subgroup and pooled; the pooled row never replaces them.
+- **Decision.** Per language a paired mean-CER row (CER capped at 1, sentence units, margin) and a paired binary
+  gross row (exact sign test over sentences whose gross count changed; FAIL only on a significant increase). FAIL is
+  confirmed only with >= 20 sentences and a calibrated evaluator; the same evidence below 20 sentences or uncalibrated
+  is INVESTIGATE; PASS needs >= 20 sentences, calibration, an optional MDE80 bound and no FAIL evidence. A confirmed
+  per-language FAIL makes the overall verdict FAIL whatever the pooled row says. Suites: `"kind": "content"`.
+- **Simulated on real per-sentence CER** (one lineage, one recogniser; no interval method is calibrated per language):
+  at a true change equal to the margin, rows with >= 20 sentences FAIL 2.5-4.6 % with the t interval and false PASS
+  2.4-7.8 % (nominal 2.5 % each), up to 22-24 % FAIL in the worst language; Hall / BCa / bootstrap-t are worse; the t
+  interval with the unit sd floored at the A/A seed-noise sd (`t_floor`) gives 0.9-2.9 % / 0.03-4.7 % (worst
+  language 10-13 % FAIL). 12-sentence rows FAIL 8 % at the margin (worst 36 %). The gross row FAILs <= 0.02 % per
+  language on A/A and full-set nulls and 55-85 % at a 20 % per-item gross rate. Point-estimate warnings are opt-in:
+  at 1 x margin they send most null 21-language evaluations to INVESTIGATE.
+
 ## Not yet done
 
 - `wrong_label`, `unseen_speaker` and `unseen_word` tests; acoustic evaluators (a first one, for Czech ř, is the next

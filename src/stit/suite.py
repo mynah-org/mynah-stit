@@ -264,7 +264,9 @@ def run_content(t: dict, cand: list, base: list | None, attempted: dict | None, 
     subgroup, pooled) and, with a baseline, one decision row per language plus the pooled decision row.
 
     Keys: ``margin`` (per language, default .03), ``pooled_margin`` (.01), ``min_units`` (20), ``max_mde``,
-    ``method`` (interval, default "t"), ``needs`` (calibration tests per language), ``langs``, ``condition``.
+    ``method`` (interval, default "t"; "t_floor" uses ``sd_floor`` {lang: per-unit A/A sd} and falls back to "t"
+    for a language without one), ``warn_point`` / ``gross_warn_net`` (optional warnings), ``needs`` (calibration
+    tests per language), ``langs``, ``condition``.
     Decision levels: FAIL = a confirmed, calibrated per-language FAIL (blocks the suite); INVESTIGATE -> HOLD (owner
     review); INCONCLUSIVE -> NOT_MEASURED (never a pass); the pooled row cannot hide a language row."""
     from . import gross
@@ -287,12 +289,17 @@ def run_content(t: dict, cand: list, base: list | None, attempted: dict | None, 
     for lg in sorted({r["lang"] for r in crows}, key=str):
         cl = [r for r in crows if r["lang"] == lg]
         bl = [r for r in brows if r["lang"] == lg]
-        per[lg] = gross.compare(cl, bl, **kw)
+        floor = (t.get("sd_floor") or {}).get(lg)           # per-language A/A seed-noise sd per unit (t_floor)
+        if kw["method"] == "t_floor" and floor is not None:
+            per[lg] = gross.compare(cl, bl, **kw, sd_floor=floor)
+        else:
+            per[lg] = gross.compare(cl, bl, **dict(kw, method="t" if kw["method"] == "t_floor" else kw["method"]))
         ok, _, _ = lookup(reg, ev, t.get("cer_measure", "cer"), t.get("needs", []), lang=lg,
                             condition=t.get("condition"))
         cal[lg] = ok
     pooled = gross.compare(crows, brows, **dict(kw, margin=t.get("pooled_margin", 0.01))) if len(per) > 1 else None
-    dec = gross.decide(per, pooled, cal, min_units=kw["min_units"], max_mde=t.get("max_mde"))
+    dec = gross.decide(per, pooled, cal, min_units=kw["min_units"], max_mde=t.get("max_mde"),
+                       warn_point=t.get("warn_point", False), gross_warn_net=t.get("gross_warn_net"))
     for lg, r in dec["languages"].items():
         out.append({"test": t["id"], "group": lg, "role": "confirmatory", "verdict": LEVEL[r["verdict"]],
                     "decision": r["verdict"], "reason": r["reason"], "calibration": "ok" if cal[lg] else "missing",

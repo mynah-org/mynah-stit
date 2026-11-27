@@ -179,3 +179,11 @@ def test_suite_content_kind_reports_and_decides_per_language():
     suite.render(rep)
     rep = suite.evaluate({"schema": suite.SCHEMA, "tests": [t]}, cand, base, att, None, "cand", "base")
     assert {r["decision"] for r in rep["rows"] if r.get("decision") and r["group"] == "sw"} == {"INVESTIGATE"}
+
+
+def test_warnings_are_opt_in_and_scale_with_the_margin():
+    c, b = _pair(24, lambda u, s: 0.05 + 0.045 + (0.05 if u % 2 else -0.05))     # mean +.045, wide interval
+    cmp_ = gross.compare(c, b)
+    assert gross.language_status(cmp_)["verdict"] == "INCONCLUSIVE"                # default: no warning
+    assert gross.language_status(cmp_, warn_point=True)["verdict"] == "INVESTIGATE"
+    assert gross.language_status(cmp_, warn_point=2.0)["verdict"] == "INCONCLUSIVE"
