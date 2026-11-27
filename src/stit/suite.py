@@ -112,7 +112,8 @@ def _compare(t: dict, items: list, co: dict, bo: dict, unit_of) -> dict:
         pairs.append((unit_of(i), None if fc is None else int(fc), None if fb is None else int(fb)))
     c = t["compare"]
     res = paired.compare(pairs, "binary", margin=c.get("margin"), alpha=c.get("alpha", 0.05),
-                         min_units=c.get("min_units", 10), min_items=c.get("min_items", 30), boot=c.get("boot", 2000))
+                         min_units=c.get("min_units", 10), min_items=c.get("min_items", 20), boot=c.get("boot", 2000),
+                         interval=c.get("interval", "t"))
     res["table"] = dict(sorted(table.items()))
     res["p_sign_units"] = res["p_sign"]                    # name kept for readers of earlier reports
     res["increase"] = res.get("mean_change")

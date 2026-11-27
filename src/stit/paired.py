@@ -6,14 +6,17 @@ x voice, so the seeds of one text and voice are one observation). Two kinds of p
 - ``numeric``: a value where higher is worse (``higher_is_worse=False`` flips it), None = unknown.
 Per unit the candidate - baseline difference is averaged over the unit's items. Outputs:
 - the exact two-sided sign test over units that changed (``recurrence.mcnemar_exact`` is the same binomial test);
-- a seeded bootstrap 95 % interval of the mean per-unit difference (over units);
+- a 95 % t interval of the mean per-unit difference over units (default; the percentile bootstrap, optional,
+  over-rejects with few units);
 - for binary values with no unit changing at all, the exact zero-count bound (rule of three: 3 / n items) instead of a
   degenerate [0, 0] interval.
 Verdict against a declared non-inferiority ``margin`` (the largest acceptable worsening):
   PASS          the whole interval is below the margin AND the minimum evidence holds;
   FAIL          the whole interval is above the margin (a worsening beyond the margin is demonstrated);
   INCONCLUSIVE  otherwise, or when there is less evidence than ``min_units`` / ``min_items`` (never a PASS).
-Without a margin, only the sign test can FAIL (worse with p < alpha); everything else is INCONCLUSIVE. Unknown items
+Without a margin, only the sign test on BINARY values can FAIL (worse with p < alpha); a numeric comparison needs a
+margin, because the sign test tests the median and a mean-zero change can still fail it; everything else is
+INCONCLUSIVE. Unknown items
 are reported with their causes by the caller; this module only excludes them and counts them.
 """
 from __future__ import annotations
@@ -54,8 +57,32 @@ def bootstrap_mean(values: list, n: int = 2000, seed: int = 7) -> tuple:
     return round(out[int(0.025 * n)], 6), round(out[int(0.975 * n) - 1], 6)
 
 
+def t_quantile(p: float, df: int) -> float:
+    """Student t quantile by the Cornish-Fisher expansion around the normal (pure; accurate to ~1e-3 for df >= 3)."""
+    from statistics import NormalDist
+    z = NormalDist().inv_cdf(p)
+    g1 = (z ** 3 + z) / 4
+    g2 = (5 * z ** 5 + 16 * z ** 3 + 3 * z) / 96
+    g3 = (3 * z ** 7 + 19 * z ** 5 + 17 * z ** 3 - 15 * z) / 384
+    return z + g1 / df + g2 / df ** 2 + g3 / df ** 3
+
+
+def t_interval(values: list, conf: float = 0.95) -> tuple:
+    """Mean +- t * sd / sqrt(n) over units (pure). Used instead of the percentile bootstrap, which over-rejects with
+    few units (measured: 9.5 % FAIL at delta = margin against a nominal 2.5 %)."""
+    import math
+    n = len(values)
+    if n < 2:
+        return None, None
+    m = sum(values) / n
+    sd = math.sqrt(sum((v - m) ** 2 for v in values) / (n - 1))
+    h = t_quantile(1 - (1 - conf) / 2, n - 1) * sd / math.sqrt(n)
+    return round(m - h, 6), round(m + h, 6)
+
+
 def compare(pairs: list, kind: str = "binary", margin: float | None = None, alpha: float = 0.05,
-            min_units: int = 10, min_items: int = 30, higher_is_worse: bool = True, boot: int = 2000) -> dict:
+            min_units: int = 10, min_items: int = 20, higher_is_worse: bool = True, boot: int = 2000,
+            interval: str = "t") -> dict:
     """The paired verdict and its evidence (pure). See the module docstring."""
     per_unit, used, unknown = unit_differences(pairs, higher_is_worse)
     vals = list(per_unit.values())
@@ -71,7 +98,10 @@ def compare(pairs: list, kind: str = "binary", margin: float | None = None, alph
         lo, hi = 0.0, round(3 / used, 6)                        # rule of three: no failure difference observed
         out["bound"] = "rule of three (no unit changed)"
     else:
-        lo, hi = bootstrap_mean(vals, boot)
+        lo, hi = t_interval(vals) if interval == "t" else bootstrap_mean(vals, boot)
+        if lo is None:
+            out.update(verdict=INCONCLUSIVE, reason="fewer than 2 units: no interval")
+            return out
         if kind == "binary":                                   # per unit -> per item
             per = used / len(vals)
             lo, hi = round(lo / per, 6), round(hi / per, 6)
@@ -87,8 +117,10 @@ def compare(pairs: list, kind: str = "binary", margin: float | None = None, alph
                                    f"(minimum {min_units} / {min_items})"
         else:
             v, why = INCONCLUSIVE, f"the interval {[lo, hi]} straddles the margin {margin}"
-    elif worse > better and out["p_sign"] < alpha:
+    elif kind == "binary" and worse > better and out["p_sign"] < alpha:
         v, why = FAIL, f"worse in {worse} of {worse + better} changed units, p {out['p_sign']}"
+    elif kind != "binary":                                      # a sign test tests the median, not the mean
+        v, why = INCONCLUSIVE, "numeric comparison without a margin: no verdict on the mean (a sign test tests the median)"
     else:
         v, why = INCONCLUSIVE, "no margin declared: only a significant worsening can be shown"
     out.update(verdict=v, reason=why)

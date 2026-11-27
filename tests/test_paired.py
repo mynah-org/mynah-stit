@@ -34,4 +34,17 @@ def test_seeds_of_a_unit_are_one_observation_and_unknowns_are_counted():
 def test_numeric_values_and_direction():
     pairs = [(f"u{i}", 2.0, 1.0) for i in range(20)]                                 # candidate higher
     assert paired.compare(pairs, "numeric", margin=0.5)["verdict"] == "FAIL"           # higher is worse
-    assert paired.compare(pairs, "numeric", margin=0.5, higher_is_worse=False)["verdict"] == "INCONCLUSIVE"
+    assert paired.compare(pairs, "numeric", margin=0.5, higher_is_worse=False)["verdict"] == "PASS"     # improved
+    assert paired.compare(pairs[:5], "numeric", margin=0.5, higher_is_worse=False)["verdict"] == "INCONCLUSIVE"
+
+
+def test_t_interval_and_quantile():
+    assert abs(paired.t_quantile(0.975, 10) - 2.228) < 0.005 and abs(paired.t_quantile(0.975, 30) - 2.042) < 0.002
+    lo, hi = paired.t_interval([1.0, 2.0, 3.0, 4.0])
+    assert lo < 2.5 < hi and paired.t_interval([1.0]) == (None, None)
+
+
+def test_numeric_without_margin_never_fails_on_a_median_shift():
+    pairs = [(f"u{i}", 1.0, 0.0) for i in range(30)] + [(f"v{i}", -3.0, 0.0) for i in range(10)]   # mean 0
+    r = paired.compare(pairs, "numeric")
+    assert r["units_worse"] > r["units_better"] and r["verdict"] == "INCONCLUSIVE"
