@@ -201,3 +201,104 @@ def test_a_thinly_stretched_prefix_abstains_on_the_rate_floor():
     assert r["prefix_rate"] < ct.verify(lp, said, BLANK)["prefix_rate"]
     a = ct.verify(lp, wrong, BLANK, {"min_rate": r["prefix_rate"] + 1e-6})
     assert a["status"] == ABSTAINED and "stretching" in a["reason"]
+
+
+# ------------------------------------------------------------------ forward-backward edits (oracles)
+
+CASES = [(6, 4, [1, 2, 3], 0), (7, 3, [1, 1, 2], 1), (8, 4, [2, 1, 2, 3], 2), (7, 3, [1, 2, 1, 2], 3),
+         (9, 5, [4, 4, 1, 3, 3], 4), (5, 3, [2, 1], 5), (3, 3, [1], 6)]
+
+
+def _augment(lp, cols):
+    return np.concatenate([lp] + [c[:, None] for c in cols], axis=1)
+
+
+@pytest.mark.parametrize("T,V,tg,seed", CASES)
+def test_forward_backward_is_consistent(T, V, tg, seed):
+    lp = _logp(T, V, seed)
+    fb = ct.forward_backward(lp, tg, BLANK)
+    assert abs(fb["full"] - ct.prefix_forward(lp, tg, BLANK)["full"]) < 1e-10
+    E = lp[:, fb["ext"]]
+    for t in range(T):                                  # every frame is in exactly one state
+        assert abs(float(np.logaddexp.reduce(fb["A"][t] + fb["Bk"][t] - E[t])) - fb["full"]) < 1e-9
+
+
+@pytest.mark.parametrize("T,V,tg,seed", CASES)
+def test_deletions_equal_the_ctc_likelihood_of_the_edited_sequence(T, V, tg, seed):
+    lp = _logp(T, V, seed)
+    fb = ct.forward_backward(lp, tg, BLANK)
+    for n in range(1, len(tg) + 1):
+        got = ct.deletion_scores(fb, tg, n)
+        for q in range(len(tg) - n + 1):
+            want = ct.prefix_forward(lp, tg[:q] + tg[q + n:], BLANK)["full"]
+            assert (got[q] == want == -math.inf) or abs(got[q] - want) < 1e-9, (n, q)
+
+
+@pytest.mark.parametrize("T,V,tg,seed", [(4, 3, [1, 2, 1], 0), (5, 3, [1, 1, 2], 1), (4, 3, [2, 2], 2),
+                                         (5, 3, [1, 2, 2], 3)])
+def test_deletions_match_brute_force_enumeration(T, V, tg, seed):
+    lp = _logp(T, V, seed)
+    fb = ct.forward_backward(lp, tg, BLANK)
+    for n in (1, 2):
+        got = ct.deletion_scores(fb, tg, n)
+        for q in range(len(tg) - n + 1):
+            red = tg[:q] + tg[q + n:]
+            want = _brute(lp, red)[len(red)]
+            assert (got[q] == want == -math.inf) or abs(got[q] - want) < 1e-10
+
+
+@pytest.mark.parametrize("T,V,tg,seed", CASES)
+@pytest.mark.parametrize("n", [1, 2])
+def test_wildcards_equal_the_ctc_likelihood_with_new_labels(T, V, tg, seed, n):
+    lp = _logp(T, V, seed)
+    fb = ct.forward_backward(lp, tg, BLANK)
+    nb = ct.wildcard_emission(lp, BLANK)
+    sub = ct.wildcard_scores(fb, lp, tg, BLANK, "substitute", n)
+    for q in range(len(tg) - n + 1):
+        w = ct.wildcard_emission(lp, BLANK, exclude=tg[q]) if n == 1 else nb
+        want = ct.prefix_forward(_augment(lp, [w] * n), tg[:q] + list(range(V, V + n)) + tg[q + n:], BLANK)["full"]
+        assert (sub[q] == want == -math.inf) or abs(sub[q] - want) < 1e-9, ("sub", q)
+    ins = ct.wildcard_scores(fb, lp, tg, BLANK, "insert", n)
+    for q in range(len(tg) + 1):
+        want = ct.prefix_forward(_augment(lp, [nb] * n), tg[:q] + list(range(V, V + n)) + tg[q:], BLANK)["full"]
+        assert (ins[q] == want == -math.inf) or abs(ins[q] - want) < 1e-9, ("ins", q)
+
+
+def test_wildcard_substitution_matches_brute_force():
+    lp = _logp(4, 3, 9)
+    tg = [1, 2]
+    fb = ct.forward_backward(lp, tg, BLANK)
+    for q in range(2):
+        w = ct.wildcard_emission(lp, BLANK, exclude=tg[q])
+        aug = _augment(lp, [w])
+        edited = tg[:q] + [3] + tg[q + 1:]
+        got = ct.wildcard_scores(fb, lp, tg, BLANK, "substitute", 1)[q]
+        assert abs(got - _brute(aug, edited)[2]) < 1e-10
+
+
+def test_edit_scan_locates_a_deleted_a_substituted_and_an_inserted_phone():
+    ref = [1, 2, 3, 4, 1, 2, 3, 4]
+    V = 6
+    d = ct.edit_scan(_peaky(ref[:3] + ref[4:], V=V), ref, BLANK)
+    assert d["best"]["delete"][1:] == [3, 1] and d["best"]["delete"][0] > 0
+    s = ct.edit_scan(_peaky(ref[:5] + [5] + ref[6:], V=V), ref, BLANK)
+    assert s["best"]["substitute"][1:] == [5, 1] and s["best"]["substitute"][0] > 0
+    i = ct.edit_scan(_peaky(ref[:2] + [5] + ref[2:], V=V), ref, BLANK)
+    assert i["best"]["insert"][1:] == [2, 1] and i["best"]["insert"][0] > 0
+    clean = ct.edit_scan(_peaky(ref, V=V), ref, BLANK)
+    assert all(clean["best"][m][0] < 0 for m in ("delete", "substitute", "insert"))
+    w = ct.edit_scan(_peaky(ref[:3] + ref[4:], V=V), ref, BLANK, spans=[(3, 1), (0, 2)])
+    assert abs(w["spans"][0][2] - d["delete"][1][3]) < 1e-12
+
+
+def test_head_verifier_sees_missing_leading_phones():
+    ref = [1, 2, 3, 4, 1, 2]
+    full = ct.verify_head(_peaky(ref), ref, BLANK)
+    cut = ct.verify_head(_peaky(ref[3:]), ref, BLANK)
+    assert full["verdict"] == ct.COMPLETE and cut["verdict"] == ct.MISSING and cut["k_hat"] == 3
+
+
+def test_mapping_lists_collapsed_and_dropped_phones():
+    inv = {"<pad>": 0, "k": 1, "a": 2, "t": 3}
+    m = ct.map_phones(["kʼ", "a", "tː", "ᵑ"], inv, {"equiv": {"kʼ": "k", "ᵑ": []}})
+    assert m["collapsed"] == [["kʼ", ["k"], "equiv"], ["tː", ["t"], "unlength"]] and m["dropped"] == ["ᵑ"]

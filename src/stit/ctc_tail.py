@@ -172,12 +172,16 @@ def map_phones(phones: list, inventory: dict, cfg: dict | None = None) -> dict:
     separate); ``split`` (the longest-match decomposition into tokens, e.g. a diphthong the inventory lacks);
     ``strip_marks`` (combining diacritics removed: merges contrasts, off by default).
     Phones and tokens are compared in NFC. Returns ``{"ids", "owner", "rules": {rule: n}, "unmapped": [phone, ...]}``; ``owner[i]`` = index of the phone that
-    token i came from. Any unmapped phone must make the caller ABSTAIN: a phone is never dropped silently."""
+    token i came from. ``collapsed``: [phone, tokens, rule] for every phone not matched exactly (an ejective, implosive
+    or click mapped to its plain counterpart, a long phone emitted once, a split diphthong): the verifier can check
+    its POSITION, never the contrast it carries. ``dropped``: the declared drops. Any unmapped phone must make the
+    caller ABSTAIN: a phone is never dropped silently."""
     c = {**DEFAULTS, **(cfg or {})}
     # tokens are compared in NFC on both sides: an inventory may spell a nasal vowel as base + combining tilde while
     # the canonical phones use the precomposed letter (the same phone, a different byte string)
     inventory = {unicodedata.normalize("NFC", k): v for k, v in inventory.items()}
-    ids, owner, used, unmapped = [], [], {}, []
+    inv_rev = {v: k for k, v in inventory.items()}
+    ids, owner, used, unmapped, collapsed, dropped = [], [], {}, [], [], []
 
     def split(p):
         res, i = [], 0
@@ -202,6 +206,7 @@ def map_phones(phones: list, inventory: dict, cfg: dict | None = None) -> dict:
                 v = [v] if isinstance(v, str) else list(v)
                 if not v:                       # a DECLARED drop (e.g. a modifier letter segmented on its own)
                     used["equiv_drop"] = used.get("equiv_drop", 0) + 1
+                    dropped.append(p)
                     rule = "dropped"
                     break
                 v = [unicodedata.normalize("NFC", x) for x in v]
@@ -223,9 +228,12 @@ def map_phones(phones: list, inventory: dict, cfg: dict | None = None) -> dict:
             unmapped.append(p)
             continue
         used[rule] = used.get(rule, 0) + 1
+        if rule != "exact":                     # the contrast this phone carries is not tested beyond its tokens
+            collapsed.append([p, [inv_rev[g] for g in got], rule])
         ids += got
         owner += [j] * len(got)
-    return {"ids": ids, "owner": owner, "rules": used, "unmapped": unmapped}
+    return {"ids": ids, "owner": owner, "rules": used, "unmapped": unmapped, "collapsed": collapsed,
+            "dropped": dropped}
 
 
 # ------------------------------------------------------------------ the verifier
@@ -326,3 +334,202 @@ def observe(item: str, system: str, result: dict, ev: dict, lang=None, condition
     return [make(measure="tail_missing_acoustic", value=result["verdict"] == MISSING, **k),
             make(measure="p_complete", value=round(result["p_complete"], 6), unit="probability", **k),
             make(measure="expected_missing", value=round(result["expected_missing"], 4), unit="tokens", **k)]
+
+
+# ------------------------------------------------------------------ forward-backward: edits at every position
+#
+# RESEARCH PROTOTYPE (docs/research/ctc-tail.md §5). With the full forward variables A[t, s] and backward variables
+# Bk[t, s] over the extended sequence, the likelihood of the reference with an edit at expected position q is one
+# junction sum over frames, because A[t, s] for s <= 2q depends only on the labels before q and Bk[t, s] for
+# s >= 2q only on the labels from q on. Every score is exactly the ordinary CTC likelihood of the edited label
+# sequence (the tests check this against a direct forward pass on the edited sequence and against a brute-force sum
+# over all frame paths). A log-likelihood RATIO against the unedited reference is a sequence score, not a probability
+# that the audio has a defect there.
+
+def _ext(tg, blank):
+    S = 2 * len(tg) + 1
+    ext = np.array([blank if s % 2 == 0 else tg[s // 2] for s in range(S)], dtype=np.int64)
+    skip = np.zeros(S, dtype=bool)
+    for s in range(3, S, 2):
+        skip[s] = ext[s] != ext[s - 2]
+    return ext, skip
+
+
+def forward_backward(logp, targets, blank: int) -> dict:
+    """Full CTC forward ``A`` (T x S) and backward ``Bk`` ((T + 1) x S, row T = -inf) in log space (pure).
+
+    ``A[t, s]``: log P(frames 0..t, in state s at t); ``Bk[t, s]``: log P(frames t..T-1 | in state s at t), both
+    including the emission at t. ``full`` = log P(audio | reference); ``prefix`` as in ``prefix_forward``."""
+    lp = np.asarray(logp, dtype=np.float64)
+    tg = [int(x) for x in targets]
+    if any(x == blank for x in tg):
+        raise ValueError("targets must not contain the blank id")
+    T, L = lp.shape[0], len(tg)
+    ext, skip = _ext(tg, blank)
+    S = len(ext)
+    A = np.full((max(T, 1), S), NEG)
+    Bk = np.full((T + 1, S), NEG)
+    if T == 0:
+        return {"A": A[:0], "Bk": Bk, "full": NEG, "prefix": np.full(L + 1, NEG), "T": 0, "L": L, "ext": ext}
+    E = lp[:, ext]
+    A[0, 0] = E[0, 0]
+    if S > 1:
+        A[0, 1] = E[0, 1]
+    for t in range(1, T):
+        a = A[t - 1]
+        A[t] = _lse(a, _shift(a, 1), np.where(skip, _shift(a, 2), NEG)) + E[t]
+    Bk[T - 1, S - 1] = E[T - 1, S - 1]
+    if S > 1:
+        Bk[T - 1, S - 2] = E[T - 1, S - 2]
+    skip_from = np.zeros(S, dtype=bool)               # s may move to s + 2
+    skip_from[:S - 2] = skip[2:]
+    for t in range(T - 2, -1, -1):
+        b = Bk[t + 1]
+        nxt1 = np.concatenate([b[1:], [NEG]])
+        nxt2 = np.concatenate([b[2:], [NEG, NEG]])
+        Bk[t] = _lse(b, nxt1, np.where(skip_from, nxt2, NEG)) + E[t]
+    pre = np.empty(L + 1)
+    pre[0] = A[T - 1, 0]
+    for k in range(1, L + 1):
+        pre[k] = _lse(np.array(A[T - 1, 2 * k - 1]), np.array(A[T - 1, 2 * k]))
+    return {"A": A, "Bk": Bk, "full": float(pre[L]), "prefix": pre, "T": T, "L": L, "ext": ext}
+
+
+def _lse_axis0(x):
+    m = np.max(x, axis=0)
+    fin = np.isfinite(m)
+    safe = np.where(fin, m, 0.0)
+    with np.errstate(divide="ignore"):
+        return np.where(fin, safe + np.log(np.exp(x - safe).sum(axis=0)), NEG)
+
+
+def deletion_scores(fb: dict, targets, n: int = 1) -> np.ndarray:
+    """log P(audio | reference without labels q..q+n-1) for every q = 0..L-n (pure; array of length L - n + 1).
+
+    Junction: the path leaves the left part (the blank after label q-1, or label q-1 itself when it differs from
+    label q+n) at frame t and enters label q+n at frame t + 1; deleting up to the end is the prefix likelihood."""
+    A, Bk, T, L = fb["A"], fb["Bk"], fb["T"], fb["L"]
+    tg = [int(x) for x in targets]
+    out = np.full(max(L - n + 1, 0), NEG)
+    if T == 0:
+        return out
+    for q in range(0, L - n + 1):
+        if q + n == L:
+            out[q] = fb["prefix"][q]
+            continue
+        r = 2 * (q + n) + 1
+        terms = [A[:-1, 2 * q] + Bk[1:T, r]]
+        if q > 0 and tg[q - 1] != tg[q + n]:
+            terms.append(A[:-1, 2 * q - 1] + Bk[1:T, r])
+        v = _lse_axis0(np.concatenate(terms)) if T > 1 else NEG
+        if q == 0:                                       # the path starts directly in label n
+            v = _lse(np.array(v), np.array(Bk[0, r]))
+        out[q] = float(v)
+    return out
+
+
+def wildcard_emission(logp, blank: int, exclude=None) -> np.ndarray:
+    """Per-frame log of the summed posterior of every non-blank token (minus ``exclude``'s) (pure): the emission of a
+    wildcard phone, "some phone other than the expected one"."""
+    lp = np.asarray(logp, dtype=np.float64)
+    keep = np.ones(lp.shape[1], dtype=bool)
+    keep[blank] = False
+    if exclude is not None:
+        keep[int(exclude)] = False
+    return _lse_axis0(lp[:, keep].T)
+
+
+def wildcard_scores(fb: dict, logp, targets, blank: int, mode: str = "substitute", n: int = 1) -> np.ndarray:
+    """log P(audio | reference edited at q) with ``n`` wildcard phones (pure).
+
+    ``mode="substitute"``: labels q..q+n-1 replaced by n wildcards (q = 0..L-n); for n = 1 the wildcard excludes the
+    expected token, so the ratio to the reference is a segmentation-free goodness-of-pronunciation score.
+    ``mode="insert"``: n wildcards inserted before label q (q = 0..L; q = L appends at the end). Wildcards are
+    distinct labels (no blank needed between them or next to a neighbour). Emission: ``wildcard_emission``."""
+    lp = np.asarray(logp, dtype=np.float64)
+    A, Bk, T, L = fb["A"], fb["Bk"], fb["T"], fb["L"]
+    tg = [int(x) for x in targets]
+    if mode == "substitute":
+        qs = list(range(0, L - n + 1))
+        right = [2 * (q + n) for q in qs]
+    elif mode == "insert":
+        qs = list(range(0, L + 1))
+        right = [2 * q for q in qs]
+    else:
+        raise ValueError(mode)
+    Q = len(qs)
+    if T == 0 or Q == 0:
+        return np.full(Q, NEG)
+    nb = wildcard_emission(lp, blank)
+    if mode == "substitute" and n == 1:
+        w = np.stack([wildcard_emission(lp, blank, exclude=tg[q]) for q in qs], axis=1)     # T x Q
+    else:
+        w = np.repeat(nb[:, None], Q, axis=1)
+    pb = lp[:, blank]
+    # entry into the first wildcard at frame t from the left part at t - 1 (blank 2q or label 2q - 1)
+    ent = np.full((T, Q), NEG)
+    for i, q in enumerate(qs):
+        left = A[:-1, 2 * q] if q == 0 else _lse(A[:-1, 2 * q], A[:-1, 2 * q - 1])
+        ent[1:, i] = left
+        if q == 0:
+            ent[0, i] = 0.0
+    M = 2 * n - 1                                       # W1 b W2 b ... Wn
+    X = np.full((Q, M), NEG)
+    exit_ = np.full(Q, NEG)
+    rb = np.array(right)
+    rl = rb + 1
+    has_rl = rl < Bk.shape[1]
+    ends = np.array([(r == 2 * L) for r in right])     # the right part is only the final blank: may end in W
+    for t in range(T):
+        prev = X
+        X = np.full((Q, M), NEG)
+        X[:, 0] = _lse(prev[:, 0], ent[t]) + w[t]
+        for m in range(1, M):
+            emis = w[t] if m % 2 == 0 else pb[t]
+            cands = [prev[:, m], prev[:, m - 1]]
+            if m % 2 == 0:
+                cands.append(prev[:, m - 2])
+            X[:, m] = _lse(*cands) + emis
+        if t + 1 < T:
+            nxt = _lse(Bk[t + 1, rb], np.where(has_rl, Bk[t + 1, np.minimum(rl, Bk.shape[1] - 1)], NEG))
+            exit_ = _lse(exit_, X[:, M - 1] + nxt)
+    exit_ = _lse(exit_, np.where(ends, X[:, M - 1], NEG))
+    return exit_
+
+
+def edit_scan(logp, targets, blank: int, max_n: int = 3, spans=None, modes=("delete", "substitute", "insert")) -> dict:
+    """Log-likelihood ratios against the unedited reference for every edit and position (pure).
+
+    Returns ``{"full", "delete": {n: llr[q]}, "substitute": {n: llr[q]}, "insert": {n: llr[q]}, "spans": [[q, n,
+    llr]], "best": {mode: [llr, q, n]}}``; ``spans`` (optional [(q, n)], e.g. whole words) adds deletions of those
+    exact spans. LLR > 0: the edited sequence explains the audio better than the reference. Not a probability.
+    Substitutions are scanned for n = 1 only: a run of wildcards whose emission includes the expected tokens always
+    explains the audio at least as well as the reference, so its ratio is not a substitution score."""
+    tg = [int(x) for x in targets]
+    fb = forward_backward(logp, tg, blank)
+    full = fb["full"]
+    out = {"full": full, "T": fb["T"], "L": fb["L"], "best": {}}
+    for mode in modes:
+        d = {}
+        for n in range(1, (1 if mode == "substitute" else max_n) + 1):
+            if mode == "delete":
+                v = deletion_scores(fb, tg, n)
+            else:
+                v = wildcard_scores(fb, logp, tg, blank, mode, n)
+            d[n] = v - full
+        out[mode] = d
+        best = max(((float(v[q]), q, n) for n, v in d.items() for q in range(len(v)) if np.isfinite(v[q])),
+                   default=(NEG, None, None))
+        out["best"][mode] = list(best)
+    if spans:
+        out["spans"] = [[q, n, float(deletion_scores(fb, tg, n)[q] - full)] for q, n in spans
+                        if 0 <= q and q + n <= len(tg)]
+    return out
+
+
+def verify_head(logp, targets, blank: int, cfg: dict | None = None, n_phones: int | None = None) -> dict:
+    """The leading-side mirror of ``verify`` (pure): CTC is time-symmetric, so the prefix posterior of the reversed
+    audio over the reversed reference is the posterior of the START position. ``k_hat`` counts the reference labels
+    from the end that the audio holds; "missing" = the audio lacks the first labels."""
+    lp = np.asarray(logp, dtype=np.float64)[::-1]
+    return verify(lp, list(targets)[::-1], blank, cfg, n_phones=n_phones)
