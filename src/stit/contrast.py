@@ -7,8 +7,10 @@ number can be believed, where, and what it says about two systems.
 Validation on REAL speech (``validate``), tokens ``{"cls": "marked"|"plain", "value", "word", "corpus", "context"}``:
 - ``real_speech``: AUC of marked over plain with a 95 % interval from a bootstrap over WORDS (tokens of one word are
   not independent); passes when the lower bound >= ``min_auc_low``;
-- ``wrong_label``: the labels permuted within each context; the cue must lose its separation (95th percentile of the
-  permuted AUC < ``max_shuffled``); a cue that still separates permuted labels measures something else;
+- ``wrong_label``: the labels permuted within each context (the permutation null). The observed AUC must exceed the
+  null's 99th percentile, and the null's mean must stay <= ``max_null_mean``: a null centred above .5 means the
+  pooled separation partly comes from a confound (classes unevenly spread over contexts that shift the cue), so the
+  pooled cell is rejected and only per-context cells can be used;
 - ``unseen_word``: word types split in two by a stable hash; the threshold chosen on one half (Youden), balanced
   accuracy measured on the other, both ways; passes when the worse direction >= ``min_bacc``;
 - ``unseen_corpus``: the same with corpora as the split (a proxy for unseen speakers when speaker ids are absent;
@@ -104,7 +106,9 @@ def bootstrap_auc(toks: list, n: int = 500, seed: int = 1) -> tuple:
 
 
 def shuffled(toks: list, n: int = 200, seed: int = 2) -> dict:
-    """AUC with the class labels permuted within each context (pure, seeded)."""
+    """The permutation null of the AUC: class labels permuted WITHIN each context (pure, seeded). Its mean shows a
+    structural leak (a pooled AUC that a context confound alone produces: classes unevenly spread over contexts that
+    shift the cue); its upper quantiles are the bar the observed AUC must clear."""
     rng, vals = random.Random(seed), []
     ctx = sorted({t.get("context") for t in toks}, key=str)
     for _ in range(n):
@@ -118,11 +122,12 @@ def shuffled(toks: list, n: int = 200, seed: int = 2) -> dict:
         if v is not None:
             vals.append(v)
     vals.sort()
-    return {"mean": round(statistics.mean(vals), 3), "p95": round(vals[int(0.95 * (len(vals) - 1))], 3)}
+    return {"mean": round(statistics.mean(vals), 3), "p95": round(vals[int(0.95 * (len(vals) - 1))], 3),
+            "p99": round(vals[int(0.99 * (len(vals) - 1))], 3)}
 
 
 def validate(toks: list, evaluator: dict, measure: str, lang: str, feature: str, min_tokens: int = 20,
-             min_auc_low: float = 0.75, max_shuffled: float = 0.6, min_bacc: float = 0.7, source: str = "",
+             min_auc_low: float = 0.75, max_null_mean: float = 0.55, min_bacc: float = 0.7, source: str = "",
              date: str = "") -> dict:
     """Calibration cells per context and for all contexts (pure). Returns a stit.calibration/1 registry."""
     cells, groups = [], {"*": toks}
@@ -143,7 +148,10 @@ def validate(toks: list, evaluator: dict, measure: str, lang: str, feature: str,
         tests = {"real_speech": {"auc": round(a, 3), "ci95": [lo, hi], "n_marked": len(pos), "n_plain": len(neg),
                                  "words": len({t["word"] for t in g}), "min_auc_low": min_auc_low,
                                  "pass": lo is not None and lo >= min_auc_low},
-                 "wrong_label": {**sh, "max_p95": max_shuffled, "pass": sh["p95"] < max_shuffled},
+                 "wrong_label": {**sh, "observed": round(a, 3), "max_null_mean": max_null_mean,
+                                 "pass": a > sh["p99"] and sh["mean"] <= max_null_mean,
+                                 "reading": "observed AUC above the permutation null's 99th percentile, and the null "
+                                            "centred near .5 (no context confound)"},
                  "unseen_word": {**tw, "min_bacc": min_bacc,
                                  "pass": tw["worse"] is not None and tw["worse"] >= min_bacc}}
         corpora = sorted({t.get("corpus") for t in g}, key=str)        # within this group, not globally

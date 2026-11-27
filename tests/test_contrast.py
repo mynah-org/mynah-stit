@@ -58,3 +58,18 @@ def test_gated_compare_averages_seeds_counts_missing_and_respects_calibration():
     other = dict(EV, version="2")
     assert contrast.gated_compare(rows, "base", "cand", reg, other, "centroid", "cs", "raised_r")["cells"]["a"][
         "verdict"] == "NOT_MEASURED"
+
+
+def test_wrong_label_null_exposes_a_context_confound_in_the_pooled_cell():
+    rng, t = random.Random(5), []
+    for w in range(80):                       # no class effect within a context, but classes sit in high contexts
+        ctx = "hi" if w % 2 else "lo"
+        cls = "marked" if (w % 2 and w % 10) or (not w % 2 and w % 10 == 0) else "plain"
+        for _ in range(4):
+            t.append({"cls": cls, "value": (4000 if ctx == "hi" else 2000) + rng.gauss(0, 200), "word": f"w{w}",
+                      "corpus": "A", "context": ctx})
+    reg = contrast.validate(t, EV, "centroid", "cs", "raised_r", min_tokens=5)
+    pooled = [c for c in reg["cells"] if c["scope"]["condition"] is None][0]
+    assert pooled["tests"]["real_speech"]["auc"] > 0.8               # looks like a great cue when pooled
+    assert pooled["tests"]["wrong_label"]["mean"] > 0.55 and not pooled["tests"]["wrong_label"]["pass"]
+    assert pooled["status"] == calibration.REJECTED
