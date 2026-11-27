@@ -210,14 +210,14 @@ def compare(cand: list, base: list, margin: float = 0.03, alpha: float = 0.05, m
 
 
 def language_status(c: dict, calibrated: bool = True, min_units: int = 20, max_mde: float | None = None,
-                    warn_point: bool = True, gross_warn_net: int | None = 2) -> dict:
+                    warn_point: bool | float = True, gross_warn_net: int | None = 2) -> dict:
     """Decision of one language from ``compare`` output (pure).
 
     FAIL         confirmed: >= ``min_units`` sentences, calibrated evaluator, and the mean row FAILs (interval above
                  the margin) or the gross row FAILs (significant increase);
     INVESTIGATE  the same FAIL evidence below ``min_units`` or without calibration, or a warning: the mean change is
-                 above the margin (``warn_point``) or the candidate has >= ``gross_warn_net`` more gross-failure
-                 sentences than the baseline;
+                 above the margin (``warn_point``; a number k warns above k x margin) or the candidate has
+                 >= ``gross_warn_net`` more gross-failure sentences than the baseline;
     PASS         the mean row PASSes with >= ``min_units`` sentences, a calibrated evaluator, MDE80 <= ``max_mde``
                  (when declared) and no warning;
     INCONCLUSIVE otherwise (not established; never a defect)."""
@@ -227,8 +227,9 @@ def language_status(c: dict, calibrated: bool = True, min_units: int = 20, max_m
     powered = max_mde is None or (m.get("mde80") is not None and m["mde80"] <= max_mde)
     fail_ev = [k for k, r in (("mean", m), ("gross", g)) if r.get("verdict") == FAIL]
     warns = []
-    if warn_point and m.get("mean_change") is not None and m["mean_change"] > c["margin"]:
-        warns.append(f"mean change {m['mean_change']} above the margin {c['margin']}")
+    k = 1.0 if warn_point is True else float(warn_point or 0)
+    if warn_point and m.get("mean_change") is not None and m["mean_change"] > k * c["margin"]:
+        warns.append(f"mean change {m['mean_change']} above {k:g} x the margin {c['margin']}")
     if gross_warn_net is not None and g.get("units_worse", 0) - g.get("units_better", 0) >= gross_warn_net:
         warns.append(f"{g['units_worse']} sentences more often gross vs {g['units_better']} less often")
     why = []
