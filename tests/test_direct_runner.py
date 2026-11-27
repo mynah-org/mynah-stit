@@ -10,7 +10,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from stit import observation
+from stit import calibration, observation
 
 ROOT = Path(__file__).resolve().parents[1]
 RUNNER = ROOT / "examples" / "runners" / "direct_runner.py"
@@ -157,7 +157,7 @@ def test_every_item_and_measure_gets_one_observation():
     assert b[("x/0", "f0_corr")]["status"] == "ABSTAINED" and b[("x/0", "f0_rmse")]["status"] == "ABSTAINED"
     assert b[("x/1", "mcd")]["status"] == "ERROR" and b[("x/2", "mcd")]["status"] == "ABSTAINED"
     assert b[("x/3", "f0_rmse")]["status"] == "ERROR"
-    assert ev["name"] == "stit-direct:mcd_f0" and "exact" in ev["upstream"]["dtw"]
+    assert ev["name"] == "mcd_f0:exactdtw" and ev["alignment"]["exact"] is True and ev["role"] == "reference"
     spk = dr.evaluator("speaker", SPK, PROV, {}, {})
     assert spk["name"] == "stit-direct:speaker" and spk["weights_sha256"] and spk["licence"] == LIC
 
@@ -195,7 +195,69 @@ def test_main_reuses_reference_features_across_runs(tmp_path, monkeypatch):
     s0, s1 = (json.loads((tmp_path / f"w{c}" / "summary.json").read_text())["passes"]["mcd_f0"] for c in range(2))
     assert (s0["computed"], s0["reused"]) == (2, 0) and (s1["computed"], s1["reused"]) == (1, 1)
     obs = [json.loads(x) for x in (tmp_path / "o1.jsonl").read_text().splitlines()]
-    assert [o["status"] for o in obs] == ["MEASURED"] * 3 and obs[0]["evaluator"]["name"] == "stit-direct:mcd_f0"
+    assert [o["status"] for o in obs] == ["MEASURED"] * 3 and obs[0]["evaluator"]["name"] == "mcd_f0:exactdtw"
     assert dr.main(common + ["--items", str(tmp_path / "ckpt0.jsonl"), "--out", str(tmp_path / "o0.jsonl"),
                              "--work-dir", str(tmp_path / "w9")]) == 3          # existing --out: refused
     assert sys.modules.get("pyworld") is None
+
+
+def test_dio_backend_has_its_own_identity_features_and_role():
+    libs = {"numpy": "2", "scipy": "1", "pyworld": "0.3", "pysptk": "1"}
+    h, d = (dr.evaluator("mcd_f0", MCD, PROV, libs, {}, b) for b in ("harvest", "dio"))
+    assert (h["name"], d["name"]) == ("mcd_f0:exactdtw", "mcd_f0:exactdtw:dio")
+    assert d["role"] == "screening" and d["config_sha256"] != h["config_sha256"] and d["alignment"] == h["alignment"]
+    assert observation.evaluator_id(h) != observation.evaluator_id(d)
+    fh, fd = (dr.feature_identity("mcd_f0", MCD, PROV, libs, b) for b in ("harvest", "dio"))
+    assert dr.feature_key("world_mcep", "aa", 16000, 16000, fh) != dr.feature_key("world_mcep", "aa", 16000, 16000, fd)
+    assert fd["f0"]["f0"] == "dio+stonemask" and fd["f0"]["allowed_range"] == 0.1
+    with pytest.raises(Exception, match="f0-backend"):
+        dr.mcd_params(MCD, "yin")
+
+
+def test_exact_dtw_scores_are_never_calibrated_with_approximate_ones():
+    vr = dr.vr                                                     # the sibling VERSA runner
+    libs = {}
+    exact = dr.evaluator("mcd_f0", MCD, PROV, libs, {})
+    approx = vr.evaluator(MCD, PROV)
+    assert approx["name"] == "versa:mcd_f0:fastdtw" and approx["alignment"]["exact"] is False
+    assert approx["role"] == "parity_check"
+    legacy = {k: v for k, v in approx.items() if k not in ("alignment", "role")}
+    legacy["name"] = "versa:mcd_f0"                                # observations written before increment 4
+    tests = {"real_speech": {"pass": True}}
+    reg = calibration.registry([calibration.cell(e, "mcd", tests, lang="en") for e in (exact, approx, legacy)])
+    assert calibration.lookup(reg, exact, "mcd", ["real_speech"], lang="en")[0]
+    for ev, why in ((approx, "parity-check"), (legacy, "no declared alignment")):
+        ok, cell, reason = calibration.lookup(reg, ev, "mcd", ["real_speech"], lang="en")
+        assert not ok and cell is None and why in reason
+    no_role = dict(approx, role=None)                             # approximate even without the role
+    assert "approximate alignment" in calibration.lookup(reg, no_role, "f0_rmse", ["real_speech"], lang="en")[2]
+    relabelled = dict(exact, alignment={"method": "exact_dtw", "exact": True, "impl": "other"})
+    assert "another version" in calibration.lookup(reg, relabelled, "mcd", ["real_speech"], lang="en")[2]
+    spk = dr.evaluator("speaker", SPK, PROV, libs, {})            # not an aligned measure: no alignment needed
+    reg2 = calibration.registry([calibration.cell(spk, "spk_similarity", tests, condition="c")])
+    assert calibration.lookup(reg2, spk, "spk_similarity", ["real_speech"], condition="c")[0]
+    assert observation.evaluator_id(exact) != observation.evaluator_id(approx)
+
+
+def test_parity_sample_is_order_free_and_summary_flags_differences():
+    its = [{"item": f"x/{i}"} for i in range(10)]
+    a = dr.parity_sample(its, list(range(10)), 3)
+    assert len(a) == 3 and a == dr.parity_sample(its, list(range(10))[::-1], 3)
+    zero = {k: 0.0 for k in dr.PARITY_TOL}
+    ok = dr.parity_summary([{"idx": 0, "max_abs": zero}, {"idx": 1, "max_abs": dict(zero, mcep=1e-12)}])
+    assert ok["pass"] and ok["compared"] == 2 and not ok["exceeds"]
+    bad = dr.parity_summary([{"idx": 0, "max_abs": dict(zero, mcd=0.2)}])
+    assert not bad["pass"] and bad["exceeds"] == ["mcd"]
+    assert not dr.parity_summary([{"idx": 0, "max_abs": zero}, {"idx": 1, "error": "x"}])["pass"]
+    assert not dr.parity_summary([])["pass"]
+
+
+def test_parity_needs_the_harvest_backend(tmp_path):
+    (tmp_path / "cfg.json").write_text(json.dumps({"schema": "stit.versa_whitelist/1", "metrics": [MCD]}))
+    (tmp_path / "prov.json").write_text(json.dumps(PROV))
+    (tmp_path / "i.jsonl").write_text("")
+    args = ["--items", str(tmp_path / "i.jsonl"), "--out", str(tmp_path / "o.jsonl"), "--config",
+            str(tmp_path / "cfg.json"), "--provenance", str(tmp_path / "prov.json"), "--work-dir", str(tmp_path / "w"),
+            "--metrics", "mcd_f0", "--min-available-gb", "0", "--versa-parity", "2"]
+    assert dr.main(args + ["--f0-backend", "dio"]) == 3
+    assert not (tmp_path / "w").exists()

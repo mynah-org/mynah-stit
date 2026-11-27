@@ -442,13 +442,20 @@ def evaluator(entry: dict, prov: dict) -> dict:
     if files:
         wsha = sha256_json({"files": {k: v["sha256"] for k, v in sorted(files.items())}})
     inp = entry.get("_input")
-    ev = {"name": f"versa:{name}" + (":gain_normalised" if inp else ""),
+    base = f"versa:{name}"
+    if name == "mcd_f0":                      # VERSA aligns with fastdtw (radius 1) or truncates: never exact
+        base += ":fastdtw" if entry["versa"].get("dtw") else ":truncate"
+    ev = {"name": base + (":gain_normalised" if inp else ""),
           "version": f"{versa.get('version', '?')}+g{(versa.get('git_sha') or '?')[:12]}",
           "weights_sha256": wsha,
           "config_sha256": sha256_json(dict(entry["versa"], _input=inp) if inp else entry["versa"]),
           "upstream": {"tool": "versa", "versa_git_sha": versa.get("git_sha"), "metric": name,
                        "model": entry.get("model"), "model_revision": w.get("revision")},
           "licence": dict(entry["licence"])}
+    if name == "mcd_f0":
+        ev["alignment"] = ({"method": "fastdtw", "radius": 1, "exact": False} if entry["versa"].get("dtw")
+                           else {"method": "truncate", "exact": False})
+        ev["role"] = "parity_check"           # the direct runner (exact DTW) is the default MCD / F0 backend
     if entry.get("proxy"):
         ev["role"] = "proxy"
     if inp:

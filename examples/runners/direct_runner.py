@@ -2,12 +2,14 @@
 """Direct MCD / F0 and speaker-similarity runner for STIT: VERSA's recipes without VERSA's scorer, exact DTW, and a
 feature cache keyed by audio content. Writes ``stit.observation/0``.
 
-RESEARCH PROTOTYPE, optional, next to ``versa_runner.py`` (which stays the comparison backend). It runs in VERSA's
-environment (numpy, scipy, pyworld, pysptk, librosa; for speaker also torch, ESPnet and VERSA's model loader).
+RESEARCH PROTOTYPE, optional. It is the default MCD / F0 backend of the research integration; ``versa_runner.py``
+stays the backend for VERSA's other metrics and for sampled parity checks. It runs in VERSA's environment (numpy,
+scipy, pyworld, pysptk, librosa; for speaker also torch, ESPnet and VERSA's model loader).
 
     python direct_runner.py --items items.jsonl [more.jsonl ...] --out observations.jsonl \\
         --config versa_whitelist.json --provenance provenance.json --work-dir WORK [--weights-dir DIR] \\
-        [--features FEATURE_DIR] [--metrics mcd_f0,speaker] [--workers N --threads-per-worker T]
+        [--features FEATURE_DIR] [--metrics mcd_f0,speaker] [--workers N --threads-per-worker T] \\
+        [--f0-backend harvest|dio] [--versa-parity K]
 
 What is the same as VERSA (``versa.sequence_metrics.mcd_f0``, ``versa.utterance_metrics.speaker``, VERSA 1.1.0):
 the audio loading (soundfile, first channel, float64), the pair sample-rate alignment (the higher rate is resampled
@@ -26,9 +28,18 @@ What differs, on purpose:
   stored in a feature directory, so a reference (real recording, prompt) shared by several checkpoints' items is
   analysed once; the identity covers the parameters, the code version and the library versions.
 
-The evaluator names (``stit-direct:mcd_f0``, ``stit-direct:speaker``) differ from VERSA's, so the two backends'
-numbers are never mixed. Input checks, resource limits and the observation contract are those of versa_runner.
-The module imports the standard library only at top level.
+Evaluator identities: ``mcd_f0:exactdtw`` (Harvest F0, the reference backend), ``mcd_f0:exactdtw:dio`` (DIO +
+StoneMask F0, an optional fast screening backend with its own identity and calibration: the F0 also drives the
+CheapTrick envelope, so every measure differs), ``stit-direct:speaker``. Each MCD / F0 identity declares
+``alignment: {"method": "exact_dtw", "exact": true}``; VERSA's are ``versa:mcd_f0:fastdtw`` with an approximate
+alignment and the ``parity_check`` role, which ``stit.calibration.lookup`` refuses, so approximate and exact scores
+are never mixed (scores written before the alignment field existed are refused as well).
+
+``--versa-parity K`` recomputes K items (a deterministic sample by item-key hash) with VERSA's own loading and
+``world_extract`` and compares features and measures (VERSA features + the same exact DTW) with this runner's:
+``summary.json`` ``versa_parity``; exit 5 when a difference exceeds the tolerance (Harvest backend only).
+Input checks, resource limits and the observation contract are those of versa_runner. The module imports the
+standard library only at top level.
 """
 from __future__ import annotations
 
@@ -43,7 +54,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import versa_runner as vr  # noqa: E402  (sibling script, not a package)
 
-DIRECT_VERSION = "0.1"
+DIRECT_VERSION = "0.2"
 FEATURE_SCHEMA = "stit.feature_cache/1"
 FEATURE_CODE = {"world_mcep": "2", "spk_embedding": "1"}   # bump when the extraction code changes
 METRICS = {"mcd_f0": "ref_audio", "speaker": "prompt_audio"}
@@ -51,6 +62,13 @@ MEASURES = {"mcd_f0": ["mcd", "f0_corr", "f0_rmse"], "speaker": ["spk_similarity
 WORLD_KEYS = ("f0min", "f0max", "mcep_shift", "mcep_fftl", "mcep_dim", "mcep_alpha", "filter_cutoff")
 MCD_DEFAULTS = {"f0min": 40, "f0max": 800, "mcep_shift": 5, "mcep_fftl": 1024, "mcep_dim": 39, "mcep_alpha": 0.466,
                 "filter_cutoff": 70, "power_threshold": -20}
+F0_BACKENDS = {   # pyworld defaults written out, so that they are part of the identity
+    "harvest": {"name": "mcd_f0:exactdtw", "role": "reference", "f0": "harvest"},
+    "dio": {"name": "mcd_f0:exactdtw:dio", "role": "screening", "f0": "dio+stonemask",
+            "channels_in_octave": 2.0, "allowed_range": 0.1}}
+ALIGNMENT = {"method": "exact_dtw", "exact": True, "impl": "scipy cdist euclidean + librosa.sequence.dtw, "
+             "steps (1,1) (0,1) (1,0)"}
+PARITY_TOL = {"f0": 1e-9, "mcep": 1e-8, "npow": 1e-8, "mcd": 1e-6, "f0_corr": 1e-9, "f0_rmse": 1e-6}
 LICENCE = {"mcd_f0": {"code": "pyworld MIT (bundles WORLD, modified BSD); pysptk MIT (bundles SPTK, modified BSD); "
                               "librosa ISC; scipy BSD-3-Clause; numpy BSD-3-Clause",
                       "weights": "none (signal processing)"}}
@@ -96,12 +114,27 @@ def low_cut(x, fs: int, cutoff: float = 70):
     return lfilter(firwin(255, cutoff / (fs // 2), pass_zero=False), 1, np.asarray(x, dtype=np.float64))
 
 
+def world_f0(x, fs: int, p: dict) -> tuple:
+    """(F0, frame times) of a filtered int16-scale signal with the configured backend: Harvest (VERSA's), or DIO
+    refined by StoneMask (about 30 times faster, different voicing decisions)."""
+    import pyworld as pw
+    backend = p.get("f0_backend", "harvest")
+    if backend == "harvest":
+        return pw.harvest(x, fs, f0_floor=p["f0min"], f0_ceil=p["f0max"], frame_period=p["mcep_shift"])
+    if backend == "dio":
+        b = F0_BACKENDS["dio"]
+        f0, t = pw.dio(x, fs, f0_floor=p["f0min"], f0_ceil=p["f0max"], channels_in_octave=b["channels_in_octave"],
+                       frame_period=p["mcep_shift"], allowed_range=b["allowed_range"])
+        return pw.stonemask(x, f0, t, fs), t
+    raise ValueError(f"unknown F0 backend {backend!r}")
+
+
 def world_features(x, fs: int, p: dict) -> dict:
     """{mcep, npow, f0} of one signal (float scale): VERSA's world_extract without the aperiodicity."""
     import numpy as np
     import pyworld as pw
     x = low_cut(np.asarray(x, dtype=np.float64) * np.iinfo(np.int16).max, fs, p["filter_cutoff"])
-    f0, t = pw.harvest(x, fs, f0_floor=p["f0min"], f0_ceil=p["f0max"], frame_period=p["mcep_shift"])
+    f0, t = world_f0(x, fs, p)
     sp = pw.cheaptrick(x, f0, t, fs, fft_size=p["mcep_fftl"])
     return {"mcep": sp2mc(sp, p["mcep_dim"], p["mcep_alpha"]), "npow": spc2npow(sp), "f0": f0}
 
@@ -271,6 +304,64 @@ def compute_pair(job: dict) -> dict:
     return {"idx": job["idx"], "values": vals, "seconds": round(time.perf_counter() - t0, 4)}
 
 
+def compute_parity(job: dict) -> dict:
+    """One item recomputed with VERSA's own code (load_audio, wav_normalize, resample_audio, world_extract), its
+    features and measures compared with the stored ones; job: {idx, item, paths, keys, store, params, ...}."""
+    import numpy as np
+    from versa.audio_utils import resample_audio
+    from versa.sequence_metrics.mcd_f0 import world_extract
+    from versa.utils_shared import load_audio, wav_normalize
+    store = FeatureStore(job["store"])
+    mine = [store.get(k) for k in job["keys"]]
+    if any(m is None for m in mine):
+        return {"idx": job["idx"], "item": job["item"], "error": "stored features missing"}
+    sig = []
+    for path in job["paths"]:
+        sr, x = load_audio(path, "soundfile")
+        sig.append([sr, wav_normalize(x)])
+    (gsr, g), (rsr, r) = sig
+    if gsr > rsr:
+        g, fs = resample_audio(g, gsr, rsr), rsr
+    elif gsr < rsr:
+        r, fs = resample_audio(r, rsr, gsr), gsr
+    else:
+        fs = gsr
+    p = job["params"]
+    theirs = [world_extract(v, fs, p["f0min"], p["f0max"], p["mcep_shift"], p["mcep_fftl"], p["mcep_dim"],
+                            p["mcep_alpha"]) for v in (g, r)]
+    d = {}
+    for k in ("f0", "mcep", "npow"):
+        diffs = []
+        for m, t in zip(mine, theirs):
+            if m[k].shape != np.shape(t[k]):
+                return {"idx": job["idx"], "item": job["item"], "error": f"{k} shape {m[k].shape} != {np.shape(t[k])}"}
+            diffs.append(float(np.max(np.abs(m[k] - np.asarray(t[k]))) if m[k].size else 0.0))
+        d[k] = max(diffs)
+    a = mcd_f0_values(mine[0], mine[1], job["power_threshold"], job["max_cells"])
+    b = mcd_f0_values({k: np.asarray(theirs[0][k]) for k in ("mcep", "npow", "f0")},
+                      {k: np.asarray(theirs[1][k]) for k in ("mcep", "npow", "f0")},
+                      job["power_threshold"], job["max_cells"])
+    for m in MEASURES["mcd_f0"]:
+        va, vb = a[m][0], b[m][0]
+        d[m] = 0.0 if va is None and vb is None else float("inf") if va is None or vb is None else abs(va - vb)
+    return {"idx": job["idx"], "item": job["item"], "max_abs": d}
+
+
+def parity_sample(items: list, idxs, k: int) -> list:
+    """K item indices, the same for the same item keys whatever their order (pure)."""
+    return sorted(idxs, key=lambda i: vr.sha256_json({"parity": items[i]["item"]}))[:max(0, k)]
+
+
+def parity_summary(rows: list, tol: dict = PARITY_TOL) -> dict:
+    """Largest difference per quantity over the sampled items and the verdict (pure)."""
+    ok = [r for r in rows if "max_abs" in r]
+    worst = {k: max((r["max_abs"][k] for r in ok), default=None) for k in tol}
+    bad = sorted(k for k, v in worst.items() if v is not None and v > tol[k])
+    return {"n": len(rows), "compared": len(ok), "errors": [r for r in rows if "error" in r][:10],
+            "max_abs": worst, "tolerance": dict(tol), "exceeds": bad,
+            "pass": bool(ok) and not bad and len(ok) == len(rows)}
+
+
 def _map(fn, jobs: list, workers: int, threads, speaker_cfg) -> list:
     if workers <= 1 or len(jobs) <= 1:
         _init_worker(threads if workers > 1 else None, speaker_cfg)
@@ -283,22 +374,30 @@ def _map(fn, jobs: list, workers: int, threads, speaker_cfg) -> list:
 
 
 # --------------------------------------------------------------------------------------------- planning (pure)
-def mcd_params(entry: dict) -> dict:
+def mcd_params(entry: dict, f0_backend: str = "harvest") -> dict:
     cfg = entry["versa"]
     if not cfg.get("dtw", False):
         raise vr.UsageError("the direct mcd_f0 runner implements the DTW variant only (config dtw: true)")
-    return {k: cfg.get(k, v) for k, v in MCD_DEFAULTS.items()}
+    if f0_backend not in F0_BACKENDS:
+        raise vr.UsageError(f"--f0-backend {f0_backend!r}: must be one of {sorted(F0_BACKENDS)}")
+    return dict({k: cfg.get(k, v) for k, v in MCD_DEFAULTS.items()}, f0_backend=f0_backend)
 
 
-def evaluator(metric: str, entry: dict, prov: dict, libs: dict, extra: dict) -> dict:
+def f0_identity(f0_backend: str) -> dict:
+    return {k: v for k, v in F0_BACKENDS[f0_backend].items() if k not in ("name", "role")}
+
+
+def evaluator(metric: str, entry: dict, prov: dict, libs: dict, extra: dict, f0_backend: str = "harvest") -> dict:
     """The evaluator identity of a direct metric (pure)."""
     if metric == "mcd_f0":
-        cfg = dict(mcd_params(entry), dtw="exact", **extra)
-        ev = {"name": "stit-direct:mcd_f0", "version": DIRECT_VERSION, "weights_sha256": None,
+        b = F0_BACKENDS[f0_backend]
+        cfg = dict(mcd_params(entry, f0_backend), dtw="exact", f0=f0_identity(f0_backend), **extra)
+        ev = {"name": b["name"], "version": DIRECT_VERSION, "weights_sha256": None,
               "config_sha256": vr.sha256_json(cfg),
-              "upstream": {"tool": "stit-direct", "recipe": "versa mcd_f0 (WORLD harvest + cheaptrick, SPTK sp2mc), "
-                           "no aperiodicity", "dtw": "exact: scipy cdist euclidean + librosa.sequence.dtw",
+              "upstream": {"tool": "stit-direct", "recipe": f"versa mcd_f0 recipe (WORLD {b['f0']} + cheaptrick, "
+                           "SPTK sp2mc), no aperiodicity", "f0": f0_identity(f0_backend),
                            "libs": libs, "feature_code": FEATURE_CODE["world_mcep"]},
+              "alignment": dict(ALIGNMENT), "role": b["role"],
               "licence": dict(LICENCE["mcd_f0"])}
     else:
         base = vr.evaluator(entry, prov)
@@ -311,11 +410,13 @@ def evaluator(metric: str, entry: dict, prov: dict, libs: dict, extra: dict) -> 
     return ev
 
 
-def feature_identity(metric: str, entry: dict, prov: dict, libs: dict) -> dict:
-    """What a stored feature set depends on besides the audio (pure)."""
+def feature_identity(metric: str, entry: dict, prov: dict, libs: dict, f0_backend: str = "harvest") -> dict:
+    """What a stored feature set depends on besides the audio (pure). The F0 backend is part of it: the envelope
+    (CheapTrick) and so the mel-cepstrum depend on the F0."""
     if metric == "mcd_f0":
-        p = mcd_params(entry)
-        return {"kind": "world_mcep", "params": {k: p[k] for k in WORLD_KEYS}, "code": FEATURE_CODE["world_mcep"],
+        p = mcd_params(entry, f0_backend)
+        return {"kind": "world_mcep", "params": dict({k: p[k] for k in WORLD_KEYS}, f0_backend=f0_backend),
+                "f0": f0_identity(f0_backend), "code": FEATURE_CODE["world_mcep"],
                 "libs": {k: libs.get(k) for k in ("numpy", "scipy", "pyworld", "pysptk")}}
     return {"kind": "spk_embedding", "model_tag": entry["versa"].get("model_tag"),
             "weights_sha256": vr.evaluator(entry, prov)["weights_sha256"], "code": FEATURE_CODE["spk_embedding"],
@@ -398,6 +499,10 @@ def main(argv=None) -> int:
     ap.add_argument("--threads-per-worker", type=int, default=None)
     ap.add_argument("--min-available-gb", type=float, default=2.0)
     ap.add_argument("--ram-per-worker-gb", type=float, default=0.0)
+    ap.add_argument("--f0-backend", default="harvest", help="harvest (reference, default) or dio (DIO + StoneMask, "
+                    "a fast screening backend with its own evaluator identity)")
+    ap.add_argument("--versa-parity", type=int, default=0, metavar="K", help="recompute K sampled mcd_f0 items with "
+                    "VERSA's own feature code and compare (Harvest only); exit 5 when they differ")
     a = ap.parse_args(argv)
     try:
         lines = []
@@ -415,7 +520,10 @@ def main(argv=None) -> int:
             raise vr.UsageError(f"input_checks has unknown keys: {sorted(set(limits) - set(vr.INPUT_LIMITS))}")
         for m in metrics:
             if m == "mcd_f0":
-                mcd_params(entries[m])
+                mcd_params(entries[m], a.f0_backend)
+        if a.versa_parity and (a.f0_backend != "harvest" or "mcd_f0" not in metrics):
+            raise vr.UsageError("--versa-parity compares VERSA's Harvest features: needs mcd_f0 with --f0-backend "
+                                "harvest")
         res = vr.resource_plan(a.workers, a.threads_per_worker, a.max_workers, os.cpu_count() or 1)
         prov = json.loads(Path(a.provenance).read_text(encoding="utf-8"))
         work, out = Path(a.work_dir), Path(a.out)
@@ -451,10 +559,10 @@ def main(argv=None) -> int:
     # one pass per metric: their second inputs (ref_audio, prompt_audio) differ
     passes = {p["entries"][0]["versa"]["name"]: p for p in vr.plan(items, [entries[m] for m in metrics], check=check)}
     check_s = round(time.time() - t0, 2)
-    obs, summary_passes = [], {}
+    obs, summary_passes, parity = [], {}, None
     for metric in metrics:
         p, entry = passes[metric], entries[metric]
-        ident = feature_identity(metric, entry, prov, libs)
+        ident = feature_identity(metric, entry, prov, libs, a.f0_backend)
         t1 = time.time()
         feats, pairs = pair_jobs(items, p, metric, ident, sha, rate, store)
         t_plan = time.time() - t1
@@ -466,7 +574,7 @@ def main(argv=None) -> int:
         fres = _map(compute_feature, feats, res["workers"], res["threads"], spk_cfg)
         t_feat = time.time() - t1
         ferr = {r["key"]: r["error"] for r in fres if r.get("error")}
-        thr = mcd_params(entry)["power_threshold"] if metric == "mcd_f0" else None
+        thr = mcd_params(entry, a.f0_backend)["power_threshold"] if metric == "mcd_f0" else None
         for j in pairs:
             j.update(power_threshold=thr, max_cells=a.max_dtw_cells)
             errs = [ferr[k] for k in j["keys"] if k in ferr]
@@ -476,8 +584,17 @@ def main(argv=None) -> int:
         pw = res["workers"] if metric == "mcd_f0" else 1   # a cosine is cheaper than a process start
         presults = {r["idx"]: r for r in _map(compute_pair, pairs, pw, res["threads"], None)}
         t_pair = time.time() - t1
-        ev = evaluator(metric, entry, prov, libs, {"max_dtw_cells": a.max_dtw_cells} if metric == "mcd_f0" else {})
+        ev = evaluator(metric, entry, prov, libs, {"max_dtw_cells": a.max_dtw_cells} if metric == "mcd_f0" else {},
+                       a.f0_backend)
         obs += to_observations(items, p, metric, ev, presults)
+        if metric == "mcd_f0" and a.versa_parity:
+            by_idx = {j["idx"]: j for j in pairs}
+            pick = [i for i in parity_sample(items, by_idx, a.versa_parity) if "feature_error" not in by_idx[i]]
+            pj = [dict(by_idx[i], item=items[i]["item"], paths=[items[i]["audio"], items[i][METRICS[metric]]],
+                       params=mcd_params(entry)) for i in pick]
+            t1 = time.time()
+            parity = parity_summary(_map(compute_parity, pj, res["workers"], res["threads"], None))
+            parity["seconds"] = round(time.time() - t1, 2)
         computed = [r["seconds"] for r in fres if r["computed"]]
         summary_passes[metric] = {
             "items": len(p["keys"]), "features": len(feats), "computed": len(computed),
@@ -486,14 +603,20 @@ def main(argv=None) -> int:
                         "features_cpu_sum": round(sum(computed), 2), "pairs_wall": round(t_pair, 2),
                         "pairs_cpu_sum": round(sum(r.get("seconds", 0) for r in presults.values()), 2)}}
     out.write_text("".join(json.dumps(o, sort_keys=True, ensure_ascii=False) + "\n" for o in obs), encoding="utf-8")
-    summary = {"items": len(items), "observations": len(obs), "passes": summary_passes, "libs": libs,
+    summary = {"f0_backend": a.f0_backend, "versa_parity": parity,
+               "items": len(items), "observations": len(obs), "passes": summary_passes, "libs": libs,
                "coverage": vr.coverage(obs), "features": store,
                "resources": dict(res, mem_available_gb_at_start=round(avail / 2 ** 30, 2) if avail else None),
                "input_checks": {"limits": limits, "seconds": check_s,
                                 "invalid": {path: {"status": st, "reason": why, "facts": facts}
                                             for path, (st, why, facts) in sorted(checked.items()) if st}}}
     (work / "summary.json").write_text(json.dumps(summary, indent=1, sort_keys=True), encoding="utf-8")
-    print(json.dumps({"observations": len(obs), "passes": summary_passes}, sort_keys=True))
+    print(json.dumps({"observations": len(obs), "passes": summary_passes,
+                      "versa_parity": parity and {k: parity[k] for k in ("n", "compared", "pass", "exceeds")}},
+                     sort_keys=True))
+    if parity is not None and not parity["pass"]:
+        print(f"versa parity: FAILED ({parity['exceeds']}, {len(parity['errors'])} errors)", file=sys.stderr)
+        return 5
     return 0
 
 

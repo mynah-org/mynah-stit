@@ -93,6 +93,13 @@ tone. An optional result cache reuses a VERSA result only for the same metric id
 hashing. Calibration cells from this
 runner are development material: none supports a gate yet.
 
+MCD and F0 distances depend on how two recordings are time-aligned. The default backend is a direct runner
+(`examples/runners/direct_runner.py`, VERSA's WORLD / SPTK recipe with an exact DTW, `mcd_f0:exactdtw`); VERSA's
+own scores use fastdtw, whose error depends on the pair type, and are kept for sampled parity checks only
+(`versa:mcd_f0:fastdtw`, role `parity_check`). The alignment is part of the evaluator identity, and the
+calibration lookup refuses approximate or undeclared alignments, so approximate and exact scores are never mixed.
+A faster DIO F0 backend has its own identity and calibration (screening only).
+
 ## Towards a phonetic capability atlas
 
 A reusable, per-language record of what can be measured and what has been measured, generated from the registry

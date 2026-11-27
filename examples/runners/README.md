@@ -57,7 +57,8 @@ standard library and calls VERSA's scorer as a subprocess in VERSA's own environ
   one it died on: that item becomes ERROR with the log tail and the rest are scored in a new invocation. Two
   row-less invocations in a row mean the metric itself fails (load error, missing dependency): every pending item
   gets that reason.
-- **Identity.** Each observation's `evaluator` records `versa:<metric>`, the VERSA version and git sha, the
+- **Identity.** Each observation's `evaluator` records `versa:<metric>` (`versa:mcd_f0:fastdtw` for MCD / F0, with
+  an approximate `alignment` and the `parity_check` role: the direct runner is the default MCD / F0 backend), the VERSA version and git sha, the
   weights sha256 (over every file of the pinned model, from the provenance file), the config sha256, the model
   revision (`upstream`) and the licence notes. MOS predictors carry `"role": "proxy"`.
 - Extra per-item facts (LID n-best, WER edit counts) go in an optional `detail` field; STIT ignores it.
@@ -78,9 +79,33 @@ standard library and calls VERSA's scorer as a subprocess in VERSA's own environ
 
 ## Direct runner (`direct_runner.py`)
 
-`mcd_f0` and `speaker` without VERSA's scorer, for cost and alignment, with VERSA kept as the comparison backend.
-Same inputs, input checks, resource options and observation contract; evaluator names `stit-direct:mcd_f0` and
-`stit-direct:speaker`, so the two backends are never mixed.
+`mcd_f0` and `speaker` without VERSA's scorer, for cost and alignment. **It is the default MCD / F0 backend**;
+VERSA stays the backend for its other metrics and for sampled parity checks. Same inputs, input checks, resource
+options and observation contract.
+
+| Evaluator | Backend | Alignment | Role | Calibration lookup |
+|---|---|---|---|---|
+| `mcd_f0:exactdtw` | direct, Harvest F0 | exact DTW | reference (default) | by its own cells |
+| `mcd_f0:exactdtw:dio` | direct, DIO + StoneMask F0 (`--f0-backend dio`) | exact DTW | screening | by its own cells only |
+| `versa:mcd_f0:fastdtw` | VERSA scorer | fastdtw radius 1 (approximate) | `parity_check` | always refused |
+| `versa:mcd_f0`, `stit-direct:mcd_f0` (observations written before alignments were recorded) | - | not declared | - | always refused |
+| `stit-direct:speaker` | direct, RawNet3 | - | - | by its own cells |
+
+- **Never mixed.** Every MCD / F0 evaluator declares `alignment` (`method`, `exact`), and it is part of the
+  identity (`evaluator_id` gets `+a:<method>`, the calibration cell must carry the same alignment).
+  `stit.calibration.lookup` refuses an aligned measure (`mcd`, `f0_corr`, `f0_rmse`) whose alignment is approximate
+  or not declared, and any `parity_check` evaluator, so fastdtw scores (old or new) can never use a calibration
+  and a suite never compares them with exact-DTW scores (several identities: NOT_MEASURED).
+- **Sampled parity with VERSA (`--versa-parity K`).** K items, picked by the hash of their key (the same items for
+  the same keys), are recomputed with VERSA's own loading, rate alignment and `world_extract`; the features (F0,
+  mel-cepstrum, normalised power) and the three measures (VERSA features + the same exact DTW) are compared with
+  this runner's. Result in `summary.json` `versa_parity`; exit 5 when a difference exceeds the tolerance
+  (`PARITY_TOL`, 1e-6 dB for MCD) or an item could not be compared. Harvest backend only.
+- **DIO + StoneMask (`--f0-backend dio`).** A fast screening backend (DIO is about 30 times faster than Harvest):
+  its own evaluator identity, config hash, feature identity (so stored features never mix) and calibration
+  cells. The F0 also drives CheapTrick, so the mel-cepstrum and MCD differ too. Harvest stays the reference; DIO
+  F0 measures disagree with Harvest's much more than its MCD does (see the research notes), so use it for a first
+  MCD screen at most.
 
 - **Same as VERSA 1.1.0:** soundfile loading (first channel, float64), the pair sample-rate alignment (the higher
   rate resampled to the lower, scipy resample_poly), int16 scaling, the 255-tap 70 Hz low-cut FIR, Harvest F0,
@@ -96,7 +121,7 @@ Same inputs, input checks, resource options and observation contract; evaluator 
 - **Feature store (`--features DIR`).** WORLD features (mcep, npow, F0) and speaker embeddings are stored per
   (audio sha256, source and analysis sample rate, feature identity) as `.npz`, written atomically, so workers
   share it and a reference (real recording, prompt) used by several checkpoints is analysed once. The identity
-  covers the analysis parameters, a code version and the numpy / scipy / pyworld / pysptk (torch / espnet for the
+  covers the analysis parameters and the F0 backend, a code version and the numpy / scipy / pyworld / pysptk (torch / espnet for the
   embedding) versions, plus the weights sha256 for the embedding. The pair-level parameters (power threshold) are
   not part of it. Without `--features`, the store lives in the work directory (reuse within the run only).
 - Two phases: every distinct feature set is computed once (process pool), then the pairs are aligned and scored.
