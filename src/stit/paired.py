@@ -117,9 +117,9 @@ def compare(pairs: list, kind: str = "binary", margin: float | None = None, alph
         if lo is None:
             out.update(verdict=INCONCLUSIVE, reason="fewer than 2 units: no interval")
             return out
-        if kind == "binary":                                   # per unit -> per item
-            per = used / len(vals)
-            lo, hi = round(lo / per, 6), round(hi / per, 6)
+        # the per-unit values are already per-item means (unit_differences averages over the unit's items), so the
+        # interval is on the per-item scale for binary and numeric values alike; an earlier version divided binary
+        # bounds again by the items per unit, which shrank them k-fold for units of k items (fixed 2026-11-27)
     out["interval95"] = [lo, hi]
     enough = len(vals) >= min_units and used >= min_items
     if margin is not None:

@@ -61,3 +61,12 @@ def test_unequal_abstention_cannot_hide_a_worsening_behind_a_pass():
     even = hidden + [(f"b{i}", 0, None) for i in range(10)]                          # equal abstention: no excess
     r = paired.compare(even, margin=0.02)
     assert r["unknown_excess"] == 0 and r["verdict"] == "PASS"
+
+
+def test_binary_interval_is_on_the_item_scale_for_multi_item_units():
+    one = [(f"u{i}", 1 if i < 8 else 0, 0) for i in range(24)]
+    two = [(f"u{i}", 1 if i < 8 else 0, 0) for i in range(24) for _ in range(2)]   # 2 seeds of each unit, same values
+    a, b = paired.compare(one, margin=0.03), paired.compare(two, margin=0.03)
+    assert a["interval95"] == b["interval95"]                     # the unit is what is independent, not the item
+    lo, hi = b["interval95"]
+    assert lo < b["mean_change"] == round(8 / 24, 6) < hi        # the interval contains the rate change it estimates
