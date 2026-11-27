@@ -15,6 +15,8 @@ Evaluators (name ``text_content``, version ``1``):
 - ``tail_missing_frac`` (float): the share of the reference end that is missing (same alignment).
 - ``prefix_truncation`` (bool): the older, stricter rule: the transcript is a strict word prefix holding at most half
   of a >= 4-word reference. Kept for comparison: it misses most cuts of 10-50 %.
+- ``tail_error_rate`` (float): the character error rate of the reference's last fifth, substitutions included, so
+  an end replaced by other words shows up (``tail_missing`` only sees deletions). Not thresholded here.
 - ``tail_repeat`` (bool): the transcript ends with an n-word sequence (n = 2..6) said twice that the reference does
   not repeat (a generation that did not stop).
 """
@@ -76,6 +78,26 @@ def tail(ref: str, hyp: str, cfg: dict | None = None) -> dict:
     return {"verdict": verdict, "frac": round(frac, 3), "tail_chars": best, "head_cer": round(hc, 3)}
 
 
+def tail_error_rate(ref: str, hyp: str, share: float = 0.2):
+    """Character error rate of the reference's last ``share`` (substitutions, deletions AND insertions charged to it)
+    (pure). Unlike ``tail``, it sees an end replaced by other words, not only a deleted one. None for an empty
+    reference."""
+    r, h = list(norm(ref).replace(" ", "")), list(norm(hyp).replace(" ", ""))
+    if not r:
+        return None
+    start = int(len(r) * (1 - share))
+    if not h:
+        return 1.0
+    err, i, n_tail = 0, 0, len(r) - start
+    for a, b in align(r, h):
+        if a is None:                              # an insertion before reference char i
+            err += i >= start
+            continue
+        err += i >= start and a != b
+        i += 1
+    return round(err / max(1, n_tail), 4)
+
+
 def prefix_truncation(ref: str, hyp: str) -> bool:
     """A strict word prefix of the reference holding at most half of its (>= 4) words (pure)."""
     r, h = norm(ref).split(), norm(hyp).split()
@@ -120,6 +142,9 @@ def observe(rows: list, cfg: dict | None = None, upstream: list | None = None) -
         else:
             out.append(make(measure="tail_missing", value=t["verdict"] == "missing", **k))
             out.append(make(measure="tail_missing_frac", value=t["frac"], **k))
+        te = tail_error_rate(x["ref"], hyp)
+        if te is not None:
+            out.append(make(measure="tail_error_rate", value=te, unit="share", **k))
         out.append(make(measure="prefix_truncation", value=bool(x.get("failed")) or prefix_truncation(x["ref"], hyp),
                         **k))
         out.append(make(measure="tail_repeat", value=False if x.get("failed") else tail_repeat(x["ref"], hyp),

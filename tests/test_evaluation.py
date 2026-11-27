@@ -203,3 +203,12 @@ def test_cli_observe_selftest_suite_end_to_end(tmp_path):
     rep = json.loads((tmp_path / "rep.json").read_text())
     assert rc == 1 and rep["verdict"] == "FAIL" and rep["rows"][0]["bad"] == 3
     assert rep["header"]["inputs"] and all(i["sha256"] for i in rep["header"]["inputs"])
+
+
+def test_tail_error_rate_sees_replaced_ends_that_tail_missing_does_not():
+    other = "the quick brown fox jumps over the lazy dog under a grey sky again"
+    assert content.tail(REF, other)["verdict"] != "missing"              # replaced end: no deletion
+    assert content.tail_error_rate(REF, other) > 0.6
+    assert content.tail_error_rate(REF, REF) == 0.0
+    assert content.tail_error_rate(REF, "the quick brown fox jumps over the lazy dog") == 1.0
+    assert content.tail_error_rate(REF, "") == 1.0 and content.tail_error_rate("", "x") is None
