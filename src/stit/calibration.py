@@ -1,4 +1,4 @@
-"""Calibration registry: where an evaluator may be believed (schema ``stit.calibration/1``; stdlib only).
+"""Calibration registry: where an evaluator may be believed (schema ``stit.calibration/0``; stdlib only).
 
 RESEARCH SLICE (docs/research/evaluation-slice.md). One cell per (evaluator identity, measure, scope):
 
@@ -22,7 +22,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-SCHEMA = "stit.calibration/1"
+SCHEMA = "stit.calibration/0"
 VALIDATED, REJECTED, NOT_TESTED = "validated", "rejected", "not_tested"
 
 
@@ -97,8 +97,8 @@ def lookup(reg: dict | None, evaluator: dict, measure: str, needs: list, lang=No
         if not same:
             other_version = True
             continue
-        if s.get("lang") in (None, "*") and c.get("pooled_langs") is not None and lang not in c["pooled_langs"]:
-            continue                               # a pooled cell covers only the languages it was computed on
+        if s.get("lang") in (None, "*") and lang not in (None, "*") and lang not in (c.get("pooled_langs") or []):
+            continue                               # a pooled cell covers only the languages it lists
         spec = sum(s.get(k) not in (None, "*") for k in ("lang", "feature", "condition"))
         cands.append((spec, c))
     if not cands:

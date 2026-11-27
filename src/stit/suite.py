@@ -1,8 +1,8 @@
-"""Declarative capability suites over observations (schema ``stit.suite/1``; stdlib only).
+"""Declarative capability suites over observations (schema ``stit.suite/0``; stdlib only).
 
 RESEARCH SLICE (docs/research/evaluation-slice.md). A suite is data, not code:
 
-    {"schema": "stit.suite/1", "name": "release tails", "fp_budget": 0.05,
+    {"schema": "stit.suite/0", "name": "release tails", "fp_budget": 0.05,
      "tests": [
        {"id": "tail.missing", "measure": "tail_missing", "evaluator": "text_content",
         "by": "lang",                     # one row per language ("lang"), per condition ("condition") or "all"
@@ -35,7 +35,8 @@ from .observation import ABSTAINED, ERROR, MEASURED, evaluator_id
 from .recurrence import mcnemar_exact
 from .verdict import FAIL, NOT_MEASURED, PASS, WARNING, Finding, overall
 
-SCHEMA = "stit.suite/1"
+SCHEMA = "stit.suite/0"
+INCONCLUSIVE = "INCONCLUSIVE"     # a row-level outcome; it blocks like NOT_MEASURED (never a pass)
 
 
 def load(path: str) -> dict:
@@ -119,15 +120,37 @@ def _compare(t: dict, items: list, co: dict, bo: dict, unit_of) -> dict:
            "items_unknown": unknown, "increase": None if inc is None else round(inc, 4),
            "p_sign_units": float(f"{p:.3g}")}
     lim = t["compare"].get("max_increase", 0.0)
+    margin = t["compare"].get("margin")
     if not per_unit:
         out["verdict"] = NOT_MEASURED
+    elif margin is not None:
+        # non-inferiority on an interval: the per-item increase, bootstrapped over units (seeded); PASS only when the
+        # whole interval is under the declared margin, FAIL when it is entirely above, otherwise INCONCLUSIVE
+        # (insufficient evidence is never a pass)
+        lo, hi = _boot_increase(per_unit, n_items, t["compare"].get("boot", 2000))
+        out.update(interval95=[lo, hi], margin=margin)
+        out["verdict"] = PASS if hi <= margin else FAIL if lo > margin else INCONCLUSIVE
     elif inc > lim and p < t["compare"].get("alpha", 0.05):
         out["verdict"] = FAIL
     elif inc > lim:
         out["verdict"] = WARNING
+    elif up + down == 0 and t["compare"].get("min_discordant", 1) > 0:
+        out["verdict"] = INCONCLUSIVE                  # 0 vs 0 discordant units: no evidence either way
     else:
         out["verdict"] = PASS
     return out
+
+
+def _boot_increase(per_unit: dict, n_items: int, n: int = 2000, seed: int = 7) -> tuple:
+    import random
+    d = list(per_unit.values())
+    per = n_items / max(1, len(d))                      # items per unit, to express the result per item
+    rng, vals = random.Random(seed), []
+    for _ in range(n):
+        s = [rng.choice(d) for _ in d]
+        vals.append(sum(s) / (len(s) * per))
+    vals.sort()
+    return round(vals[int(0.025 * n)], 4), round(vals[int(0.975 * n) - 1], 4)
 
 
 def run_test(t: dict, cand: list, base: list | None, attempted: dict | None, reg: dict | None,
@@ -219,7 +242,10 @@ def run_test(t: dict, cand: list, base: list | None, attempted: dict | None, reg
                                                                      f"the candidate's {ids_c}"}
             else:
                 row["compare"] = _compare(t, items, co, bo, unit_of)
-            row["verdict"] = overall([{"level": row["verdict"]}, {"level": row["compare"]["verdict"]}])
+            cv = row["compare"]["verdict"]
+            row["verdict"] = overall([{"level": row["verdict"]}, {"level": NOT_MEASURED if cv == INCONCLUSIVE else cv}])
+            if cv == INCONCLUSIVE:
+                row["inconclusive"] = True
         rows.append(row)
     if not rows:
         rows.append({"test": t["id"], "group": "-", "role": t.get("role", "confirmatory"), "attempted": 0,
@@ -256,7 +282,8 @@ def evaluate(suite: dict, cand: list, base: list | None = None, attempted: dict 
 
 
 def load_attempted(path: str) -> dict:
-    """{item: {"lang", "condition"}} from JSONL / a JSON list of {"item" (or "key"), "lang", "condition"} (reads)."""
+    """{item: {"lang", "condition", "unit"}} from JSONL / a JSON list of {"item" (or "key"), "lang", "condition",
+    "unit"} (reads). ``unit`` is the statistical cluster (e.g. text x voice); without it each item is its own unit."""
     txt = Path(path).read_text(encoding="utf-8").strip()
     rows = json.loads(txt) if txt.startswith("[") else [json.loads(x) for x in txt.splitlines() if x.strip()]
     out = {}
@@ -264,7 +291,7 @@ def load_attempted(path: str) -> dict:
         k = str(r.get("item", r.get("key")))
         if k in out:
             raise ValueError(f"{path}: item {k} listed twice")
-        out[k] = {"lang": r.get("lang"), "condition": r.get("condition")}
+        out[k] = {"lang": r.get("lang"), "condition": r.get("condition"), "unit": r.get("unit")}
     return out
 
 

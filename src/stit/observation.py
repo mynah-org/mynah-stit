@@ -1,9 +1,9 @@
-"""Observations: what one evaluator measured on one item (schema ``stit.observation/1``, JSONL; stdlib only).
+"""Observations: what one evaluator measured on one item (schema ``stit.observation/0``, JSONL; stdlib only).
 
 RESEARCH SLICE (docs/research/evaluation-slice.md). STIT never runs a model: an evaluator, built in (deterministic,
 pure Python) or external (any process, any environment), writes one JSON object per line:
 
-    {"schema": "stit.observation/1",
+    {"schema": "stit.observation/0",
      "item": "it/12/clone/s5",                 # the item key, the same key as the attempted universe
      "system": "candidate-a",                  # the system that produced the artifact (checkpoint, runtime, ...)
      "evaluator": {"name": "text_tail", "version": "1", "weights_sha256": null, "config_sha256": "..."},
@@ -25,7 +25,7 @@ import hashlib
 import json
 from pathlib import Path
 
-SCHEMA = "stit.observation/1"
+SCHEMA = "stit.observation/0"
 MEASURED, ABSTAINED, ERROR = "MEASURED", "ABSTAINED", "ERROR"
 STATUSES = (MEASURED, ABSTAINED, ERROR)
 

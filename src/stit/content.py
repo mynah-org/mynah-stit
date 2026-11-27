@@ -2,7 +2,7 @@
 
 RESEARCH SLICE (docs/research/evaluation-slice.md). Input rows come from any ASR run elsewhere:
 ``{"item", "system", "lang", "condition", "ref", "hyp", "failed"?}`` (``failed``: no audio was produced). Output:
-``stit.observation/1`` records. Nothing here listens to audio: every measure is about what the recogniser WROTE, so
+``stit.observation/0`` records. Nothing here listens to audio: every measure is about what the recogniser WROTE, so
 it inherits the recogniser's errors; ``stit.selftest`` measures how much of a planted fault survives that step only
 at the text level (a recogniser on cut audio may complete or hallucinate the end, which is not covered).
 
@@ -124,7 +124,7 @@ def evaluator(cfg: dict | None = None, upstream: list | None = None) -> dict:
 
 
 def observe(rows: list, cfg: dict | None = None, upstream: list | None = None) -> list:
-    """stit.observation/1 records for every row and every measure (pure). Rows need item, system, ref, hyp.
+    """stit.observation/0 records for every row and every measure (pure). Rows need item, system, ref, hyp.
     ``upstream``: the recogniser (and normaliser) identity, required: without it a calibration of one recogniser
     would silently apply to another."""
     if not upstream:

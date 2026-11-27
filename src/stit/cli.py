@@ -277,7 +277,7 @@ def build_parser() -> argparse.ArgumentParser:
     ob = _sub(sub, "observe-text", "RESEARCH: content observations (missing tail, prefix truncation, tail repeat) "
               "from ASR rows {item, system, lang, condition, ref, hyp, failed?}")
     ob.add_argument("rows", help="JSONL or JSON list of ASR rows")
-    ob.add_argument("--obs-out", required=True, help="observations JSONL (stit.observation/1) to write")
+    ob.add_argument("--obs-out", required=True, help="observations JSONL (stit.observation/0) to write")
     ob.add_argument("--asr", required=True, help="the recogniser that wrote the transcripts: NAME@VERSION[#WEIGHTS_SHA]"
                     "[+NORMALISER@VERSION] (part of the evaluator identity)")
     _output(ob)
@@ -293,10 +293,10 @@ def build_parser() -> argparse.ArgumentParser:
     st.add_argument("--data", default="", help="what the clean rows are (recorded in the cell)")
     st.add_argument("--asr", required=True, help="the recogniser of the clean transcripts (format of observe-text)")
     st.add_argument("--pooled", action="store_true", help="also write a pooled cell (marked with its languages)")
-    st.add_argument("--registry-out", required=True, help="calibration registry (stit.calibration/1) to write")
+    st.add_argument("--registry-out", required=True, help="calibration registry (stit.calibration/0) to write")
     _output(st)
 
-    su = _sub(sub, "suite", "RESEARCH: run a declarative capability suite (stit.suite/1) on observations")
+    su = _sub(sub, "suite", "RESEARCH: run a declarative capability suite (stit.suite/0) on observations")
     su.add_argument("suite_file", metavar="SUITE")
     su.add_argument("--candidate", required=True, help="candidate observations JSONL")
     su.add_argument("--baseline", help="baseline observations JSONL (paired comparison)")

@@ -68,7 +68,8 @@ def test_selftest_cells_per_language_on_bounds_with_level_and_blind_spots():
 
 
 def test_calibration_lookup_rules():
-    ok = calibration.cell(EV, "m", {"clean_fp": {"pass": True}, "sensitivity_text": {"pass": True}})
+    ok = dict(calibration.cell(EV, "m", {"clean_fp": {"pass": True}, "sensitivity_text": {"pass": True}}),
+              pooled_langs=["en", "yo"])
     bad_lang = calibration.cell(EV, "m", {"clean_fp": {"pass": False}}, lang="yo")
     reg = calibration.registry([ok, bad_lang])
     assert calibration.lookup(reg, EV, "m", ["clean_fp", "sensitivity_text"], lang="en")[0]
@@ -78,6 +79,8 @@ def test_calibration_lookup_rules():
     assert "another version" in calibration.lookup(reg, other, "m", ["clean_fp"], lang="en")[2]
     pooled = dict(ok, pooled_langs=["en"])
     assert not calibration.lookup(calibration.registry([pooled]), EV, "m", ["clean_fp"], lang="sw")[0]
+    bare = calibration.cell(EV, "m", {"clean_fp": {"pass": True}})            # "*" listing no language: covers none
+    assert not calibration.lookup(calibration.registry([bare]), EV, "m", ["clean_fp"], lang="en")[0]
     dup = calibration.registry([ok, dict(ok)])
     assert "ambiguous" in calibration.lookup(dup, EV, "m", ["clean_fp"], lang="en")[2]
 
@@ -177,7 +180,7 @@ def test_items_never_attempted_and_fp_budget():
     with pytest.raises(ValueError):
         _run(TEST, _obs("c", {"x": False}), att=att)
     reg = calibration.registry([calibration.cell(EV, "tail_missing", {"clean_fp": {"pass": True, "rate": 0.08},
-                                                                      "sensitivity_text": {"pass": True}})])
+                                                                      "sensitivity_text": {"pass": True}}, lang="en")])
     rep = suite.evaluate({"schema": suite.SCHEMA, "fp_budget": 0.05, "tests": [dict(TEST, compare=None)]},
                          _obs("c", {str(i): False for i in range(10)}), None, att, reg)
     assert any(f["check"] == "suite.fp_budget" for f in rep["findings"])
@@ -212,3 +215,20 @@ def test_tail_error_rate_sees_replaced_ends_that_tail_missing_does_not():
     assert content.tail_error_rate(REF, REF) == 0.0
     assert content.tail_error_rate(REF, "the quick brown fox jumps over the lazy dog") == 1.0
     assert content.tail_error_rate(REF, "") == 1.0 and content.tail_error_rate("", "x") is None
+
+
+def test_no_power_is_inconclusive_never_pass(tmp_path):
+    att = {str(i): {"lang": "en"} for i in range(48)}
+    same = _obs("c", {str(i): False for i in range(48)})
+    r = _run(dict(TEST, warn_rate=None), same, _obs("b", {str(i): False for i in range(48)}), att)["rows"][0]
+    assert r["compare"]["verdict"] == "INCONCLUSIVE" and r["verdict"] == "NOT_MEASURED"      # 0 vs 0 discordant
+    att = {str(i): {"lang": "en", "unit": f"u{i // 2}"} for i in range(400)}
+    base = _obs("b", {str(i): i % 50 == 0 for i in range(400)})
+    cand = _obs("c", {str(i): i % 50 == 3 for i in range(400)})
+    t = dict(TEST, max_rate=0.5, warn_rate=None, compare={"margin": 0.02})
+    c = _run(t, cand, base, att)["rows"][0]["compare"]
+    assert c["interval95"][0] <= 0 <= c["interval95"][1] and c["verdict"] in ("PASS", "INCONCLUSIVE")
+    c = _run(dict(t, compare={"margin": 0.001}), cand, base, att)["rows"][0]["compare"]
+    assert c["verdict"] == "INCONCLUSIVE"
+    (tmp_path / "a.jsonl").write_text(json.dumps({"item": "x", "lang": "en", "unit": "t1"}) + "\n")
+    assert suite.load_attempted(str(tmp_path / "a.jsonl"))["x"]["unit"] == "t1"

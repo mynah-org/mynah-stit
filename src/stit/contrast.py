@@ -129,7 +129,7 @@ def shuffled(toks: list, n: int = 200, seed: int = 2) -> dict:
 def validate(toks: list, evaluator: dict, measure: str, lang: str, feature: str, min_tokens: int = 20,
              min_auc_low: float = 0.75, max_null_mean: float = 0.55, min_bacc: float = 0.7, source: str = "",
              date: str = "") -> dict:
-    """Calibration cells per context and for all contexts (pure). Returns a stit.calibration/1 registry."""
+    """Calibration cells per context and for all contexts (pure). Returns a stit.calibration/0 registry."""
     cells, groups = [], {"*": toks}
     for c in sorted({t.get("context") for t in toks}, key=str):
         groups[c] = [t for t in toks if t.get("context") == c]

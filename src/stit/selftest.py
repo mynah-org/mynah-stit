@@ -3,7 +3,7 @@
 RESEARCH SLICE (docs/research/evaluation-slice.md). Mutation testing for evaluators: on CLEAN inputs (real
 recordings' transcripts, or any items known to be correct) the check must stay under its false-positive budget, and
 on the same inputs with a PLANTED fault of known strength it must fire at the declared rate. The two numbers become
-the ``clean_fp`` and ``sensitivity`` tests of a ``stit.calibration/1`` cell. A check that has never been shown to
+the ``clean_fp`` and ``sensitivity`` tests of a ``stit.calibration/0`` cell. A check that has never been shown to
 catch a planted fault is not evidence that the fault is absent (a null without a sensitivity floor is not a result).
 
 Text-level faults (``FAULTS``) act on a transcript; they test the evaluator's logic and its tolerance to the clean

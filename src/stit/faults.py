@@ -20,7 +20,7 @@ import hashlib
 
 import numpy as np
 
-SCHEMA = "stit.fault/1"
+SCHEMA = "stit.fault/0"
 
 
 def audio_sha256(x: np.ndarray) -> str:

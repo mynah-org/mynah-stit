@@ -11,7 +11,7 @@ measuring instrument with its own blind spots. This slice adds the smallest mach
 explicit and machine-checked:
 
     artifacts (wav, transcripts, IPA)  ->  observations  ->  calibration  ->  suites  ->  report / exit code
-                                          stit.observation/1  stit.calibration/1  stit.suite/1  (stit.report/1)
+                                          stit.observation/0  stit.calibration/0  stit.suite/0  (stit.report/1)
 
 The method it serves is measurement-driven: observe, measure, diagnose, form hypotheses, intervene, verify. Finding
 a defect in a model that looked good is a successful outcome of an evaluation, not a failure of it. No aggregate
@@ -74,7 +74,7 @@ reads an items file and writes observations:
 
     runner --items items.jsonl --out observations.jsonl [--config runner.json]
     items.jsonl:        {"item", "system", "lang", "condition", "audio", "ref_text", "ref_ipa", "prompt_audio", ...}
-    observations.jsonl: stit.observation/1, one line per item and measure (ABSTAINED / ERROR with a reason)
+    observations.jsonl: stit.observation/0, one line per item and measure (ABSTAINED / ERROR with a reason)
 
 The runner records its identity (name, version, weights sha256, config sha256) in every observation. Licences
 travel with the runner: a non-commercial model stays non-commercial when it runs out of process. A runner that
@@ -128,6 +128,24 @@ Open from the review: an audio-level self-test (cut real recordings, run the sam
 companion measure for replaced ends (error rate of the reference's last fifth), a prefix-based alignment that does
 not depend on tie-breaking, digit / number normalisation, held-out calibration items disjoint from the evaluated
 ones (checked with `stit partitions`), and reusing `stit.universe` for the attempted-item format.
+
+## Second review (closure) and what changed
+
+- Schemas are back at `/0` (`stit.observation/0`, `stit.calibration/0`, `stit.suite/0`, `stit.fault/0`): they are
+  experimental and have already changed; nothing is frozen until a second evaluator family has gone through them.
+- A paired comparison can no longer PASS without evidence: 0 discordant units in both directions is INCONCLUSIVE,
+  and with a declared `compare.margin` the verdict comes from a 95 % interval of the per-item increase,
+  bootstrapped over units: PASS only when the whole interval is under the margin, FAIL when it is entirely above,
+  otherwise INCONCLUSIVE. INCONCLUSIVE blocks like NOT_MEASURED (it is reported as such, never as a defect).
+- The attempted-item loader keeps the statistical `unit`; a pooled `*` calibration cell covers only the languages
+  it lists (a cell that lists none covers none).
+- Open (disclosed in the review): ERROR items and the "unknown" policy leave the comparison; per-language cells
+  need about 183 clean items each for a two-sided 2 % bound; development / calibration / evaluation partitions are
+  not yet checked in code; four regression semantics exist across gate / suite / phonetics / contrast; contrast
+  cells carry no data or code hashes; fault records lack the output hash.
+- Disclosure: the acceptance rule of `stit.contrast`'s wrong-label test was changed after seeing the first
+  real-speech result it was applied to, and a numeric tail threshold was chosen on the audio-level held-out set;
+  both results are development results until confirmed on data that played no part in choosing them.
 
 ## Not yet done
 
