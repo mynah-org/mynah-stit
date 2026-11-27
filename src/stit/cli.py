@@ -177,6 +177,21 @@ def build_parser() -> argparse.ArgumentParser:
     _output(ph)
     _grouping(ph)
 
+    iv = _sub(sub, "inventory", "phonetic inventory discrepancy audit of IPA labels (INFO / INVESTIGATE only)")
+    iv.add_argument("manifest")
+    iv.add_argument("--reference", help="curated reference JSON {lang: {phonemes, tones, allophones, notation, "
+                    "unwritten, dialectal, complete, source}}")
+    iv.add_argument("--phoible", help="PHOIBLE-format CSV read in place (never copied); needs --iso")
+    iv.add_argument("--iso", help="our code -> ISO 639-3: JSON file or ha=hau,zu=zul")
+    iv.add_argument("--orthography", help="JSON {lang: {rules: [{g, expect, cite}]}}: documented expectations")
+    iv.add_argument("--tokmap", help="JSON {phone_pieces, trained, lang_pieces} made with the real tokenizer")
+    iv.add_argument("--exposure", help="JSON {path: weight | [weight per IPA word]} (e.g. expected supervised "
+                    "suffix draws after text dropout)")
+    iv.add_argument("--spelling-field", default="transcript_orig")
+    iv.add_argument("--min-utts", type=int, default=20)
+    _output(iv)
+    _grouping(iv)
+
     t = _sub(sub, "telemetry", "read a stit.telemetry/1 JSONL file")
     t.add_argument("file")
     t.add_argument("--expect-shares", help="intended consumed share per language: JSON file or en=0.5,sw=0.5")
@@ -312,6 +327,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 def _inputs(a) -> list:
     keys = ("manifest", "valid", "a", "b", "spec", "candidate", "baseline", "reference", "pairs", "consumed",
+            "phoible", "orthography", "tokmap", "exposure",
             "tokenizer", "file", "lock", "proposal", "records", "batches", "items", "attempted", "rows",
             "suite_file", "registry")
     out = [getattr(a, k) for k in keys if getattr(a, k, None)]
@@ -481,6 +497,38 @@ def _run(a) -> int:
             from .verdict import overall
             rep["verdict"] = overall(rep["findings"])
         return _emit(rep, a)
+    if a.cmd == "inventory":
+        from . import manifest as mf
+        from .inventory import audit, load_phoible, merge_references, text_lines
+        KIND_TEXT.setdefault("inventory", text_lines)
+        rows, schema = mf.load(a.manifest, _rule(a))
+        expo = json.loads(Path(a.exposure).read_text()) if a.exposure else {}
+        seen, items = set(), []
+        for r in rows:
+            if r.key in seen:
+                continue
+            seen.add(r.key)
+            items.append({"lang": r.lang, "key": r.path, "ipa": r.transcript,
+                          "spelling": (r.extra or {}).get(a.spelling_field), "weight": expo.get(r.path, 1.0)})
+        refs = []
+        if a.phoible:
+            if not a.iso:
+                raise ValueError("--phoible needs --iso")
+            iso = json.loads(Path(a.iso).read_text()) if Path(a.iso).exists() else \
+                dict(x.split("=", 1) for x in a.iso.split(","))
+            refs.append(load_phoible(a.phoible, iso))
+        def _data(path):                            # "_meta" and other "_" keys are notes, not languages
+            return {k: v for k, v in json.loads(Path(path).read_text()).items() if not k.startswith("_")}
+        if a.reference:
+            refs.append(_data(a.reference))
+        rep = audit(items, merge_references(*refs) if refs else None,
+                    _data(a.orthography) if a.orthography else None,
+                    json.loads(Path(a.tokmap).read_text()) if a.tokmap else None, min_utts=a.min_utts)
+        rep["manifest"] = a.manifest
+        if schema:
+            rep["findings"] = [f.to_dict() for f in schema] + rep["findings"]
+        _emit(rep, a)
+        return 0
     if a.cmd == "telemetry":
         from .telemetry import read, summarize
         ev, bad = read(a.file)
