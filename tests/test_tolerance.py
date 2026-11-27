@@ -140,6 +140,10 @@ def test_t_floor_uses_the_training_variability_floor_only_where_given():
     pw, fw = (x["languages"]["en"]["cer"]["interval95"] for x in (plain, fl))
     assert fw[1] - fw[0] > pw[1] - pw[0]
     assert fl["macro"]["cer"]["interval95"][1] > plain["macro"]["cer"]["interval95"][1]
+    # the floor is a CER sd: the gross-rate rows keep the plain interval
+    assert fl["languages"]["en"]["gross_rate"]["interval95"] == plain["languages"]["en"]["gross_rate"]["interval95"]
+    assert fl["macro"]["gross_rate"]["interval95"] == plain["macro"]["gross_rate"]["interval95"]
+    assert fl["languages"]["en"]["gross_interval_method"] == "t"
 
 
 def test_a_profile_for_another_gross_definition_is_refused():

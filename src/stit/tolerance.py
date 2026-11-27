@@ -171,8 +171,9 @@ def screen(cand: list, base: list, profile: dict | None = None, method: str = "t
         kw = {"sd_floor": floor} if floor is not None else {}
         c = gross.compare(cl, bl, margin=tc["language"], method=mth, min_units=min_units, d=d, **kw)
         vg, pg = _per_unit(cl, bl, gross._gross01, d)
+        # rate difference; rule of three when nothing changed. The A/A floor is a CER sd: never applied to the rate
         gr = paired.compare(pg, "binary", margin=tg["language"], min_units=min_units, min_items=min_units,
-                            interval=mth, **kw)               # rate difference; rule of three when nothing changed
+                            interval="t" if mth == "t_floor" else mth)
         vc, _ = _per_unit(cl, bl, _cer_value, d)
         units_c[lg], units_g[lg] = vc, vg
         ex_c[lg], ex_g[lg] = c["mean"].get("unknown_excess"), gr.get("unknown_excess")
@@ -208,9 +209,10 @@ def screen(cand: list, base: list, profile: dict | None = None, method: str = "t
             why += "; evaluator not calibrated for this language"
         rows[lg] = {"status": st, "reason": why, "units": units, "mde80": mde, "established": not why_ne,
                     "not_established": "; ".join(why_ne) or None, "evaluator_calibrated": calibrated.get(lg, True),
-                    "cer": rc, "gross_rate": rg, "interval_method": mth}
+                    "cer": rc, "gross_rate": rg, "interval_method": mth,
+                    "gross_interval_method": "t" if mth == "t_floor" else mth}
     mc = macro_row(units_c, tc["macro"], k, ex_c, floors, min_units)
-    mg = macro_row(units_g, tg["macro"], k, ex_g, floors, min_units)
+    mg = macro_row(units_g, tg["macro"], k, ex_g, None, min_units)          # CER floors do not apply to the rate
     macro_warn = [f"macro {nm} change {r['change']} > {r['warn_above']}" for nm, r in (("CER", mc), ("gross rate", mg))
                   if r["priority_warning"]]
     macro_fail = [f"macro {nm}" for nm, r in (("CER", mc), ("gross rate", mg)) if r["would_be"] == "FAIL-evidence"]
