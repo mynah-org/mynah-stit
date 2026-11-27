@@ -16,7 +16,9 @@ P(complete) = P(L | audio), the posterior mass on ">= m phones missing" and the 
 Margins log P(complete) - max_{k<L} log P(prefix k) are reported raw, per frame and per phone. The verdict is
 ABSTAINED (with the reason) when the reference is empty, a phone has no recogniser token, the audio is shorter than
 the minimal CTC path, or the best prefix explains the audio poorly (``fit`` below ``fit_floor``: a wrong reference
-or unreadable audio, where "truncated" would be a false claim).
+or unreadable audio, where "truncated" would be a false claim), or when the best prefix is spread so thinly over
+the speech frames (``prefix_rate`` below ``min_rate`` tokens per frame) that it explains the audio only by stretching
+a few phones (the signature of a wrong reference whose first words happen to fit).
 
 ``fit`` is a GOP-like per-frame score: (max_k log P(prefix k) - sum_t max_v log p(v | t)) / T, i.e. how far the best
 constrained explanation falls below the unconstrained best path, per frame (0 = the reference explains every frame
@@ -33,7 +35,7 @@ from .phonetics import segment
 
 NAME, VERSION = "ctc_tail", "0"
 NEG = -np.inf
-DEFAULTS = {"min_missing": 2, "p_flag": 0.5, "fit_floor": None, "rules": ["exact", "equiv", "unlength", "split"],
+DEFAULTS = {"min_missing": 2, "p_flag": 0.5, "fit_floor": None, "min_rate": None, "rules": ["exact", "equiv", "unlength", "split"],
             "equiv": {}}
 COMPLETE, MISSING = "complete", "missing"
 
@@ -164,13 +166,17 @@ def map_phones(phones: list, inventory: dict, cfg: dict | None = None) -> dict:
     """Map canonical phones to recogniser token ids through explicit, recorded rules (pure).
 
     ``inventory``: token -> id. Rules, tried in the order of ``cfg["rules"]``:
-    ``exact`` (the phone is a token); ``equiv`` (an explicit table ``cfg["equiv"]`` phone -> token or token list);
+    ``exact`` (the phone is a token); ``equiv`` (an explicit table ``cfg["equiv"]`` phone -> token or token list; an empty list is a declared drop,
+    counted as ``equiv_drop``);
     ``unlength`` (``ː`` removed: a long phone emitted once, never as two tokens, which CTC would need a blank to
     separate); ``split`` (the longest-match decomposition into tokens, e.g. a diphthong the inventory lacks);
     ``strip_marks`` (combining diacritics removed: merges contrasts, off by default).
-    Returns ``{"ids", "owner", "rules": {rule: n}, "unmapped": [phone, ...]}``; ``owner[i]`` = index of the phone that
+    Phones and tokens are compared in NFC. Returns ``{"ids", "owner", "rules": {rule: n}, "unmapped": [phone, ...]}``; ``owner[i]`` = index of the phone that
     token i came from. Any unmapped phone must make the caller ABSTAIN: a phone is never dropped silently."""
     c = {**DEFAULTS, **(cfg or {})}
+    # tokens are compared in NFC on both sides: an inventory may spell a nasal vowel as base + combining tilde while
+    # the canonical phones use the precomposed letter (the same phone, a different byte string)
+    inventory = {unicodedata.normalize("NFC", k): v for k, v in inventory.items()}
     ids, owner, used, unmapped = [], [], {}, []
 
     def split(p):
@@ -186,6 +192,7 @@ def map_phones(phones: list, inventory: dict, cfg: dict | None = None) -> dict:
         return res
 
     for j, p in enumerate(phones):
+        p = unicodedata.normalize("NFC", p)
         got, rule = None, None
         for r in c["rules"]:
             if r == "exact" and p in inventory:
@@ -193,6 +200,11 @@ def map_phones(phones: list, inventory: dict, cfg: dict | None = None) -> dict:
             elif r == "equiv" and p in c["equiv"]:
                 v = c["equiv"][p]
                 v = [v] if isinstance(v, str) else list(v)
+                if not v:                       # a DECLARED drop (e.g. a modifier letter segmented on its own)
+                    used["equiv_drop"] = used.get("equiv_drop", 0) + 1
+                    rule = "dropped"
+                    break
+                v = [unicodedata.normalize("NFC", x) for x in v]
                 got = [inventory[x] for x in v] if all(x in inventory for x in v) else None
             elif r == "unlength" and "ː" in p and p.replace("ː", "") in inventory:
                 got = [inventory[p.replace("ː", "")]]
@@ -205,6 +217,8 @@ def map_phones(phones: list, inventory: dict, cfg: dict | None = None) -> dict:
                 rule = r
                 break
             got = None
+        if rule == "dropped":
+            continue
         if not got:
             unmapped.append(p)
             continue
@@ -261,9 +275,18 @@ def verify(logp, targets, blank: int, cfg: dict | None = None, n_phones: int | N
         "fit_full": (float(pre[L]) - free) / T if np.isfinite(pre[L]) else None,
         "tail_fit": tail_fit,
     })
+    nb = np.flatnonzero(lp.argmax(axis=1) != blank)
+    speech = int(nb[-1] - nb[0] + 1) if len(nb) else 0
+    out["speech_frames"] = speech
+    out["prefix_rate"] = k_hat / speech if speech else 0.0
     if c["fit_floor"] is not None and out["fit"] < c["fit_floor"]:
         out.update(status=ABSTAINED, reason=f"reference does not explain the audio (fit {out['fit']:.3f} < floor "
                                             f"{c['fit_floor']}): a wrong reference or unreadable audio")
+        return out
+    if c["min_rate"] is not None and out["prefix_rate"] < c["min_rate"]:
+        out.update(status=ABSTAINED, reason=f"the best prefix explains the audio only by stretching ({k_hat} tokens "
+                                            f"over {speech} speech frames < {c['min_rate']} per frame): a wrong "
+                                            f"reference, not a truncation")
         return out
     out["verdict"] = MISSING if out["p_missing_ge_m"] >= c["p_flag"] else COMPLETE
     return out

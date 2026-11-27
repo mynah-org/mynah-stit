@@ -178,3 +178,26 @@ def test_observations_are_valid_and_abstentions_carry_the_reason():
     assert all(not validate(o) for o in ok + ab)
     assert {o["status"] for o in ab} == {ABSTAINED} and all(o["reason"] for o in ab)
     assert ct.evaluator({"p_flag": 0.6})["config_sha256"] != ev["config_sha256"]
+
+
+def test_mapping_is_unicode_normalisation_insensitive():
+    inv = {"<pad>": 0, "a\u0303": 1}                          # base + combining tilde, as some inventories spell it
+    m = ct.map_phones(["\u00e3"], inv)                         # the precomposed letter
+    assert m["ids"] == [1] and m["rules"] == {"exact": 1}
+
+
+def test_a_declared_drop_is_counted_not_silent():
+    inv = {"<pad>": 0, "k": 1}
+    m = ct.map_phones(["ᵑ", "k"], inv, {"equiv": {"ᵑ": []}})
+    assert m["ids"] == [1] and m["rules"] == {"equiv_drop": 1, "exact": 1} and m["unmapped"] == []
+    assert ct.map_phones(["ᵑ", "k"], inv)["unmapped"] == ["ᵑ"]
+
+
+def test_a_thinly_stretched_prefix_abstains_on_the_rate_floor():
+    said = [1, 2, 3, 4, 1, 2, 3, 4]
+    lp = _peaky(said)
+    wrong = [1, 4, 4, 2, 3, 1, 3, 2, 4, 1, 2]
+    r = ct.verify(lp, wrong, BLANK)
+    assert r["prefix_rate"] < ct.verify(lp, said, BLANK)["prefix_rate"]
+    a = ct.verify(lp, wrong, BLANK, {"min_rate": r["prefix_rate"] + 1e-6})
+    assert a["status"] == ABSTAINED and "stretching" in a["reason"]
