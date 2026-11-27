@@ -1,0 +1,145 @@
+"""Gross-content failures, unconditional / conditional CER rows, skew-aware intervals and the decision rule."""
+import pytest
+
+from stit import gross, paired, robust
+
+
+def _row(item, lang="it", unit=None, cer=0.0, audio="ok", evaluator="measured", **kw):
+    return {"item": item, "lang": lang, "unit": unit or item, "cer": cer, "wer": cer, "audio": audio,
+            "evaluator": evaluator, **kw}
+
+
+def test_definition_is_frozen_by_hash():
+    assert gross.definition_sha256() == gross.DEFINITION_SHA256          # a change needs a new version
+    assert gross.DEFINITION["version"] == 1 and gross.DEFINITION["threshold"] == 0.5
+    assert gross.DEFINITION["frozen_at"].startswith("2026-11-27")
+
+
+def test_states_and_unconditional_values():
+    assert gross.state(_row("a", cer=0.49)) == "ok" and gross.state(_row("a", cer=0.5)) == "gross"
+    assert gross.state(_row("a", audio="missing")) == "missing"
+    assert gross.state(_row("a", audio="failed")) == "failed"
+    assert gross.state(_row("a", cer=None, evaluator="abstained")) == "abstained"
+    assert gross.scored_value(_row("a", audio="missing")) == 1.0                     # stays in the denominator
+    assert gross.scored_value(_row("a", cer=None, evaluator="abstained")) is None    # not a model result
+    assert gross.scored_value(_row("a", cer=2.5), cap=1.0) == 1.0
+
+
+def test_report_keeps_gross_failures_in_the_primary_mean_and_separates_every_rate():
+    rows = [_row(f"i{k}", cer=0.1) for k in range(6)] + [_row("g", cer=0.9), _row("m", audio="missing"),
+                                                          _row("f", audio="failed"),
+                                                          _row("x", cer=None, evaluator="abstained"),
+                                                          _row("e", cer=None, evaluator="error")]
+    r = gross.report(rows, subgroup=None)[0]
+    assert r["attempted"] == 11 and r["counts"]["gross"] == 1
+    assert r["cer"] == round((0.6 + 0.9 + 1 + 1) / 9, 4)                 # 9 attempted items with a model result
+    assert r["conditional"]["role"] == "DESCRIPTIVE" and r["conditional"]["cer"] == 0.1
+    assert r["gross_rate"] == round(1 / 7, 4) and r["missing_audio_rate"] == round(1 / 11, 4)
+    assert r["generation_failure_rate"] == round(1 / 11, 4)
+    assert r["evaluator_abstain_rate"] == round(1 / 9, 4) and r["evaluator_error_rate"] == round(1 / 9, 4)
+
+
+def test_language_and_subgroup_rows_are_always_present_next_to_the_pooled_row():
+    rows = [_row(f"{lg}{k}", lang=lg, cer=0.1, subgroup=v) for lg in ("it", "sw") for k in range(4)
+            for v in ("native", "clone")]
+    rep = gross.report(rows)
+    groups = [r["group"] for r in rep]
+    assert groups == ["it", "it|clone", "it|native", "sw", "sw|clone", "sw|native", "pooled"]
+    assert rep[-1]["role"].startswith("pooled")
+
+
+def test_tail_and_partial_content_rates_count_unknowns():
+    rows = [_row("a", tail_defect=True), _row("b", tail_defect=False), _row("c", tail_defect=None)]
+    t = gross.report(rows, subgroup=None)[0]["tail_defect"]
+    assert t == {"rate": 0.5, "n": 2, "unknown": 1}
+
+
+def _pair(n, cand_cer, base_cer=0.05, per=2, lang="it"):
+    c, b = [], []
+    for u in range(n):
+        for s in range(per):
+            k = f"{lang}{u}s{s}"
+            c.append(_row(k, lang, f"{lang}{u}", cand_cer(u, s)))
+            b.append(_row(k, lang, f"{lang}{u}", base_cer))
+    return c, b
+
+
+def test_twelve_sentences_never_confirm_even_a_clear_fail_but_investigate():
+    c, b = _pair(12, lambda u, s: 0.5 if u < 6 else 0.05)
+    r = gross.language_status(gross.compare(c, b), min_units=20)
+    assert r["verdict"] == "INVESTIGATE" and "12 sentences < 20" in r["reason"]
+    c, b = _pair(24, lambda u, s: 0.5 if u < 12 else 0.05)
+    assert gross.language_status(gross.compare(c, b))["verdict"] == "FAIL"
+    assert gross.language_status(gross.compare(c, b), calibrated=False)["verdict"] == "INVESTIGATE"
+
+
+def test_pass_needs_twenty_sentences_calibration_and_power():
+    c, b = _pair(24, lambda u, s: 0.05 + (0.004 if u % 2 else -0.004))
+    cmp_ = gross.compare(c, b)
+    assert gross.language_status(cmp_)["verdict"] == "PASS"
+    assert gross.language_status(cmp_, calibrated=False)["verdict"] == "INCONCLUSIVE"
+    assert gross.language_status(cmp_, max_mde=1e-6)["verdict"] == "INCONCLUSIVE"
+    c, b = _pair(12, lambda u, s: 0.05)
+    assert gross.language_status(gross.compare(c, b))["verdict"] == "INCONCLUSIVE"
+
+
+def test_sparse_gross_failures_fail_on_the_gross_row():
+    c, b = _pair(24, lambda u, s: 0.9 if u < 8 else 0.05)
+    cmp_ = gross.compare(c, b, margin=0.5)                     # the mean row alone would not FAIL at this margin
+    assert cmp_["gross"]["verdict"] == "FAIL" and cmp_["mean"]["verdict"] != "FAIL"
+    assert gross.language_status(cmp_)["verdict"] == "FAIL"
+    assert cmp_["gross"]["rate_candidate"] == round(16 / 48, 4) and cmp_["gross"]["rate_baseline"] == 0.0
+
+
+def test_a_localised_fail_blocks_a_pooled_pass_and_warnings_investigate():
+    per, allc, allb = {}, [], []
+    for lg in ("en", "it", "sw"):
+        bad = lg == "sw"
+        c, b = _pair(24, (lambda u, s: 0.5 if u < 12 else 0.05) if bad else
+                     (lambda u, s: 0.05 + (0.004 if u % 2 else -0.004)), lang=lg)
+        per[lg] = gross.compare(c, b)
+        allc += c
+        allb += b
+    good = {lg: per[lg] for lg in ("en", "it")}
+    pooled_good = gross.compare([r for r in allc if r["lang"] != "sw"], [r for r in allb if r["lang"] != "sw"],
+                                margin=0.01)
+    assert gross.decide(good, pooled_good)["verdict"] == "PASS"
+    d = gross.decide(per, pooled_good)                       # even with a pooled PASS
+    assert d["verdict"] == "FAIL" and d["languages"]["sw"]["verdict"] == "FAIL" and set(d["languages"]) == set(per)
+    d = gross.decide(per, pooled_good, calibrated={"sw": False})
+    assert d["verdict"] == "INVESTIGATE"
+
+
+def test_unequal_abstention_keeps_a_pass_from_hiding_failures():
+    c, b = _pair(24, lambda u, s: 0.05 + (0.004 if u % 2 else -0.004))
+    for r in c[:6]:
+        r.update(cer=None, evaluator="abstained")
+    assert gross.compare(c, b)["mean"]["verdict"] == "INCONCLUSIVE"
+
+
+def test_power_helpers():
+    assert gross.sign_test_min_discordant(0.05) == 6
+    assert gross.mde80(0.1, 24) == pytest.approx((paired.t_quantile(0.975, 23) + 0.8416) * 0.1 / 24 ** 0.5, abs=1e-4)
+    assert gross.mde80(None, 24) is None
+
+
+def test_skew_aware_intervals_move_with_the_skew():
+    x = [0.0] * 10 + [0.01, 0.02, 0.03, 0.5, 0.9]
+    t = paired.t_interval(x)
+    h = robust.hall(x)
+    assert h[1] > t[1] and h[0] > t[0]                        # positive skew: shifted to the right
+    b = robust.bca(x)
+    assert b[0] <= sum(x) / len(x) <= b[1]
+    assert robust.t_floor(x, 1.0)[1] > t[1] and robust.t_floor(x, 0.0) == t
+    tm, lo, hi = robust.trimmed(x)
+    assert lo <= tm <= hi and tm < sum(x) / len(x)            # a different estimand
+    assert robust.sign_flip_p([0.1] * 12, 0.0) == pytest.approx(1 / 4096)
+    with pytest.raises(ValueError):
+        robust.interval(x, "t_floor")
+
+
+def test_paired_core_accepts_the_robust_methods():
+    pairs = [(f"u{i}", 0.05 + (0.01 if i % 2 else 0), 0.05) for i in range(30)]
+    for m in ("hall", "bca", "boot_t"):
+        assert paired.compare(pairs, "numeric", margin=0.03, interval=m)["verdict"] == "PASS"
+    assert paired.compare(pairs, "numeric", margin=0.03, interval="t_floor", sd_floor=0.2)["verdict"] == "INCONCLUSIVE"

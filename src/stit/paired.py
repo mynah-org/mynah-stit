@@ -6,8 +6,9 @@ x voice, so the seeds of one text and voice are one observation). Two kinds of p
 - ``numeric``: a value where higher is worse (``higher_is_worse=False`` flips it), None = unknown.
 Per unit the candidate - baseline difference is averaged over the unit's items. Outputs:
 - the exact two-sided sign test over units that changed (``recurrence.mcnemar_exact`` is the same binomial test);
-- a 95 % t interval of the mean per-unit difference over units (default; the percentile bootstrap, optional,
-  over-rejects with few units);
+- a 95 % t interval of the mean per-unit difference over units (default; the percentile bootstrap ``boot``,
+  optional, over-rejects with few units; ``hall`` / ``bca`` / ``boot_t`` / ``t_floor`` are the skew-aware
+  candidates of ``stit.robust``, ``t_floor`` with a per-unit ``sd_floor``);
 - for binary values with no unit changing at all, the exact zero-count bound (rule of three: 3 / n items) instead of a
   degenerate [0, 0] interval.
 Verdict against a declared non-inferiority ``margin`` (the largest acceptable worsening):
@@ -86,7 +87,7 @@ def t_interval(values: list, conf: float = 0.95) -> tuple:
 
 def compare(pairs: list, kind: str = "binary", margin: float | None = None, alpha: float = 0.05,
             min_units: int = 10, min_items: int = 20, higher_is_worse: bool = True, boot: int = 2000,
-            interval: str = "t", unknown_bound: float | None = 1.0) -> dict:
+            interval: str = "t", unknown_bound: float | None = 1.0, sd_floor: float | None = None) -> dict:
     """The paired verdict and its evidence (pure). See the module docstring."""
     per_unit, used, unknown = unit_differences(pairs, higher_is_worse)
     unk_c = sum(1 for _, c, b in pairs if c is None and b is not None)
@@ -106,7 +107,13 @@ def compare(pairs: list, kind: str = "binary", margin: float | None = None, alph
         lo, hi = 0.0, round(3 / used, 6)                        # rule of three: no failure difference observed
         out["bound"] = "rule of three (no unit changed)"
     else:
-        lo, hi = t_interval(vals) if interval == "t" else bootstrap_mean(vals, boot)
+        if interval == "t":
+            lo, hi = t_interval(vals)
+        elif interval == "boot":
+            lo, hi = bootstrap_mean(vals, boot)
+        else:                                                   # skew-aware candidates (stit.robust)
+            from .robust import interval as robust_interval
+            lo, hi = robust_interval(vals, interval, sd_floor=sd_floor, n_boot=boot)
         if lo is None:
             out.update(verdict=INCONCLUSIVE, reason="fewer than 2 units: no interval")
             return out
