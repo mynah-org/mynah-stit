@@ -59,8 +59,8 @@ every negative control was built by perturbing a copy. Only JSON summaries left 
 | `partitions` | fit / calibration / final of the head refit (African 364 / 336 / 168, European 196 / 224 / 168) on text and clip: PASS, 0 shared | one fit item copied into final: FAIL on text and clip. A calibration sentence re-cased, re-punctuated and given a new clip path: FAIL on text. Default fields (the sets record no voice prompt): WARNING `partition.field_missing` |
 | determinism | `eos-positives` and `partitions` reports byte-identical across two runs | |
 
-Not run on real data: `eos-margin` (the archived evaluations keep peak logits, not per-step logit sequences; NOT
-VERIFIED on real inputs). The source tools' own outputs disagreed on one item's cap flag in two of the eight runs;
+`eos-margin` was run on real per-step logits afterwards: see "`eos-margin` on real free-running logs" below (an
+accounting check; the speech ends there are single estimates). The source tools' own outputs disagreed on one item's cap flag in two of the eight runs;
 the comparison above used one tool's files for every run.
 
 `tests/test_pocket.py::test_cut_matches_the_upstream_rule_and_rng_sequence` compares the prompt-cut
@@ -190,6 +190,28 @@ memory in "Resource measurements"):
 - With the orthographic English base tokenizer, 71 IPA characters have no piece of their own (HOLD in all 21
   languages). That is the expected result for a tokenizer that was never meant for IPA.
 
+## `eos-margin` on real free-running logs (MEASURED 2026-11-27, accounting check)
+
+**Inputs.**
+- The source project's per-step stop logits (the CFG-combined logit the decoder thresholds), as written by its
+  evaluation tool.
+- 168 attempted African clone items of an independent final set (seed 5), for two checkpoints of one lineage:
+  - the regressed parent;
+  - the same weights with the refitted EOS head (case study 1).
+- The speech ends are the project's **single energy estimates**, passed as `speech_end`. That breaks the input
+  contract (a verified end needs two agreeing estimates), so this run checks stit's accounting against the project's
+  own counts, not the ends.
+
+| checkpoint | project: capped / stops before the end | stit: attempted / capped / premature | stit: end margin < 0 | verdict |
+|---|---|---|---|---|
+| regressed parent | 33 / 0 | 168 / 33 / 0 | 68 items | WARNING (`eos.end_margin_below_threshold_lang`, per language) |
+| refitted head | 0 / 0 | 168 / 0 / 0 | 0 | PASS |
+
+- Capped and attempted counts are identical to the project's.
+- The regressed checkpoint is the positive control: low margins at the estimated end, concentrated in the long
+  buckets (10–15 s: 27 of 53 items below 0).
+- The refitted head is the negative control: every item crossed within the window, 0 below 0.
+
 ## Resource measurements (MEASURED 2026-11-27)
 
 Reproducible measurements of one setup, not performance guarantees: time depends on storage, page cache, CPU and
@@ -226,6 +248,8 @@ manifest shape, memory mostly on manifest size and word alignments.
   this table.
 
 ## Not verified
+
+- `eos-margin` with verified speech ends on real data (the run above used single energy estimates).
 
 - The energy estimates against listening or a VAD.
 - The thresholds' predictive value. The data marks vulnerable languages; one published checkpoint trained on 41 %

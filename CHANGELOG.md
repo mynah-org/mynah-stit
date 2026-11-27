@@ -11,6 +11,8 @@ All notable changes to this project are documented here. The format follows
 - docs/validation.md "Resource measurements": time and peak memory of profile, lock / verify and phonemes on a
   328,546-line manifest, with hardware, software versions, worker counts and cache conditions.
 - Case study 2: the teacher-forced EOS logits of the matched A/B (length-graded effect of the fix).
+- docs/validation.md: `eos-margin` on real per-step stop logits (a regressed checkpoint and its refitted head), with
+  the project's cap counts reproduced (an accounting check; the speech ends there are single estimates).
 
 - `stit gate --overlap`: every pair also reports the discordant counts `only_a` / `only_b` and an exact McNemar p
   (`p_mcnemar`), the test for "does one run fail less than the other on the same items"; `p_upper` stays the test
