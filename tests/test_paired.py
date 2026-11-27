@@ -48,3 +48,16 @@ def test_numeric_without_margin_never_fails_on_a_median_shift():
     pairs = [(f"u{i}", 1.0, 0.0) for i in range(30)] + [(f"v{i}", -3.0, 0.0) for i in range(10)]   # mean 0
     r = paired.compare(pairs, "numeric")
     assert r["units_worse"] > r["units_better"] and r["verdict"] == "INCONCLUSIVE"
+
+
+def test_unequal_abstention_cannot_hide_a_worsening_behind_a_pass():
+    base = [(f"u{i}", 0, 0) for i in range(200)]                                     # PASS at margin .02 alone
+    assert paired.compare(base, margin=0.02)["verdict"] == "PASS"
+    hidden = base + [(f"h{i}", None, 0) for i in range(10)]                          # candidate abstains on 10 more
+    r = paired.compare(hidden, margin=0.02)
+    assert r["items_unknown_candidate"] == 10 and r["items_unknown_baseline"] == 0
+    assert r["verdict"] == "INCONCLUSIVE" and "abstains" in r["reason"]
+    assert paired.compare(hidden, margin=0.02, unknown_bound=None)["verdict"] == "PASS"
+    even = hidden + [(f"b{i}", 0, None) for i in range(10)]                          # equal abstention: no excess
+    r = paired.compare(even, margin=0.02)
+    assert r["unknown_excess"] == 0 and r["verdict"] == "PASS"

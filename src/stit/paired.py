@@ -17,7 +17,11 @@ Verdict against a declared non-inferiority ``margin`` (the largest acceptable wo
 Without a margin, only the sign test on BINARY values can FAIL (worse with p < alpha); a numeric comparison needs a
 margin, because the sign test tests the median and a mean-zero change can still fail it; everything else is
 INCONCLUSIVE. Unknown items
-are reported with their causes by the caller; this module only excludes them and counts them.
+are reported with their causes by the caller; this module excludes them and counts them per side. Unequal abstention:
+excluding the candidate's extra unknown items can hide a worsening of up to (their share) x (the largest worsening one
+item can carry, ``unknown_bound``: 1 for binary values and for a CER capped at 1). A PASS therefore also needs
+upper bound + excess unknown share x ``unknown_bound`` <= margin; otherwise it is INCONCLUSIVE (``unknown_bound=None``
+turns the check off for values without a known bound).
 """
 from __future__ import annotations
 
@@ -82,15 +86,19 @@ def t_interval(values: list, conf: float = 0.95) -> tuple:
 
 def compare(pairs: list, kind: str = "binary", margin: float | None = None, alpha: float = 0.05,
             min_units: int = 10, min_items: int = 20, higher_is_worse: bool = True, boot: int = 2000,
-            interval: str = "t") -> dict:
+            interval: str = "t", unknown_bound: float | None = 1.0) -> dict:
     """The paired verdict and its evidence (pure). See the module docstring."""
     per_unit, used, unknown = unit_differences(pairs, higher_is_worse)
+    unk_c = sum(1 for _, c, b in pairs if c is None and b is not None)
+    unk_b = sum(1 for _, c, b in pairs if b is None and c is not None)
+    excess = max(0, unk_c - unk_b) / len(pairs) if pairs else 0.0
     vals = list(per_unit.values())
     worse, better = sum(v > 0 for v in vals), sum(v < 0 for v in vals)
     out = {"kind": kind, "units": len(vals), "items": used, "items_unknown": unknown, "units_worse": worse,
            "units_better": better, "mean_change": round(sum(vals) / len(vals), 6) if vals else None,
            "p_sign": float(f"{mcnemar_exact(worse, better):.3g}"), "margin": margin, "alpha": alpha,
-           "min_units": min_units, "min_items": min_items}
+           "min_units": min_units, "min_items": min_items, "items_unknown_candidate": unk_c,
+           "items_unknown_baseline": unk_b, "unknown_excess": round(excess, 6)}
     if not vals:
         out.update(verdict=NOT_MEASURED, reason="no item measured in both systems")
         return out
@@ -110,6 +118,9 @@ def compare(pairs: list, kind: str = "binary", margin: float | None = None, alph
     if margin is not None:
         if lo > margin:
             v, why = FAIL, f"the whole interval is above the margin {margin}"
+        elif hi <= margin and enough and unknown_bound is not None and hi + excess * unknown_bound > margin:
+            v, why = INCONCLUSIVE, f"the candidate abstains on {excess:.1%} more items than the baseline, " \
+                                   f"which could hide a worsening beyond the margin {margin}"
         elif hi <= margin and enough:
             v, why = PASS, f"the whole interval is under the margin {margin}"
         elif hi <= margin:
