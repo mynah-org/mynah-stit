@@ -278,6 +278,8 @@ def build_parser() -> argparse.ArgumentParser:
               "from ASR rows {item, system, lang, condition, ref, hyp, failed?}")
     ob.add_argument("rows", help="JSONL or JSON list of ASR rows")
     ob.add_argument("--obs-out", required=True, help="observations JSONL (stit.observation/1) to write")
+    ob.add_argument("--asr", required=True, help="the recogniser that wrote the transcripts: NAME@VERSION[#WEIGHTS_SHA]"
+                    "[+NORMALISER@VERSION] (part of the evaluator identity)")
     _output(ob)
 
     st = _sub(sub, "selftest-text", "RESEARCH: fault-inject a text check on clean transcripts and write its "
@@ -289,6 +291,8 @@ def build_parser() -> argparse.ArgumentParser:
     st.add_argument("--max-fp", type=float, default=0.02)
     st.add_argument("--min-rate", type=float, default=0.8)
     st.add_argument("--data", default="", help="what the clean rows are (recorded in the cell)")
+    st.add_argument("--asr", required=True, help="the recogniser of the clean transcripts (format of observe-text)")
+    st.add_argument("--pooled", action="store_true", help="also write a pooled cell (marked with its languages)")
     st.add_argument("--registry-out", required=True, help="calibration registry (stit.calibration/1) to write")
     _output(st)
 
@@ -563,14 +567,13 @@ def _research(a) -> int:
     from . import observation, selftest
     from . import suite as S
     from .calibration import load as load_reg
-    from .calibration import registry
     KIND_TEXT.setdefault("suite", S.text_lines)
     KIND_TEXT.setdefault("observe", lambda rep, T: [f"{k}: {v}" for k, v in sorted(rep["counts"].items())])
     KIND_TEXT.setdefault("selftest", lambda rep, T: [json.dumps(rep["result"], sort_keys=True),
                                                      f"cell status: {rep['cell']['status']}"])
     if a.cmd == "observe-text":
         from .content import observe
-        obs = observe(_rows(a.rows))
+        obs = observe(_rows(a.rows), upstream=_upstream(a.asr))
         observation.dump(obs, a.obs_out)
         c = collections.Counter(f"{o['system']}|{o['measure']}|{o['status']}" for o in obs)
         rep = {"tool": "stit", "kind": "observe", "counts": dict(c), "observations": len(obs),
@@ -578,19 +581,33 @@ def _research(a) -> int:
         return _emit(rep, a)
     if a.cmd == "selftest-text":
         rows = _rows(a.rows)
-        res = selftest.run(rows, a.measure, _floats(a.strengths))
-        cell = selftest.to_cell(res, a.operating, a.max_fp, a.min_rate, data=a.data, source=f"stit selftest-text "
-                                f"{Path(a.rows).name}")
-        Path(a.registry_out).write_text(json.dumps(registry([cell]), indent=1, sort_keys=True, ensure_ascii=False)
-                                        + "\n", encoding="utf-8")
-        rep = {"tool": "stit", "kind": "selftest", "result": res, "cell": cell,
-               "verdict": PASS if cell["status"] == "validated" else WARNING}
+        reg = selftest.cells_by_lang(rows, a.measure, a.operating, a.max_fp, a.min_rate, _floats(a.strengths),
+                                     upstream=_upstream(a.asr), data=a.data, pooled=a.pooled,
+                                     source=f"stit selftest-text {Path(a.rows).name}")
+        Path(a.registry_out).write_text(json.dumps(reg, indent=1, sort_keys=True, ensure_ascii=False) + "\n",
+                                        encoding="utf-8")
+        st = {c["scope"]["lang"]: c["status"] for c in reg["cells"]}
+        nv = sum(v == "validated" for v in st.values())
+        rep = {"tool": "stit", "kind": "selftest", "result": st, "cell": {"status": f"{nv} of {len(st)} validated"},
+               "verdict": PASS if all(v == "validated" for v in st.values()) else WARNING}
         return _emit(rep, a)
     reg = load_reg(a.registry) if a.registry else None
     rep = S.evaluate(S.load(a.suite_file), observation.load(a.candidate),
                      observation.load(a.baseline) if a.baseline else None,
                      S.load_attempted(a.attempted) if a.attempted else None, reg, a.cand_system, a.base_system)
     return _emit(rep, a)
+
+
+def _upstream(spec: str) -> list:
+    """NAME@VERSION[#SHA][+NAME@VERSION...] -> [{name, version, weights_sha256}] (pure)."""
+    out = []
+    for part in spec.split("+"):
+        name, _, rest = part.partition("@")
+        ver, _, sha = rest.partition("#")
+        if not name or not ver:
+            raise ValueError(f"--asr {spec!r}: each part needs NAME@VERSION")
+        out.append({"name": name, "version": ver, "weights_sha256": sha or None})
+    return out
 
 
 def _floats(s: str) -> list:

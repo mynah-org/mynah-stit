@@ -69,14 +69,87 @@ def run(rows: list, measure: str, strengths: list, cfg: dict | None = None) -> d
     return out
 
 
+def other_end(hyp: str, strength: float, donor: str = "") -> str:
+    """Cut, then the end of ANOTHER sentence (a replaced end: the model or recogniser said something else) (pure)."""
+    w, d = hyp.split(), donor.split()
+    k = max(0, round(len(w) * (1 - strength)))
+    return " ".join(w[:k] + d[-(len(w) - k):]) if d and len(w) > k else hyp
+
+
+def loop_end(hyp: str, strength: float) -> str:
+    """Cut, then the words before the cut said again (a loop instead of the end) (pure)."""
+    w = hyp.split()
+    k = max(0, round(len(w) * (1 - strength)))
+    return " ".join(w[:k] + w[max(0, k - (len(w) - k)):k]) if len(w) > k else hyp
+
+
+def blind_spots(rows: list, strength: float = 0.3, cfg: dict | None = None) -> dict:
+    """Detection of the faults the tail check is NOT built for, on the same clean rows (pure): a replaced end and a
+    loop. Recorded in the cell so that a reader sees what a "missing tail: no" cannot rule out."""
+    out = {}
+    clean = [(r["ref"], r.get("hyp") or "") for r in rows]
+    for name, f in (("other_end", lambda h, i: other_end(h, strength, clean[(i + 1) % len(clean)][1])),
+                    ("loop_end", lambda h, i: loop_end(h, strength))):
+        hit = n = 0
+        for i, (ref, hyp) in enumerate(clean):
+            if _tail_missing(ref, hyp, cfg) is not False:
+                continue
+            bad = f(hyp, i)
+            if norm(bad) == norm(hyp):
+                continue
+            n += 1
+            hit += bool(_tail_missing(ref, bad, cfg))
+        out[name] = {"strength": strength, "planted": n, "detected": hit}
+    return out
+
+
 def to_cell(res: dict, strength, max_fp: float, min_rate: float, cfg: dict | None = None, lang="*",
-            condition=None, data: str = "", source: str = "", date: str = "") -> dict:
-    """A calibration cell from a self-test result at the declared operating point (pure)."""
+            condition=None, data: str = "", source: str = "", date: str = "", upstream: list | None = None,
+            pooled_langs: list | None = None, blind: dict | None = None) -> dict:
+    """A calibration cell at the declared operating point (pure). The tests pass on interval BOUNDS, not point
+    estimates: the clean false-positive rate's exact 95 % upper bound <= max_fp, the planted detection rate's lower
+    bound >= min_rate. With 12 clean items an observed 0 bounds the false-positive rate only below ~26 %, so small
+    per-language sets are rejected until more clean data exist: that is the honest state.
+    The sensitivity test is named ``sensitivity_text``: faults planted in the transcript test the check's logic and
+    are a CEILING for the pipeline (a recogniser on faulty audio can only hide a fault), never a floor."""
+    from .stats import clopper_pearson
     sens = res["sensitivity"].get(str(strength)) or {}
-    tests = {"clean_fp": {"n": res["n"] - res["abstained"], "rate": res["clean_fp"], "max": max_fp,
-                          "pass": res["clean_fp"] <= max_fp, "data": data},
-             "sensitivity": {"fault": res["fault"], "strength": strength, "n": sens.get("planted"),
-                             "rate": sens.get("rate"), "min": min_rate,
-                             "pass": sens.get("rate") is not None and sens["rate"] >= min_rate}}
-    return calibration.cell(content_evaluator(cfg), res["measure"], tests, lang=lang, condition=condition,
-                            source=source, date=date)
+    n_clean = res["n"] - res["abstained"]
+    k_fp = round(res["clean_fp"] * n_clean)
+    fp_ci = clopper_pearson(k_fp, n_clean)
+    k_hit = round((sens.get("rate") or 0) * (sens.get("planted") or 0))
+    s_ci = clopper_pearson(k_hit, sens.get("planted") or 0)
+    tests = {"clean_fp": {"n": n_clean, "rate": res["clean_fp"], "ci95": list(fp_ci), "max": max_fp,
+                          "pass": fp_ci[1] is not None and fp_ci[1] <= max_fp, "data": data},
+             "sensitivity_text": {"fault": res["fault"], "strength": strength, "n": sens.get("planted"),
+                                  "rate": sens.get("rate"), "ci95": list(s_ci), "min": min_rate, "level": "text",
+                                  "pass": s_ci[0] is not None and s_ci[0] >= min_rate}}
+    c = calibration.cell(content_evaluator(cfg, upstream), res["measure"], tests, lang=lang, condition=condition,
+                         source=source, date=date)
+    c["abstained_clean"] = res["abstained"]
+    if pooled_langs is not None:
+        c["pooled_langs"] = sorted(pooled_langs)
+    if blind:
+        c["blind_spots"] = blind
+    return c
+
+
+def cells_by_lang(rows: list, measure: str, strength, max_fp: float, min_rate: float, strengths=None,
+                  cfg: dict | None = None, upstream: list | None = None, data: str = "", source: str = "",
+                  date: str = "", pooled: bool = False) -> dict:
+    """One cell per language of the clean rows (the scope of a cell is the scope of its data), plus a pooled cell
+    only on request, marked with the languages it covers (pure)."""
+    strengths = list(strengths or [strength])
+    cells = []
+    langs = sorted({r.get("lang") or "?" for r in rows})
+    for lg in langs:
+        sub = [r for r in rows if (r.get("lang") or "?") == lg]
+        res = run(sub, measure, strengths, cfg)
+        cells.append(to_cell(res, strength, max_fp, min_rate, cfg, lang=lg, data=data, source=source, date=date,
+                             upstream=upstream))
+    if pooled:
+        res = run(rows, measure, strengths, cfg)
+        blind = blind_spots(rows, cfg=cfg) if measure == "tail_missing" else None
+        cells.append(to_cell(res, strength, max_fp, min_rate, cfg, lang="*", data=data, source=source, date=date,
+                             upstream=upstream, pooled_langs=langs, blind=blind))
+    return calibration.registry(cells)

@@ -42,15 +42,19 @@ def evaluator_id(ev: dict) -> str:
         s += f"+w:{ev['weights_sha256'][:12]}"
     if ev.get("config_sha256"):
         s += f"+c:{ev['config_sha256'][:12]}"
+    if ev.get("upstream"):                       # the recogniser / normaliser whose output this evaluator reads
+        s += f"+u:{config_sha256({'u': ev['upstream']})[:12]}"
     return s
 
 
 def make(item: str, system: str, evaluator: dict, measure: str, value=None, status: str = MEASURED,
-         reason: str = "", unit=None, lang=None, feature=None, condition=None) -> dict:
+         reason: str = "", unit=None, lang=None, feature=None, condition=None, cluster=None) -> dict:
     """One observation (pure)."""
     o = {"schema": SCHEMA, "item": str(item), "system": system, "evaluator": dict(evaluator), "measure": measure,
          "value": value, "unit": unit, "status": status, "reason": reason,
          "scope": {"lang": lang, "feature": feature, "condition": condition}}
+    if cluster is not None:
+        o["scope"]["unit"] = cluster
     problems = validate(o)
     if problems:
         raise ValueError("; ".join(problems))
@@ -74,6 +78,8 @@ def validate(o: dict) -> list:
     v = o.get("value")
     if st == MEASURED and (v is None or not isinstance(v, (bool, int, float))):
         p.append("a MEASURED observation needs a numeric or boolean value")
+    elif st == MEASURED and isinstance(v, float) and (v != v or v in (float("inf"), float("-inf"))):
+        p.append("a MEASURED value must be finite (NaN / inf is not a measurement)")
     if st in (ABSTAINED, ERROR) and not o.get("reason"):
         p.append(f"{st} needs a reason")
     if not isinstance(o.get("scope"), dict):

@@ -91,17 +91,26 @@ def tail_repeat(ref: str, hyp: str) -> bool:
     return False
 
 
-def evaluator(cfg: dict | None = None) -> dict:
+def evaluator(cfg: dict | None = None, upstream: list | None = None) -> dict:
+    """The identity of this evaluator: its thresholds AND the recogniser / normaliser that wrote the transcripts
+    (``upstream``), because every rate it produces is a property of that recogniser too."""
     c = {**DEFAULTS, **(cfg or {})}
-    return {"name": NAME, "version": VERSION, "weights_sha256": None, "config_sha256": config_sha256(c)}
+    ev = {"name": NAME, "version": VERSION, "weights_sha256": None, "config_sha256": config_sha256(c)}
+    if upstream:
+        ev["upstream"] = upstream
+    return ev
 
 
-def observe(rows: list, cfg: dict | None = None) -> list:
-    """stit.observation/1 records for every row and every measure (pure). Rows need item, system, ref, hyp."""
-    ev, out = evaluator(cfg), []
+def observe(rows: list, cfg: dict | None = None, upstream: list | None = None) -> list:
+    """stit.observation/1 records for every row and every measure (pure). Rows need item, system, ref, hyp.
+    ``upstream``: the recogniser (and normaliser) identity, required: without it a calibration of one recogniser
+    would silently apply to another."""
+    if not upstream:
+        raise ValueError("observe needs the recogniser identity (upstream): transcripts are its output")
+    ev, out = evaluator(cfg, upstream), []
     for x in rows:
         k = dict(item=x["item"], system=x["system"], evaluator=ev, lang=x.get("lang"),
-                 condition=x.get("condition"))
+                 condition=x.get("condition"), cluster=x.get("unit"))
         hyp = "" if x.get("failed") else (x.get("hyp") or "")
         t = tail(x["ref"], hyp, cfg)
         if t["verdict"] == "unreadable":

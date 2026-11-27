@@ -102,6 +102,33 @@ resolution (the items an evaluator abstains on or disagrees about), not the regr
 Links between a model regression and an upstream property (exposure, label noise, preprocessing) are hypotheses
 until an intervention verifies them; reports keep them in the hypothesis section.
 
+## Independent review and what changed (first increment)
+
+An independent review of the first implementation found five blockers, all demonstrated on the slice's own first
+application, and all fixed with a regression test each:
+- abstained and missing items counted as non-failures, and the paired comparison dropped them: an evaluator that
+  could not read 19 % of the outputs let the system PASS. Now `abstain_as` / `missing_as` default to "failed" (an
+  untranscribable or missing output is a failure of the system; "unknown" gives rate bounds), and the comparison
+  reports the full state table of every attempted item;
+- one pooled calibration cell validated every language, although several languages fail on their own: cells are
+  now per language, pass on exact interval bounds (0 false positives in 12 clean items bound the rate only below
+  ~26 %, so small sets stay rejected until more clean data exist), and a pooled cell covers only the languages it
+  was computed on; a pooled suite row needs a usable cell for every language in it;
+- the text-level sensitivity is the inverse of the detector, so it is a ceiling for the pipeline, not a floor: the
+  test is named `sensitivity_text`, and a suite that needs an audio-level test cannot be satisfied by it. Each
+  pooled cell also records the faults the check is blind to (a replaced end, a loop: detected 0 times);
+- the evaluator identity omitted the recogniser: `upstream` (recogniser, normaliser) is now part of the identity
+  and of the calibration key, observing requires it, and mixed or mismatched identities give NOT_MEASURED;
+- seeds of one text and voice were treated as independent: the comparison runs an exact sign test over units
+  (clusters), and per-language rows can be declared `descriptive` (reported, not deciding).
+Also: NaN / inf values are rejected, rate tests refuse non-boolean values, a registry's status is re-derived from
+its tests on load, and equally specific cells are an ambiguity, not a file-order accident.
+
+Open from the review: an audio-level self-test (cut real recordings, run the same recogniser), a numeric
+companion measure for replaced ends (error rate of the reference's last fifth), a prefix-based alignment that does
+not depend on tie-breaking, digit / number normalisation, held-out calibration items disjoint from the evaluated
+ones (checked with `stit partitions`), and reusing `stit.universe` for the attempted-item format.
+
 ## Not yet done
 
 - `wrong_label`, `unseen_speaker` and `unseen_word` tests; acoustic evaluators (a first one, for Czech ř, is the next

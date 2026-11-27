@@ -67,10 +67,78 @@ def _select(obs: list, t: dict, system: str | None) -> dict:
     return out
 
 
+def _state(o) -> str:
+    """bad | ok | abstained | error | missing of one item's observation (pure)."""
+    if o is None:
+        return "missing"
+    if o["status"] == ABSTAINED:
+        return "abstained"
+    if o["status"] == ERROR:
+        return "error"
+    return "bad" if o["value"] is True else "ok"
+
+
+def _failed(st: str, t: dict):
+    """True / False / None (unknown) for one item state under the test's policies (pure)."""
+    if st == "bad":
+        return True
+    if st == "ok":
+        return False
+    if st == "abstained":
+        return True if t.get("abstain_as", "failed") == "failed" else None
+    if st == "missing":
+        return True if t.get("missing_as", "failed") == "failed" else None
+    return None                                           # runner error: unknown
+
+
+def _identity(obs: dict) -> list:
+    return sorted({evaluator_id(o["evaluator"]) for o in obs.values()})
+
+
+def _compare(t: dict, items: list, co: dict, bo: dict, unit_of) -> dict:
+    """Paired comparison over the WHOLE group (pure): the state table of every attempted item and a sign test over
+    clusters (units: e.g. text x voice, so seeds of one unit are one observation of the effect)."""
+    table: dict = {}
+    per_unit: dict = {}
+    unknown = 0
+    for i in items:
+        sc, sb = _state(co.get(i)), _state(bo.get(i))
+        table[f"{sc}|{sb}"] = table.get(f"{sc}|{sb}", 0) + 1
+        fc, fb = _failed(sc, t), _failed(sb, t)
+        if fc is None or fb is None:
+            unknown += 1
+            continue
+        u = unit_of(i)
+        per_unit[u] = per_unit.get(u, 0) + int(fc) - int(fb)
+    up = sum(d > 0 for d in per_unit.values())
+    down = sum(d < 0 for d in per_unit.values())
+    n_items = len(items) - unknown
+    inc = sum(per_unit.values()) / n_items if n_items else None
+    p = mcnemar_exact(up, down)                        # exact sign test on the discordant units
+    out = {"table": dict(sorted(table.items())), "units": len(per_unit), "units_worse": up, "units_better": down,
+           "items_unknown": unknown, "increase": None if inc is None else round(inc, 4),
+           "p_sign_units": float(f"{p:.3g}")}
+    lim = t["compare"].get("max_increase", 0.0)
+    if not per_unit:
+        out["verdict"] = NOT_MEASURED
+    elif inc > lim and p < t["compare"].get("alpha", 0.05):
+        out["verdict"] = FAIL
+    elif inc > lim:
+        out["verdict"] = WARNING
+    else:
+        out["verdict"] = PASS
+    return out
+
+
 def run_test(t: dict, cand: list, base: list | None, attempted: dict | None, reg: dict | None,
              cand_system: str | None = None, base_system: str | None = None) -> list:
-    """Rows of one test (pure). ``attempted``: {item: {"lang", "condition"}}; None -> the candidate's observed items
-    (flagged in the row: the denominator then cannot see lost items)."""
+    """Rows of one test (pure). ``attempted``: {item: {"lang", "condition", "unit"?}}; None -> the candidate's
+    observed items (flagged: the denominator then cannot see lost items).
+
+    Policies: ``abstain_as`` / ``missing_as`` "failed" (default: an untranscribable or missing output counts as a
+    failure of the system) or "unknown" (the rate is then given as bounds). Runner errors are always unknown.
+    ``role``: "confirmatory" (default) rows decide the suite verdict; "descriptive" rows are reported only (a
+    per-language breakdown with ~50 items per cell has little power and many comparisons)."""
     by = t.get("by", "lang")
     co = _select(cand, t, cand_system)
     bo = _select(base, t, base_system) if base is not None else None
@@ -87,37 +155,57 @@ def run_test(t: dict, cand: list, base: list | None, attempted: dict | None, reg
         if t.get("condition") and scope.get("condition") != t["condition"]:
             continue
         groups.setdefault(_group(scope, by), []).append(item)
+    ids_c = _identity(co)
+    ids_b = _identity(bo) if bo is not None else None
+    nonbool = sorted(i for i, o in co.items() if o["status"] == MEASURED and not isinstance(o["value"], bool))
+
+    def unit_of(i):                                 # the statistical unit: attempted "unit", else the observation's
+        o = co.get(i) or (bo or {}).get(i)
+        return (uni.get(i) or {}).get("unit") or (o["scope"].get("unit") if o else None) or i
     rows = []
-    idents = sorted({evaluator_id(o["evaluator"]) for o in co.values()})
     for g in sorted(groups):
         items = groups[g]
         n = len(items)
-        meas = [i for i in items if i in co and co[i]["status"] == MEASURED]
-        abst = sum(1 for i in items if i in co and co[i]["status"] == ABSTAINED)
-        err = sum(1 for i in items if i in co and co[i]["status"] == ERROR)
-        miss = sum(1 for i in items if i not in co)
-        bad = sum(1 for i in meas if co[i]["value"] is True)
-        row = {"test": t["id"], "group": g, "attempted": n, "measured": len(meas), "abstained": abst, "error": err,
-               "missing": miss, "bad": bad, "evaluators": idents, "universe_given": universe_given}
-        if t.get("missing_as", "failed") == "failed":
-            row["rate"] = round((bad + miss) / n, 4) if n else None
-        else:
-            row["rate_bounds"] = [round(bad / n, 4), round((bad + miss) / n, 4)] if n else None
-        rate = row.get("rate", (row.get("rate_bounds") or [None, None])[1])
+        st = [_state(co.get(i)) for i in items]
+        cnt = {k: st.count(k) for k in ("bad", "ok", "abstained", "error", "missing")}
+        fails = [_failed(x, t) for x in st]
+        lo = sum(f is True for f in fails) / n if n else None
+        hi = sum(f is not False for f in fails) / n if n else None
+        row = {"test": t["id"], "group": g, "role": t.get("role", "confirmatory"), "attempted": n,
+               "measured": cnt["bad"] + cnt["ok"], **cnt, "abstain_as": t.get("abstain_as", "failed"),
+               "missing_as": t.get("missing_as", "failed"), "evaluators": ids_c, "universe_given": universe_given,
+               "rate": round(lo, 4) if lo == hi and n else None,
+               "rate_bounds": None if lo == hi or not n else [round(lo, 4), round(hi, 4)],
+               "failed_items": sorted(i for i, f in zip(items, fails) if f)[:50]}
+        rate = hi
+        langs_here = sorted({(uni.get(i) or {}).get("lang") for i in items}, key=str)
+        reasons = []
+        if nonbool:
+            reasons.append(f"non-boolean values for a rate test (e.g. {nonbool[0]})")
+        if len(ids_c) > 1:
+            reasons.append("candidate observations come from several evaluator identities: " + ", ".join(ids_c))
         ev = next(iter(co.values()))["evaluator"] if co else {"name": t.get("evaluator")}
-        lang = g if by == "lang" else None
         cond = g if by == "condition" else t.get("condition")
-        ok, c, why = lookup(reg, ev, t["measure"], t.get("needs", []), lang=lang, condition=cond)
-        row["calibration"] = why
-        if c is not None:
-            row["clean_fp"] = (c["tests"].get("clean_fp") or {}).get("rate")
-        if not ok:
-            row.update(verdict=NOT_MEASURED, reason=why)
-        elif len(meas) < t.get("min_n", 1):
-            row.update(verdict=NOT_MEASURED, reason=f"{len(meas)} measured items (< {t.get('min_n', 1)})")
-        elif n and (abst + err) / n > t.get("max_abstain", 0.2):
-            row.update(verdict=NOT_MEASURED, reason=f"{abst + err} of {n} items abstained or errored "
-                                                    f"(> {t.get('max_abstain', 0.2):.0%})")
+        cal_langs = [g] if by == "lang" else langs_here
+        whys, fps = [], []
+        for lg in cal_langs:                       # a pooled row needs a usable cell for EVERY language in it
+            ok, c, why = lookup(reg, ev, t["measure"], t.get("needs", []), lang=lg, condition=cond)
+            if not ok:
+                whys.append(f"{lg}: {why}")
+            elif c is not None and (c["tests"].get("clean_fp") or {}).get("rate") is not None:
+                fps.append(c["tests"]["clean_fp"]["rate"])
+        if whys:
+            reasons.append("not calibrated: " + "; ".join(whys[:6]) + (" ..." if len(whys) > 6 else ""))
+        row["calibration"] = "ok" if not whys else "missing for " + ", ".join(w.split(":")[0] for w in whys)
+        if fps:
+            row["clean_fp"] = max(fps)
+        if cnt["bad"] + cnt["ok"] < t.get("min_n", 1):
+            reasons.append(f"{cnt['bad'] + cnt['ok']} measured items (< {t.get('min_n', 1)})")
+        if t.get("abstain_as", "failed") == "unknown" and n and (cnt["abstained"] + cnt["error"]) / n > \
+                t.get("max_abstain", 0.2):
+            reasons.append(f"{cnt['abstained'] + cnt['error']} of {n} items abstained or errored")
+        if reasons:
+            row.update(verdict=NOT_MEASURED, reason="; ".join(reasons))
         else:
             v = PASS
             if t.get("max_rate") is not None and rate > t["max_rate"]:
@@ -126,30 +214,16 @@ def run_test(t: dict, cand: list, base: list | None, attempted: dict | None, reg
                 v = WARNING
             row["verdict"] = v
         if bo is not None and t.get("compare") and row["verdict"] != NOT_MEASURED:
-            pairs = [i for i in meas if i in bo and bo[i]["status"] == MEASURED]
-            oc = sum(1 for i in pairs if co[i]["value"] is True and bo[i]["value"] is not True)
-            ob = sum(1 for i in pairs if bo[i]["value"] is True and co[i]["value"] is not True)
-            both = sum(1 for i in pairs if co[i]["value"] is True and bo[i]["value"] is True)
-            p = mcnemar_exact(oc, ob)
-            inc = (oc - ob) / len(pairs) if pairs else None
-            cmp_ = {"paired": len(pairs), "cand_only": oc, "base_only": ob, "both": both,
-                    "increase": None if inc is None else round(inc, 4), "p_mcnemar": float(f"{p:.3g}"),
-                    "unpaired": len(meas) - len(pairs)}
-            lim = t["compare"].get("max_increase", 0.0)
-            if not pairs:
-                cmp_["verdict"] = NOT_MEASURED
-            elif inc > lim and p < t["compare"].get("alpha", 0.05):
-                cmp_["verdict"] = FAIL
-            elif inc > lim:
-                cmp_["verdict"] = WARNING
+            if ids_b != ids_c:
+                row["compare"] = {"verdict": NOT_MEASURED, "reason": f"baseline evaluator {ids_b} differs from "
+                                                                     f"the candidate's {ids_c}"}
             else:
-                cmp_["verdict"] = PASS
-            row["compare"] = cmp_
-            row["verdict"] = overall([{"level": row["verdict"]}, {"level": cmp_["verdict"]}])
+                row["compare"] = _compare(t, items, co, bo, unit_of)
+            row["verdict"] = overall([{"level": row["verdict"]}, {"level": row["compare"]["verdict"]}])
         rows.append(row)
     if not rows:
-        rows.append({"test": t["id"], "group": "-", "attempted": 0, "verdict": NOT_MEASURED,
-                     "reason": "no attempted item in scope"})
+        rows.append({"test": t["id"], "group": "-", "role": t.get("role", "confirmatory"), "attempted": 0,
+                     "verdict": NOT_MEASURED, "reason": "no attempted item in scope"})
     return rows
 
 
@@ -172,10 +246,12 @@ def evaluate(suite: dict, cand: list, base: list | None = None, attempted: dict 
                                 f"{sum(fps.values()):.3f} of clean items (budget {budget})",
                                 "raise thresholds, drop a redundant check, or accept a larger listening load",
                                 kind="statistical", value=round(sum(fps.values()), 4), threshold=budget))
-    verdict = overall([{"level": r["verdict"]} for r in rows] + findings)
+    verdict = overall([{"level": r["verdict"]} for r in rows if r.get("role", "confirmatory") == "confirmatory"]
+                      + findings)
     return {"tool": "stit", "version": __version__, "kind": "suite", "suite": suite.get("name"),
             "rows": rows, "findings": [f.to_dict() for f in findings], "verdict": verdict,
             "not_measured": sorted({f"{r['test']}|{r['group']}" for r in rows if r["verdict"] == NOT_MEASURED}),
+            "descriptive_rows_do_not_decide": True,
             "note": "NOT_MEASURED blocks like FAIL; ABSTAINED items are counted, never dropped"}
 
 
@@ -200,14 +276,17 @@ def render(rep: dict) -> str:
     """Human-readable summary of a suite report (pure)."""
     lines = [f"suite {rep.get('suite')}: {rep['verdict']}", ""]
     for r in rep["rows"]:
-        rate = r.get("rate", r.get("rate_bounds"))
-        s = (f"{r['verdict']:12s} {r['test']} [{r['group']}] attempted {r.get('attempted')} measured "
-             f"{r.get('measured')} abstained {r.get('abstained')} missing {r.get('missing')} bad {r.get('bad')} "
-             f"rate {rate}")
+        rate = r.get("rate") if r.get("rate") is not None else r.get("rate_bounds")
+        tag = "" if r.get("role", "confirmatory") == "confirmatory" else " (descriptive)"
+        s = (f"{r['verdict']:12s} {r['test']}{tag} [{r['group']}] attempted {r.get('attempted')} bad {r.get('bad')} "
+             f"abstained {r.get('abstained')} missing {r.get('missing')} error {r.get('error')} rate {rate}")
         if r.get("compare"):
             c = r["compare"]
-            s += (f" | vs baseline: cand-only {c['cand_only']} base-only {c['base_only']} of {c['paired']} pairs, "
-                  f"p {c['p_mcnemar']} ({c['verdict']})")
+            if "table" in c:
+                s += (f" | vs baseline: units worse {c['units_worse']} better {c['units_better']} of {c['units']}, "
+                      f"p {c['p_sign_units']} ({c['verdict']}); table {c['table']}")
+            else:
+                s += f" | vs baseline: {c['verdict']} ({c.get('reason')})"
         if r.get("reason"):
             s += f" | {r['reason']}"
         lines.append(s)
