@@ -239,18 +239,19 @@ class Extractor:
     itself (and names its resampler in ``input``)."""
 
     def __init__(self, name, version, kind, config, input, fn, numeric="cpu-fp32", code=None, weights_sha256=None,
-                 revision=None, licence=None, tolerance=0.0, min_seconds=0.05):
+                 revision=None, licence=None, tolerance=0.0, min_seconds=0.05, max_seconds=None):
         self.identity = extractor_identity(name, version, kind, config, input, numeric, code, weights_sha256,
                                            revision)
         self.config, self.fn, self.licence = config, fn, dict(licence or {})
         self.tolerance, self.min_seconds = float(tolerance), float(min_seconds)
+        self.max_seconds = None if max_seconds is None else float(max_seconds)
 
     @property
     def id(self) -> str:
         return extractor_id(self.identity)
 
 
-def input_problems(x: np.ndarray, sr: int, min_seconds: float = 0.05) -> tuple:
+def input_problems(x: np.ndarray, sr: int, min_seconds: float = 0.05, max_seconds: float | None = None) -> tuple:
     """(status | None, reason) of decoded audio before any extractor (pure). ERROR = the data cannot be trusted;
     ABSTAINED = readable but not measurable. A subset of the VERSA runner's input checks."""
     if not (1000 <= sr <= 384000):
@@ -259,6 +260,8 @@ def input_problems(x: np.ndarray, sr: int, min_seconds: float = 0.05) -> tuple:
         return "ERROR", "NaN or inf samples"
     if len(x) < min_seconds * sr:
         return "ABSTAINED", f"shorter than {min_seconds} s"
+    if max_seconds is not None and len(x) > max_seconds * sr:
+        return "ABSTAINED", f"longer than {max_seconds} s (the extractor's input limit)"
     if float(np.max(np.abs(x))) == 0.0:
         return "ABSTAINED", "digital silence"
     return None, ""
@@ -289,7 +292,7 @@ def extract(path: str, ex: Extractor, store: FeatureStore | None = None, runtime
     x, sr = load_first_channel(path)
     audio = {"sha256": sha, "pcm_sha256": pcm_sha256(x), "samplerate": sr, "frames": int(len(x)),
              "duration_s": round(len(x) / sr, 6)}
-    st, why = input_problems(x, sr, ex.min_seconds)
+    st, why = input_problems(x, sr, ex.min_seconds, ex.max_seconds)
     arrays, tracks = {}, {}
     if st is None:
         try:

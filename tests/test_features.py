@@ -102,6 +102,13 @@ def test_abstained_is_stored_error_is_not(tmp_path):
         store.write(rec, {})
 
 
+def test_input_over_the_extractor_limit_is_abstained_not_error(tmp_path):
+    ex = F.Extractor("dsp:t", "1", "dsp", {}, D.NATIVE, D.energy_tracks, max_seconds=0.5)
+    ex.config = D.ENERGY_CFG
+    rec, _ = F.extract(_wav(tmp_path, _tone(sec=1.0)), ex, F.FeatureStore(tmp_path / "s"))
+    assert rec["status"] == "ABSTAINED" and "longer than 0.5 s" in rec["reason"]
+
+
 def test_record_does_not_contain_labels(tmp_path):
     rec, _ = F.extract(_wav(tmp_path, _tone()), D.energy(), None)
     text = json.dumps(rec)
