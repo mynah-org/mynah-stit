@@ -1,4 +1,4 @@
-# VERSA runner (research prototype, optional)
+# VERSA and direct runners (research prototypes, optional)
 
 `versa_runner.py` scores a STIT items file with [VERSA](https://github.com/wavlab-speech/versa) and writes
 `stit.observation/0` lines (see `docs/research/evaluation-slice.md`, "External evaluators: runners"). It is an
@@ -29,10 +29,23 @@ standard library and calls VERSA's scorer as a subprocess in VERSA's own environ
   | too little active signal | energy span (frames within 35 dB of the loudest 20 ms frame, as `stit.faults.speech_span`) < 0.3 s | ABSTAINED |
   | sample rate below the models' band | < 16 kHz | ABSTAINED |
 
+  | low level | peak < -50 dBFS but >= -80 dBFS | ABSTAINED at original amplitude; see below |
+  | digital silence | peak < -80 dBFS | ABSTAINED |
+
   Only the first channel is judged, as VERSA uses only the first channel. The limits can be overridden with an
   `"input_checks"` object in the config; unknown keys are a usage error. An invalid item is never sent to VERSA:
   every measure of every metric that would read the file gets the verdict, with the reason (`invalid input: ...`).
   `summary.json` lists every invalid file with its facts (duration, peak, DC, clipped share, active span).
+- **Low-level speech is not silence.** The -50 dBFS silence threshold is unchanged. A clip below it but above
+  -80 dBFS (digital silence) gets a second, gain-normalised analysis: the gain to a -3 dBFS peak, the active span
+  and the level modulation (p90 - p10 of the 20 ms frame levels, gain invariant). It is called speech-like when
+  the modulation is at least 10 dB and the active span at least 0.3 s: a heuristic set between synthetic
+  stationary signals (white / pink / high-passed brown noise, mains hum, at most about 8 dB) and held-out read
+  speech (about 12 dB and more); it is not voice activity detection. The verdict at original amplitude stays
+  ABSTAINED and its reason says which case it is. With `"input_checks": {"low_level": "normalise"}`, a speech-like
+  low-level file is also scored on a gain-normalised float copy (in the work directory), under an evaluator of
+  its own, `versa:<metric>:gain_normalised` (its `input` and config sha256 record the normalisation), with the gain
+  in `detail.input_gain_db`. Both observations are kept; the default `"abstain"` keeps only the first.
 - **Nothing is dropped.** Every item gets one observation per measure of every configured metric:
   - an item without the input a metric needs (no `prompt_audio`, `ref_audio` or `ref_text`): ABSTAINED;
   - an audio path that does not exist, or contains whitespace (VERSA's scp format cannot carry it): ERROR before
@@ -54,8 +67,39 @@ standard library and calls VERSA's scorer as a subprocess in VERSA's own environ
   reference text as VERSA receives it). An item whose every metric of a pass is cached is not sent to VERSA; the
   observations are the same as a fresh run (tested). Only VERSA `success` and `abstained` results are cached, never
   failures. Paths do not count: a renamed file still hits, a rewritten file misses. One writer at a time.
+- **CPU workers.** `--workers N` passes `--num_workers N` to VERSA (a process pool; each worker loads its own copy
+  of the model). `--threads-per-worker T` sets OMP / MKL / OpenBLAS / NumExpr threads of the scorer (default: an
+  even share of the CPUs with several workers). `--max-workers` (default 8) bounds `--workers`. The memory guard
+  refuses to start (exit 4, nothing run) when MemAvailable is below `--min-available-gb` (default 2) plus
+  `--ram-per-worker-gb` per worker, or cannot be read while a requirement is set. A pooled invocation that fails
+  blames no item: its unscored items are retried with one worker, where crash isolation applies as usual.
 - **Several items files.** `--items a.jsonl b.jsonl ...` scores them together, one VERSA invocation per input role,
   so each model loads once for all of them (for example several checkpoints, as different `system` values).
+
+## Direct runner (`direct_runner.py`)
+
+`mcd_f0` and `speaker` without VERSA's scorer, for cost and alignment, with VERSA kept as the comparison backend.
+Same inputs, input checks, resource options and observation contract; evaluator names `stit-direct:mcd_f0` and
+`stit-direct:speaker`, so the two backends are never mixed.
+
+- **Same as VERSA 1.1.0:** soundfile loading (first channel, float64), the pair sample-rate alignment (the higher
+  rate resampled to the lower, scipy resample_poly), int16 scaling, the 255-tap 70 Hz low-cut FIR, Harvest F0,
+  CheapTrick, the SPTK mel-cepstrum, the normalised power with the -20 dB frame
+  selection, the MCD (all 40 coefficients, c0 included, as VERSA) and F0 formulas; RawNet3 loaded with VERSA's
+  `speaker_model_setup`, 16 kHz resampling, cosine. Parameters come from the same whitelist entries (`dtw: true`
+  is required).
+- **Different on purpose:** exact DTW (scipy `cdist` euclidean + `librosa.sequence.dtw`, steps (1,1), (0,1),
+  (1,0)) instead of fastdtw radius 1; no aperiodicity (D4C is computed by VERSA and never used by these measures);
+  the normalised power summed in one vectorised step and SPTK's frequency warping applied as one matrix product
+  over all frames (both the same as VERSA's per-frame code to rounding). A pair longer than `--max-dtw-cells`
+  frames x frames (default 5e7, about 24 bytes per cell) is ABSTAINED rather than risking memory.
+- **Feature store (`--features DIR`).** WORLD features (mcep, npow, F0) and speaker embeddings are stored per
+  (audio sha256, source and analysis sample rate, feature identity) as `.npz`, written atomically, so workers
+  share it and a reference (real recording, prompt) used by several checkpoints is analysed once. The identity
+  covers the analysis parameters, a code version and the numpy / scipy / pyworld / pysptk (torch / espnet for the
+  embedding) versions, plus the weights sha256 for the embedding. The pair-level parameters (power threshold) are
+  not part of it. Without `--features`, the store lives in the work directory (reuse within the run only).
+- Two phases: every distinct feature set is computed once (process pool), then the pairs are aligned and scored.
 
 ## Items
 
@@ -121,6 +165,10 @@ The provenance file is written when the weights are fetched:
   different-speaker baseline from real data before reading a threshold into it.
 - `vad` timestamps come from Silero at 0.1 s resolution.
 - `lid` covers the OWSM v4 inventory; the inventory list in the config limits which item languages are judged.
+  Luganda has two OWSM tokens: `<lug>` and `<lga>`. ISO 639-3 `lga` is Lungga (Solomon Islands), not Luganda, but
+  ESPnet's OWSM v3 data preparation maps the Common Voice locale `lg` to `lga`
+  (`egs2/owsm_v3/s2t1/local/cv-iso-693-3.txt`), and ESPnet's ML-SUPERB 2.0 recipes map `lga` back to `lug`. Both
+  count as Luganda here; no other language accepts `lga`.
 - UTMOS is trained on English synthetic-speech ratings; it is a proxy and never a gate.
 - Corpus-level VERSA metrics (FAD, KID) do not fit the per-item contract and are not supported here.
 - VERSA scores one utterance at a time: its `batch_size` only groups utterances between writes, so it does not
@@ -128,6 +176,7 @@ The provenance file is written when the weights are fetched:
   share it.
 - `mcd_f0` cost is dominated by WORLD analysis (Harvest F0) of BOTH signals, not by the DTW. VERSA's fastdtw
   (radius 1) is an approximation: an exact DTW over the same features gives a slightly lower MCD and can change
-  the F0 correlation noticeably on some pairs. Reference-side features are recomputed for every pair; the result
-  cache only helps when both audio files are unchanged.
+  the F0 correlation noticeably on some pairs. With VERSA, reference-side features are recomputed for every pair
+  and the result cache only helps when both audio files are unchanged; the direct runner's feature store covers
+  the reference side.
 - The input checks are energy and sample statistics, not voice activity: a clip of noise passes them.
