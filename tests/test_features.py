@@ -129,6 +129,27 @@ def test_canary_is_deterministic_and_detects_a_changed_extractor(tmp_path):
     assert F.canary_check(ex, tmp_path, host="other")["status"] == "stored"      # per host class
 
 
+def test_canary_relative_tolerance_is_scaled_per_array(tmp_path):
+    def act(x, sr, cfg):
+        a = np.array([1e-9, 1.0, -2.0], dtype=np.float32)
+        return {"h": (a * cfg["g"], F.track_info(a, 0.02, 0.01))}
+    inp = dict(D.NATIVE, samplerate=16000)
+    ref = F.Extractor("neural:t", "1", "neural", {"g": 1.0}, inp, act, weights_sha256="a" * 64, tolerance=1e-3)
+    assert F.canary_check(ref, tmp_path, host="h")["status"] == "stored"
+
+    def act2(x, sr, cfg):                              # tiny absolute drift on every element, huge on the 1e-9 one
+        a, info = act(x, sr, cfg)["h"]
+        return {"h": (a + np.float32(1e-4), info)}
+    near = F.Extractor("neural:t", "1", "neural", {"g": 1.0}, inp, act2, weights_sha256="a" * 64, tolerance=1e-3)
+    assert F.canary_check(near, tmp_path, host="h")["status"] == "match"
+
+    def act3(x, sr, cfg):
+        a, info = act(x, sr, cfg)["h"]
+        return {"h": (a * np.float32(1.01), info)}
+    far = F.Extractor("neural:t", "1", "neural", {"g": 1.0}, inp, act3, weights_sha256="a" * 64, tolerance=1e-3)
+    assert F.canary_check(far, tmp_path, host="h")["status"] == "STALE"
+
+
 def test_every_builtin_extractor_passes_its_canary(tmp_path):
     for ex in D.builtin():
         assert F.canary_check(ex, tmp_path)["status"] == "stored"

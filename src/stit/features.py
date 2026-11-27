@@ -349,7 +349,11 @@ def canary_check(ex: Extractor, root, host: str | None = None) -> dict:
             return {"status": "STALE", "extractor": ex.id, "host_class": host, "max_dev": None,
                     "reason": f"{k}: missing values moved"}
         diff = np.where(both_nan, 0.0, np.abs(a - b))
-        scale = np.maximum(np.abs(a), 1e-12) if ex.tolerance > 0 else 1.0
-        dev = max(dev, float(np.max(diff / scale)) if diff.size else 0.0)
+        if not diff.size:
+            continue
+        # tolerance 0: exact. Otherwise relative to the array's largest magnitude (an elementwise ratio would
+        # explode on near-zero activations).
+        scale = max(float(np.nanmax(np.abs(a))), 1e-12) if ex.tolerance > 0 else 1.0
+        dev = max(dev, float(np.max(diff)) / scale)
     return {"status": "match" if dev <= ex.tolerance else "STALE", "extractor": ex.id, "host_class": host,
             "max_dev": dev, "tolerance": ex.tolerance}
