@@ -1,0 +1,37 @@
+"""The shared paired-comparison core: units, intervals, rule of three, margins, minimum evidence."""
+from stit import paired
+
+
+def _pairs(n_units, per, worse_units=0, better_units=0):
+    out = []
+    for u in range(n_units):
+        c = 1 if u < worse_units else 0
+        b = 1 if worse_units <= u < worse_units + better_units else 0
+        out += [(f"u{u}", c, b)] * per
+    return out
+
+
+def test_no_change_needs_enough_items_and_a_margin():
+    r = paired.compare(_pairs(5, 1), margin=0.02)
+    assert r["verdict"] == "INCONCLUSIVE" and r["interval95"] == [0.0, 0.6]          # 3 / 5
+    r = paired.compare(_pairs(200, 1), margin=0.02)
+    assert r["verdict"] == "PASS" and r["interval95"][1] == 0.015
+    assert paired.compare(_pairs(200, 1))["verdict"] == "INCONCLUSIVE"               # no margin: cannot pass
+
+
+def test_clear_worsening_fails_and_balanced_change_is_inconclusive():
+    assert paired.compare(_pairs(60, 2, worse_units=20), margin=0.05)["verdict"] == "FAIL"
+    assert paired.compare(_pairs(60, 2, worse_units=12))["verdict"] == "FAIL"        # sign test, no margin
+    r = paired.compare(_pairs(60, 2, worse_units=5, better_units=5), margin=0.02)
+    assert r["verdict"] == "INCONCLUSIVE" and r["interval95"][0] < 0 < r["interval95"][1]
+
+
+def test_seeds_of_a_unit_are_one_observation_and_unknowns_are_counted():
+    r = paired.compare([("x1", 1, 0), ("x1", 1, 0), ("x2", None, 0)] + _pairs(30, 1), margin=0.5)
+    assert r["units"] == 31 and r["items"] == 32 and r["items_unknown"] == 1 and r["units_worse"] == 1
+
+
+def test_numeric_values_and_direction():
+    pairs = [(f"u{i}", 2.0, 1.0) for i in range(20)]                                 # candidate higher
+    assert paired.compare(pairs, "numeric", margin=0.5)["verdict"] == "FAIL"           # higher is worse
+    assert paired.compare(pairs, "numeric", margin=0.5, higher_is_worse=False)["verdict"] == "INCONCLUSIVE"

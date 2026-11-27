@@ -144,7 +144,7 @@ def test_clustered_units_are_one_observation():
     base = _obs("b", {k: False for k in att})
     worse = {k: k.startswith(("0/", "1/", "2/", "3/")) for k in att}        # 4 units, both seeds each
     c = _run(dict(TEST, max_rate=0.5, warn_rate=None), _obs("c", worse), base, att)["rows"][0]["compare"]
-    assert c["units_worse"] == 4 and c["p_sign_units"] == 0.125 and c["verdict"] == "WARNING"   # 8 items, 4 units
+    assert c["units_worse"] == 4 and c["p_sign_units"] == 0.125 and c["verdict"] == "INCONCLUSIVE"  # 8 items, 4 units
 
 
 def test_identity_mismatch_and_mixed_identities_are_not_measured():
@@ -242,3 +242,13 @@ def test_margin_with_no_discordant_units_needs_enough_items():
     big = {str(i): {"lang": "en"} for i in range(200)}
     r = _run(t, _obs("c", {k: False for k in big}), _obs("b", {k: False for k in big}), big)["rows"][0]
     assert r["compare"]["verdict"] == "PASS" and r["compare"]["interval95"][1] == 0.015   # 3 / 200
+
+
+def test_runner_errors_are_infrastructure_not_a_pass():
+    att = {str(i): {"lang": "en"} for i in range(20)}
+    obs = _obs("c", {str(i): False for i in range(18)})
+    obs += [observation.make(str(i), "c", EV, "tail_missing", status=observation.ERROR, reason="runner crashed",
+                             lang="en") for i in (18, 19)]
+    r = _run(dict(TEST, compare=None, max_rate=0.95), obs, att=att)["rows"][0]
+    assert r["verdict"] == "NOT_MEASURED" and "infrastructure" in r["reason"]
+    assert r["unknown_by_cause"] == {"abstained": 0, "error": 2, "missing": 0} and r["proven_failures"] == 0

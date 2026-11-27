@@ -17,9 +17,13 @@ error, missing. ``missing_as``: "failed" (default; no observation counts as a fa
 reported as bounds). Verdicts:
 - NOT_MEASURED: no usable calibration for the evaluator identity and scope, fewer than ``min_n`` measured items, or
   more than ``max_abstain`` of the attempted items abstained / errored (an evaluator that abstains is not a pass);
-- FAIL / WARNING / PASS: the candidate's rate against ``max_rate`` / ``warn_rate``; the paired comparison FAILs when
-  the increase over the baseline exceeds ``max_increase`` with an exact McNemar p < ``alpha`` on the discordant
-  pairs, and WARNs when it exceeds it without significance (too few discordant pairs to tell).
+- FAIL / WARNING / PASS: the candidate's rate against ``max_rate`` / ``warn_rate``;
+- the paired comparison uses ``stit.paired`` over units: PASS only under a declared ``compare.margin`` with the whole
+  interval below it and minimum evidence (``min_units`` / ``min_items``); FAIL when the interval is entirely above the
+  margin, or (without a margin) when the candidate is significantly worse; otherwise INCONCLUSIVE, which blocks like
+  NOT_MEASURED and is never described as a defect;
+- runner ERRORs above ``max_error`` (default 0) make the row NOT_MEASURED (infrastructure); rows keep proven failures,
+  unknowns by cause (abstained / error / missing) and the policy rate separately.
 Boolean measures only in this slice (value true = the failure the test is about).
 Suite-level: the sum of the clean false-positive rates of the calibrated checks is compared with ``fp_budget``
 (independent checks at 2 % each flag ~8 % of clean items together); over budget -> WARNING.
@@ -32,7 +36,6 @@ from pathlib import Path
 from . import __version__
 from .calibration import lookup
 from .observation import ABSTAINED, ERROR, MEASURED, evaluator_id
-from .recurrence import mcnemar_exact
 from .verdict import FAIL, NOT_MEASURED, PASS, WARNING, Finding, overall
 
 SCHEMA = "stit.suite/0"
@@ -97,66 +100,27 @@ def _identity(obs: dict) -> list:
 
 
 def _compare(t: dict, items: list, co: dict, bo: dict, unit_of) -> dict:
-    """Paired comparison over the WHOLE group (pure): the state table of every attempted item and a sign test over
-    clusters (units: e.g. text x voice, so seeds of one unit are one observation of the effect)."""
+    """Paired comparison over the WHOLE group (pure): the state table of every attempted item, then the shared paired
+    core (``stit.paired``: units, sign test, interval, rule of three, margin, minimum evidence)."""
+    from . import paired
     table: dict = {}
-    per_unit: dict = {}
-    unknown = 0
+    pairs = []
     for i in items:
         sc, sb = _state(co.get(i)), _state(bo.get(i))
         table[f"{sc}|{sb}"] = table.get(f"{sc}|{sb}", 0) + 1
         fc, fb = _failed(sc, t), _failed(sb, t)
-        if fc is None or fb is None:
-            unknown += 1
-            continue
-        u = unit_of(i)
-        per_unit[u] = per_unit.get(u, 0) + int(fc) - int(fb)
-    up = sum(d > 0 for d in per_unit.values())
-    down = sum(d < 0 for d in per_unit.values())
-    n_items = len(items) - unknown
-    inc = sum(per_unit.values()) / n_items if n_items else None
-    p = mcnemar_exact(up, down)                        # exact sign test on the discordant units
-    out = {"table": dict(sorted(table.items())), "units": len(per_unit), "units_worse": up, "units_better": down,
-           "items_unknown": unknown, "increase": None if inc is None else round(inc, 4),
-           "p_sign_units": float(f"{p:.3g}")}
-    lim = t["compare"].get("max_increase", 0.0)
-    margin = t["compare"].get("margin")
-    if not per_unit:
-        out["verdict"] = NOT_MEASURED
-    elif margin is not None and up + down == 0:
-        # no discordant unit: the bootstrap interval degenerates to [0, 0]; the exact 95 % upper bound of a zero count
-        # (rule of three, 3 / n) is the honest bound on the per-item increase
-        hi = round(3 / max(1, n_items), 4)
-        out.update(interval95=[0.0, hi], margin=margin, bound="rule of three (no discordant unit)")
-        out["verdict"] = PASS if hi <= margin else INCONCLUSIVE
-    elif margin is not None:
-        # non-inferiority on an interval: the per-item increase, bootstrapped over units (seeded); PASS only when the
-        # whole interval is under the declared margin, FAIL when it is entirely above, otherwise INCONCLUSIVE
-        # (insufficient evidence is never a pass)
-        lo, hi = _boot_increase(per_unit, n_items, t["compare"].get("boot", 2000))
-        out.update(interval95=[lo, hi], margin=margin)
-        out["verdict"] = PASS if hi <= margin else FAIL if lo > margin else INCONCLUSIVE
-    elif inc > lim and p < t["compare"].get("alpha", 0.05):
-        out["verdict"] = FAIL
-    elif inc > lim:
-        out["verdict"] = WARNING
-    elif up + down == 0 and t["compare"].get("min_discordant", 1) > 0:
-        out["verdict"] = INCONCLUSIVE                  # 0 vs 0 discordant units: no evidence either way
-    else:
-        out["verdict"] = PASS
-    return out
-
-
-def _boot_increase(per_unit: dict, n_items: int, n: int = 2000, seed: int = 7) -> tuple:
-    import random
-    d = list(per_unit.values())
-    per = n_items / max(1, len(d))                      # items per unit, to express the result per item
-    rng, vals = random.Random(seed), []
-    for _ in range(n):
-        s = [rng.choice(d) for _ in d]
-        vals.append(sum(s) / (len(s) * per))
-    vals.sort()
-    return round(vals[int(0.025 * n)], 4), round(vals[int(0.975 * n) - 1], 4)
+        pairs.append((unit_of(i), None if fc is None else int(fc), None if fb is None else int(fb)))
+    c = t["compare"]
+    res = paired.compare(pairs, "binary", margin=c.get("margin"), alpha=c.get("alpha", 0.05),
+                         min_units=c.get("min_units", 10), min_items=c.get("min_items", 30), boot=c.get("boot", 2000))
+    res["table"] = dict(sorted(table.items()))
+    res["p_sign_units"] = res["p_sign"]                    # name kept for readers of earlier reports
+    res["increase"] = res.get("mean_change")
+    if res["items_unknown"] and res["items_unknown"] / max(1, len(items)) > c.get("max_unknown", 0.1) \
+            and res["verdict"] == PASS:
+        res.update(verdict=INCONCLUSIVE, reason=f"{res['items_unknown']} of {len(items)} pairs unknown "
+                                                f"(> {c.get('max_unknown', 0.1):.0%})")
+    return res
 
 
 def run_test(t: dict, cand: list, base: list | None, attempted: dict | None, reg: dict | None,
@@ -207,6 +171,9 @@ def run_test(t: dict, cand: list, base: list | None, attempted: dict | None, reg
                "rate_bounds": None if lo == hi or not n else [round(lo, 4), round(hi, 4)],
                "failed_items": sorted(i for i, f in zip(items, fails) if f)[:50]}
         rate = hi
+        row["proven_failures"] = cnt["bad"]
+        row["unknown_by_cause"] = {"abstained": cnt["abstained"], "error": cnt["error"], "missing": cnt["missing"]}
+        row["rate_proven"] = round(cnt["bad"] / n, 4) if n else None
         langs_here = sorted({(uni.get(i) or {}).get("lang") for i in items}, key=str)
         reasons = []
         if nonbool:
@@ -228,6 +195,9 @@ def run_test(t: dict, cand: list, base: list | None, attempted: dict | None, reg
         row["calibration"] = "ok" if not whys else "missing for " + ", ".join(w.split(":")[0] for w in whys)
         if fps:
             row["clean_fp"] = max(fps)
+        if cnt["error"] > t.get("max_error", 0):           # an evaluator / runner failure is not a model result
+            reasons.append(f"{cnt['error']} runner errors (> max_error {t.get('max_error', 0)}): infrastructure, "
+                           "not a model defect")
         if cnt["bad"] + cnt["ok"] < t.get("min_n", 1):
             reasons.append(f"{cnt['bad'] + cnt['ok']} measured items (< {t.get('min_n', 1)})")
         if t.get("abstain_as", "failed") == "unknown" and n and (cnt["abstained"] + cnt["error"]) / n > \

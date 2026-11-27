@@ -29,7 +29,6 @@ from __future__ import annotations
 import hashlib
 import random
 import statistics
-from math import comb
 
 from . import calibration
 
@@ -175,12 +174,9 @@ def validate(toks: list, evaluator: dict, measure: str, lang: str, feature: str,
 
 
 def sign_test(k_pos: int, k_neg: int) -> float:
-    """Exact two-sided sign test p-value (pure)."""
-    n = k_pos + k_neg
-    if n == 0:
-        return 1.0
-    k = min(k_pos, k_neg)
-    return min(1.0, 2 * sum(comb(n, i) for i in range(k + 1)) / 2 ** n)
+    """Exact two-sided sign test p-value (pure): the same binomial test as ``recurrence.mcnemar_exact``."""
+    from .recurrence import mcnemar_exact
+    return mcnemar_exact(k_pos, k_neg)
 
 
 def compare(rows: list, base: str, cand: str) -> dict:
@@ -200,7 +196,11 @@ def compare(rows: list, base: str, cand: str) -> dict:
         eff_c.append(mc)
         deltas.append(mc - mb)
     pos, neg = sum(d > 0 for d in deltas), sum(d < 0 for d in deltas)
-    return {"units": len(units), "compared": len(deltas), "missing_units": missing,
+    from .paired import bootstrap_mean
+    ci = bootstrap_mean(deltas) if deltas else (None, None)
+    return {"change_interval95": list(ci),
+            "note": "a change of the cue difference; larger is not better without distance to real speech",
+            "units": len(units), "compared": len(deltas), "missing_units": missing,
             "mean_effect": {base: round(statistics.mean(eff_b), 2) if eff_b else None,
                             cand: round(statistics.mean(eff_c), 2) if eff_c else None},
             "direction_rate": {base: round(sum(e > 0 for e in eff_b) / len(eff_b), 3) if eff_b else None,
