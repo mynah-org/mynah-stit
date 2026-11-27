@@ -1,0 +1,138 @@
+# Research: an acoustic tail verifier (CTC prefix-end posterior)
+
+Status: **research prototype, not a release feature and not a calibrated gate.** Code: `src/stit/ctc_tail.py`,
+tests: `tests/test_ctc_tail.py`. Nothing is wired into the CLI or a suite.
+
+Labels as elsewhere in stit: **VERIFIED** (read in code or reproduced), **MEASURED** (our numbers, method stated),
+**HYPOTHESIS** (proposed, not demonstrated), **NOT MEASURED** (no valid measure).
+
+## 1. Question
+
+Does the audio contain the whole expected phone string, or does it stop early? The text tail detector
+(`stit.content.tail`, `tail_error_rate`) answers this on a recogniser transcript, and inherits that recogniser's
+language model: a word-level ASR completes a cut word from context or writes another plausible end. The verifier
+here is acoustic and phone-level: it asks a phone CTC recogniser how likely the frames are under every prefix of the
+expected phones, with no word language model in the loop.
+
+## 2. Method (VERIFIED in code and by the tests)
+
+Inputs: frame log-posteriors `T x V` of a phone CTC model (computed outside stit), its token inventory and blank id,
+and the expected IPA (the frontend's output, not ground truth).
+
+1. **Expected phones.** `expected_phones` segments each word separately (`stit.phonetics.segment`) and concatenates
+   them. Segmenting the whole sentence would turn two identical phones across a word boundary into one long phone;
+   word by word they stay two phones, and the CTC rule then requires a blank frame between them.
+2. **Mapping layer.** `map_phones` maps every phone to recogniser tokens with explicit rules, recorded per item:
+   `exact`, `equiv` (a declared table), `unlength` (a long phone emitted once: the recogniser has no `nː`, and two
+   `n` tokens would need a blank between them), `split` (longest-match decomposition, e.g. a diphthong the inventory
+   lacks). `strip_marks` (drop combining diacritics) exists but is off by default because it merges contrasts. A
+   phone no rule maps makes the item ABSTAIN with the phone named; nothing is dropped silently.
+3. **Prefix forward.** `prefix_forward` runs one CTC forward pass in log space over `blank l1 blank ... lL blank`.
+   Forward variables of states up to `2k` depend only on labels `1..k`, so at the last frame
+   `log P(audio holds exactly l1..lk) = logsumexp(alpha[T-1, 2k-1], alpha[T-1, 2k])` for every `k` in one pass;
+   `k = L` is the ordinary CTC likelihood. Repeated labels cannot be entered by the skip transition (a blank must
+   separate them). Infeasible prefixes (fewer frames than labels plus repeats) are `-inf`. Cost: O(T x L).
+4. **End posterior.** With a uniform prior over `k`, `P(k | audio)` is the normalised prefix likelihood. Reported:
+   `p_complete = P(L)`, `p_missing_ge_m = P(k <= L - m)`, `expected_missing`, `k_hat`, and the margin
+   `log P(complete) - max_{k<L} log P(prefix k)` raw, per frame and per phone.
+5. **Fit and abstention.** `fit = (max_k log P(prefix k) - sum_t max_v log p_t(v)) / T`: how far the best constrained
+   explanation falls below the recogniser's unconstrained best path, per frame (a segmentation-free, GOP-like
+   score). Below `fit_floor` the verifier ABSTAINS: a reference that explains the audio badly (a wrong sentence,
+   unreadable audio) must not be reported as a truncation. `tail_fit` (the same gap over the last 50 frames of the
+   Viterbi path of `k_hat`) is a diagnostic for ends the reference does not explain (replaced or repeated speech).
+6. **Verdict.** `missing` when `p_missing_ge_m >= p_flag`, else `complete`. `min_missing`, `p_flag` and `fit_floor`
+   are configuration; their values are part of the evaluator identity (`config_sha256`).
+
+Tests: the forward pass equals a brute-force sum over all `V^T` frame paths for tiny cases (repeats, triples,
+`T = 1`, `T` exactly at the minimal path); repeated labels need a blank; blank-only audio prefers the empty prefix;
+empty references, empty audio and too-short audio abstain; cut audio and appended references move the posterior
+to the right prefix; the mapping rules are recorded and unmapped phones abstain.
+
+## 3. Measured on real speech
+
+Recogniser: `facebook/wav2vec2-lv-60-espeak-cv-ft` (Apache-2.0), run outside stit on CPU. Expected IPA: the
+multilingual TTS frontend (espeak-ng for 16 languages, rule tables for zu yo ha lg), words segmented separately.
+Material: real FLEURS test recordings, 20 languages, 8 per language. All numbers **MEASURED**; intervals are exact
+(Clopper-Pearson) 95 %; abstentions stay in the denominator (they count as "not flagged").
+
+**Development (160 recordings, the set the text detector's threshold was already chosen on).** Thresholds were chosen
+here: `min_missing = 3`, `p_flag = 0.8`, `fit_floor` = the 2nd percentile of the clean own-reference fit,
+`min_rate` = the 2nd percentile of the best-prefix rate on clean and cut audio, Korean abstains (5 of 8 clean
+recordings flagged at the chosen setting: the recogniser's floor there is too poor), and an equivalence table maps
+ejectives, implosives and clicks to their plain counterparts (positions matter here, not quality) and declares
+click modifier letters as drops.
+
+Two problems found on development data and fixed before the freeze:
+- **Notation, not phonetics.** A fifth of the items abstained because the recogniser inventory spells nasal vowels as
+  base + combining tilde and the canonical phones use precomposed letters. Matching in NFC fixed it.
+- **Wrong references.** With only the per-frame fit floor, 25 of 160 wrong references were flagged "missing": a short
+  prefix of the other sentence, stretched over the clip, fitted better than whole correct references in languages
+  where the recogniser is weak. The best-prefix rate floor brings this to 9 / 160.
+
+Normalisation (development, after the NFC fix; AUC clean vs fault on the same items, cut 10 % / cut 20 % / last
+2 phones cut): raw margin .87 / .97 / .98; per frame .87 / .97 / .97; per phone .87 / .96 / .97; P(complete)
+.88 / .97 / .98; expected missing count .85 / .95 / .88. Rank correlation with length on clean audio (phones /
+frames): raw margin .07 / -.05; per frame -.14 / -.31; per phone -.17 / -.24. The raw log-likelihood ratio is not
+length-biased here (both terms cover the same frames); dividing by frames or phones introduces a length dependence
+and gains nothing. The verdict uses the posterior mass, a ratio of likelihoods over the same audio.
+
+**Confirmation (160 NEW recordings, 8 x 20 languages, disjoint by sentence from the development set and from every
+earlier evaluation set; instrument frozen before scoring them, scored once).**
+
+| class | flagged missing | 95 % interval | abstained |
+|---|---|---|---|
+| clean, own reference (false alarm) | 5 / 160 | 1.0-7.1 % | 16 (ko 8, fit 6, unmapped 2) |
+| cut 10 % of the speech span | 96 / 160 | 52-68 % | 19 |
+| cut 20 % | 126 / 160 | 72-85 % | 18 |
+| cut 30 % | 141 / 160 | 82-93 % | 18 |
+| cut 50 % | 138 / 160 | 80-91 % | 21 |
+| cut 20 % + 50 ms fade | 126 / 160 | 72-85 % | 18 |
+| last 1 / 2 / 3 phones cut (positions from the alignment) | 5 / 27 / 106 of 125 | 1-9 / 15-30 / 77-91 % | 13 |
+| reference + 1 / 2 / 3 extra phones | 15 / 35 / 141 of 160 | 5-15 / 16-29 / 82-93 % | 16-17 |
+| reference + extra words (>= 10 % / 20 % of the characters) | 143 / 143 of 160 | 84-94 % | 17 |
+| cut 20 % + another recording's end spliced on | 108 / 160 | 60-75 % | 22 |
+| last 20 % repeated (should stay complete) | 1 / 160 | 0.0-3.4 % | 20 |
+| another sentence as reference (should abstain) | 14 / 160 flagged | 4.9-14 % | 146 abstained |
+
+Reading:
+- The verifier sees removed endings that the text detector cannot: on the development items, with the same audio,
+  the frozen text rule flagged 92 / 160 cut-20 % clips (the acoustic verifier flagged 135 there and 126 on new
+  clips). The numeric `tail_error_rate` at .30 flagged 143 / 160 on development (3 / 160 clean false alarms) and
+  overlaps strongly (130 both, 5 acoustic only, 13 text only): the two are complementary, not substitutes.
+- It does not see one or two missing phones at this setting (by design: `min_missing = 3` keeps clean false alarms
+  near 3 %; at `min_missing = 2` two missing phones were found 90 % of the time on development at 10 % clean false
+  alarms). Final-phone deletions by the recogniser on real speech are the floor.
+- Wrong references mostly abstain, but 9 % still read as "missing" on new data: the abstention is not safe enough to
+  run without a separate identity check (e.g. the head error rate the text detector already has).
+- Replaced endings are only partly caught (68 %): the donor speech can be absorbed by the last expected phones.
+  `tail_fit` did not separate replaced or repeated ends from clean ones (AUC .55 / .52 on development).
+- A failed or near-empty clip abstains ("shorter than the minimal path"); a caller must count it as missing.
+- Coverage: 19 of 20 languages; Korean abstains; zu items with a click the table did not cover and hi items with a
+  phone the inventory lacks abstain with the phone named.
+
+This is NOT a calibrated gate: one confirmation of 8 recordings per language, real read speech only (synthetic
+speech has other end errors), one recogniser, thresholds global rather than per language.
+
+## 4. Can the same primitives do more? (design only, HYPOTHESIS)
+
+The primitives are a forward pass over the expected phones and (missing so far) the matching backward pass.
+Together they give, for every expected position j and frame t, the posterior that position j is being emitted at t,
+and for every junction (end of j-1 at t, start of j+1 at t+1) the likelihood of the sequence with j removed.
+
+- **Missing internal phones or syllables.** `P(sequence without j) = sum_t alpha_t(end of j-1) * beta_{t+1}(start of
+  j+1)` (with the blank and repeat rules at the junction) for all j in O(T x L): a per-position deletion posterior,
+  and with a gap of n positions a missing-syllable score in O(T x L x n). Same circularity control as here: delete
+  real phones from the reference (inserted text) and cut real phones from the audio. HYPOTHESIS; the floor will be
+  the recogniser's own deletions of weak phones (schwa, unreleased stops), so expect per-language thresholds.
+- **Substitutions.** Replace position j by a wildcard state whose emission is the best (or summed) non-blank token:
+  the ratio wildcard / expected is the segmentation-free GOP. One forward-backward per position, O(T x L^2) in total,
+  cheap at sentence length. The plain-member prior documented in `phonetic-roundtrip.md` applies unchanged: a
+  substitution of a marked contrast (geminate, aspiration, ejective) is not detectable where the recogniser itself
+  hears the plain member, so substitution cells need the same two-sided calibration on real speech.
+- **Dataset transcript integrity.** The fit and rate floors already separate a wrong transcript from a right one in
+  most cases (146 / 160 abstained here); the appended-reference results are exactly "transcript longer than audio";
+  the backward pass gives the symmetric "audio longer than transcript" and "transcript misses leading words". For a
+  corpus the output is a list of rows to listen to with the position of the mismatch, not a filter, and hard
+  violations (no audio, audio shorter than the minimal path) stay FAIL as in `stit validate`.
+- **Run-on and repetitions** are not seen by the prefix posterior (the repeated end is "complete"); they need a
+  free-continuation model after position L, or the text detector's `tail_repeat`.
