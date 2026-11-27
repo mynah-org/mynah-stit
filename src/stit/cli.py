@@ -17,7 +17,7 @@ from pathlib import Path
 from . import __version__
 from .manifest import GroupRule
 from .report import KIND_TEXT, header, render, write_json
-from .verdict import EXIT_CODES
+from .verdict import EXIT_CODES, PASS, WARNING
 
 EPILOG = """exit codes: 0 PASS/WARNING, 1 FAIL/NOT_MEASURED, 2 HOLD, 3 usage error.
 Silence and speech boundaries are energy estimates, not listening checks.
@@ -274,13 +274,42 @@ def build_parser() -> argparse.ArgumentParser:
     un.add_argument("--missing-as", default="failed", choices=["failed", "unknown"])
     _output(un)
 
+    ob = _sub(sub, "observe-text", "RESEARCH: content observations (missing tail, prefix truncation, tail repeat) "
+              "from ASR rows {item, system, lang, condition, ref, hyp, failed?}")
+    ob.add_argument("rows", help="JSONL or JSON list of ASR rows")
+    ob.add_argument("--obs-out", required=True, help="observations JSONL (stit.observation/1) to write")
+    _output(ob)
+
+    st = _sub(sub, "selftest-text", "RESEARCH: fault-inject a text check on clean transcripts and write its "
+              "calibration cell (clean false positives + sensitivity at the operating strength)")
+    st.add_argument("rows", help="clean ASR rows (e.g. the real recordings' transcripts): {ref, hyp, lang?}")
+    st.add_argument("--measure", default="tail_missing", choices=["tail_missing", "tail_repeat"])
+    st.add_argument("--strengths", default="0.1,0.2,0.3,0.4,0.5", help="planted fault strengths")
+    st.add_argument("--operating", type=float, default=0.2, help="the strength the calibration cell declares")
+    st.add_argument("--max-fp", type=float, default=0.02)
+    st.add_argument("--min-rate", type=float, default=0.8)
+    st.add_argument("--data", default="", help="what the clean rows are (recorded in the cell)")
+    st.add_argument("--registry-out", required=True, help="calibration registry (stit.calibration/1) to write")
+    _output(st)
+
+    su = _sub(sub, "suite", "RESEARCH: run a declarative capability suite (stit.suite/1) on observations")
+    su.add_argument("suite_file", metavar="SUITE")
+    su.add_argument("--candidate", required=True, help="candidate observations JSONL")
+    su.add_argument("--baseline", help="baseline observations JSONL (paired comparison)")
+    su.add_argument("--attempted", help="attempted items JSONL {item, lang, condition}: the denominators")
+    su.add_argument("--registry", help="calibration registry JSON")
+    su.add_argument("--cand-system")
+    su.add_argument("--base-system")
+    _output(su)
+
     sub.add_parser("profiles", help="list the model profiles and the rules they encode")
     return ap
 
 
 def _inputs(a) -> list:
     keys = ("manifest", "valid", "a", "b", "spec", "candidate", "baseline", "reference", "pairs", "consumed",
-            "tokenizer", "file", "lock", "proposal", "records", "batches", "items", "attempted")
+            "tokenizer", "file", "lock", "proposal", "records", "batches", "items", "attempted", "rows",
+            "suite_file", "registry")
     out = [getattr(a, k) for k in keys if getattr(a, k, None)]
     for k in ("overlap", "partition_files", "runs"):
         out += list(getattr(a, k, None) or [])
@@ -511,6 +540,8 @@ def _run(a) -> int:
             raise ValueError("--names needs one distinct name per partition file")
         rep = check({n: load(p) for n, p in zip(names, a.partition_files)}, fields=tuple(a.fields.split(",")))
         return _emit(rep, a)
+    if a.cmd in ("observe-text", "selftest-text", "suite"):
+        return _research(a)
     if a.cmd == "universe":
         from .recurrence import load_run
         from .universe import load_attempted, report
@@ -518,6 +549,48 @@ def _run(a) -> int:
         rep["manifest"] = a.attempted
         return _emit(rep, a)
     return 3
+
+
+def _rows(path: str) -> list:
+    txt = Path(path).read_text(encoding="utf-8").strip()
+    return json.loads(txt) if txt.startswith("[") else [json.loads(x) for x in txt.splitlines() if x.strip()]
+
+
+def _research(a) -> int:
+    """The research-slice commands (docs/research/evaluation-slice.md)."""
+    import collections
+
+    from . import observation, selftest
+    from . import suite as S
+    from .calibration import load as load_reg
+    from .calibration import registry
+    KIND_TEXT.setdefault("suite", S.text_lines)
+    KIND_TEXT.setdefault("observe", lambda rep, T: [f"{k}: {v}" for k, v in sorted(rep["counts"].items())])
+    KIND_TEXT.setdefault("selftest", lambda rep, T: [json.dumps(rep["result"], sort_keys=True),
+                                                     f"cell status: {rep['cell']['status']}"])
+    if a.cmd == "observe-text":
+        from .content import observe
+        obs = observe(_rows(a.rows))
+        observation.dump(obs, a.obs_out)
+        c = collections.Counter(f"{o['system']}|{o['measure']}|{o['status']}" for o in obs)
+        rep = {"tool": "stit", "kind": "observe", "counts": dict(c), "observations": len(obs),
+               "evaluators": observation.identities(obs), "verdict": PASS, "obs_out": a.obs_out}
+        return _emit(rep, a)
+    if a.cmd == "selftest-text":
+        rows = _rows(a.rows)
+        res = selftest.run(rows, a.measure, _floats(a.strengths))
+        cell = selftest.to_cell(res, a.operating, a.max_fp, a.min_rate, data=a.data, source=f"stit selftest-text "
+                                f"{Path(a.rows).name}")
+        Path(a.registry_out).write_text(json.dumps(registry([cell]), indent=1, sort_keys=True, ensure_ascii=False)
+                                        + "\n", encoding="utf-8")
+        rep = {"tool": "stit", "kind": "selftest", "result": res, "cell": cell,
+               "verdict": PASS if cell["status"] == "validated" else WARNING}
+        return _emit(rep, a)
+    reg = load_reg(a.registry) if a.registry else None
+    rep = S.evaluate(S.load(a.suite_file), observation.load(a.candidate),
+                     observation.load(a.baseline) if a.baseline else None,
+                     S.load_attempted(a.attempted) if a.attempted else None, reg, a.cand_system, a.base_system)
+    return _emit(rep, a)
 
 
 def _floats(s: str) -> list:

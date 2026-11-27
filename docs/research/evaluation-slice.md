@@ -1,0 +1,108 @@
+# Research slice: observations, calibration, self-tests and suites
+
+Status: RESEARCH, on a separate branch; not part of the released CLI surface. The current STIT release (profile,
+validate, compare, gate, universe, ...) does not depend on anything here.
+
+## Why
+
+STIT's release checks verify data and training integrity. Evaluating what a speech model actually does (does it say
+the whole sentence, does it realise a contrast, did a checkpoint regress) needs evaluators, and every evaluator is a
+measuring instrument with its own blind spots. This slice adds the smallest machinery that makes those blind spots
+explicit and machine-checked:
+
+    artifacts (wav, transcripts, IPA)  ->  observations  ->  calibration  ->  suites  ->  report / exit code
+                                          stit.observation/1  stit.calibration/1  stit.suite/1  (stit.report/1)
+
+The method it serves is measurement-driven: observe, measure, diagnose, form hypotheses, intervene, verify. Finding
+a defect in a model that looked good is a successful outcome of an evaluation, not a failure of it. No aggregate
+quality score is produced; every number stays attached to its item, language, feature, evaluator and calibration.
+
+## Contracts
+
+**Observation** (`stit.observation`): one JSON line per item and measure: item key, system, evaluator identity (name,
+version, weights sha256, config sha256), measure, value, unit, status `MEASURED | ABSTAINED | ERROR`, reason, scope
+(lang, feature, condition). An evaluator may abstain; an abstention is counted, never dropped, and never a pass.
+
+**Calibration** (`stit.calibration`): one cell per evaluator identity, measure and scope, holding the tests the
+evaluator passed or failed. The status is derived from the tests: no tests means `not_tested`, any failed test means
+`rejected`, otherwise `validated`. A calibration of another version or configuration of an evaluator does not carry
+over. Test names in use:
+- `clean_fp`: false-positive rate on items known to be clean (real recordings);
+- `sensitivity`: detection rate of a planted fault of declared strength (`stit.selftest`);
+- `real_speech`: for recognisers, keeps the marked member and does not invent it on the plain one (from
+  `stit.phonetics.calibrate`);
+- planned: `wrong_label` (the score must collapse or flip when the expected labels are permuted),
+  `unseen_speaker` and `unseen_word` (performance on speakers / words disjoint from the calibration set).
+
+**Suite** (`stit.suite`): declarative tests: measure, evaluator, grouping, thresholds, paired comparison, minimum n,
+maximum abstention, missing-item policy, and the calibration tests the evaluator must have passed (`needs`). Every
+row keeps the full denominators: attempted, measured, abstained, error, missing. A row is `NOT_MEASURED` when the
+evaluator is not calibrated for that scope, when too few items were measured, or when too many abstained. The
+paired comparison uses the exact McNemar test on discordant items and fails only with significance; an
+unsignificant increase is a WARNING (not enough discordant items to tell). The suite also sums the calibrated
+clean false-positive rates of its checks against a declared budget: four independent checks at 2 % each flag about
+8 % of clean items together.
+
+## First evaluator family: content from transcripts (`stit.content`)
+
+Deterministic, stdlib only, on any recogniser's transcripts:
+- `tail_missing`: the reference after the last run of at least three matched characters is at least 80 % deleted
+  and is at least 15 % of the reference; the head must be readable (error rate <= .5), otherwise ABSTAINED.
+- `prefix_truncation`: the older rule (a strict word prefix holding at most half of the reference), kept to show
+  what it misses: a 30 % cut is invisible to it.
+- `tail_repeat`: the transcript ends with an n-word sequence said twice that the reference does not repeat.
+
+Measured on one project's evaluation set (real recordings of 21 languages, a public read-speech corpus, one
+recogniser): 0 false positives on 336 real transcripts; planted cuts of 10 / 20 / 30 % detected 16 / 84 / 92 % of the
+time. These numbers are properties of that recogniser and corpus, which is exactly why they live in a calibration
+cell and not in the code.
+
+Negative findings kept on purpose:
+- A first version measured the missing tail as "the longest reference suffix that is >= 80 % deleted". A short
+  transcript that matches nothing then turned the whole reference into a deleted suffix and read as a 100 % cut.
+  The unit tests caught it; the head is now anchored on recognised content.
+- A duration prior (median seconds per character of the real recordings) is too loose to detect partial cuts and
+  flags correct clips of slow-speaking languages.
+- An audio end-energy cue sees a cut only about 45 % of the time: auxiliary evidence, not a detector.
+- A text-level self-test measures the evaluator's logic, not the recogniser's behaviour on faulty audio, which may
+  complete or hallucinate a missing end.
+
+## External evaluators: runners
+
+The core never imports a model. An external evaluator is a runner: any executable, in its own environment, that
+reads an items file and writes observations:
+
+    runner --items items.jsonl --out observations.jsonl [--config runner.json]
+    items.jsonl:        {"item", "system", "lang", "condition", "audio", "ref_text", "ref_ipa", "prompt_audio", ...}
+    observations.jsonl: stit.observation/1, one line per item and measure (ABSTAINED / ERROR with a reason)
+
+The runner records its identity (name, version, weights sha256, config sha256) in every observation. Licences
+travel with the runner: a non-commercial model stays non-commercial when it runs out of process. A runner that
+cannot judge an item must abstain rather than guess. Planned reference runners (examples, not dependencies): an ASR
+runner that writes transcripts and the content observations; a phone-recogniser runner for `stit.phonetics`; a
+speaker-embedding runner; a language-identification runner.
+
+## Towards a phonetic capability atlas
+
+A reusable, per-language record of what can be measured and what has been measured, generated from the registry
+and the suite reports rather than written by hand:
+- phenomena per language (shared ones such as vowel length or stress, language-specific ones such as Czech ř or
+  Yoruba tone), with the expected linguistic representation and the expected acoustic realisation;
+- independent references: real-speech datasets and annotations, with licences;
+- evaluators and their calibration cells (validated, rejected, not tested), with sensitivity and false-positive
+  rates;
+- training exposure of each phenomenon (from the data checks STIT already runs);
+- model measurements: capability, generalisation (unseen words / speakers), regression between checkpoints;
+- explicit gaps: every phenomenon without a validated evaluator is listed as NOT MEASURED.
+
+The aim is to evaluate many languages systematically without relying on a person who knows each of them: human
+listening becomes targeted calibration (labelling the gold tokens an evaluator is validated on) and ambiguity
+resolution (the items an evaluator abstains on or disagrees about), not the regression test itself.
+
+Links between a model regression and an upstream property (exposure, label noise, preprocessing) are hypotheses
+until an intervention verifies them; reports keep them in the hypothesis section.
+
+## Not yet done
+
+- `wrong_label`, `unseen_speaker` and `unseen_word` tests; acoustic evaluators (a first one, for Czech ř, is the next
+  step); numeric measures in suites (only boolean so far); runner reference implementations; the atlas generator.
