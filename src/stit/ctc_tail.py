@@ -1,0 +1,305 @@
+"""Acoustic tail verifier: the CTC prefix-end posterior over the expected phones (numpy only).
+
+RESEARCH PROTOTYPE (docs/research/ctc-tail.md). STIT never runs a model: the caller supplies the frame
+log-posteriors (T x V) of a phone CTC recogniser, its token inventory and the expected IPA. Question answered: given
+the audio, after which expected phone does it stop? There is no word language model, so a recogniser cannot
+"complete" a cut word from context: only the acoustics of the frames enter.
+
+Primitive (``prefix_forward``): one CTC forward pass in log space over the extended label sequence
+``blank l1 blank l2 ... lL blank`` gives, at the last frame, the log-likelihood that the audio holds exactly the
+first k targets for every k = 0..L (the forward variables of states s <= 2k depend only on targets 1..k). Repeated
+labels follow the CTC rule: two identical consecutive targets need a blank frame between them. A prefix that cannot
+fit in T frames is -inf.
+
+Verifier (``verify``): with a uniform prior over the end position k, the posterior P(k | audio) gives
+P(complete) = P(L | audio), the posterior mass on ">= m phones missing" and the expected number of missing phones.
+Margins log P(complete) - max_{k<L} log P(prefix k) are reported raw, per frame and per phone. The verdict is
+ABSTAINED (with the reason) when the reference is empty, a phone has no recogniser token, the audio is shorter than
+the minimal CTC path, or the best prefix explains the audio poorly (``fit`` below ``fit_floor``: a wrong reference
+or unreadable audio, where "truncated" would be a false claim).
+
+``fit`` is a GOP-like per-frame score: (max_k log P(prefix k) - sum_t max_v log p(v | t)) / T, i.e. how far the best
+constrained explanation falls below the unconstrained best path, per frame (0 = the reference explains every frame
+as well as the recogniser's own best guess; more negative = worse). Thresholds are NOT calibrated here.
+"""
+from __future__ import annotations
+
+import unicodedata
+
+import numpy as np
+
+from .observation import ABSTAINED, MEASURED, config_sha256, make
+from .phonetics import segment
+
+NAME, VERSION = "ctc_tail", "0"
+NEG = -np.inf
+DEFAULTS = {"min_missing": 2, "p_flag": 0.5, "fit_floor": None, "rules": ["exact", "equiv", "unlength", "split"],
+            "equiv": {}}
+COMPLETE, MISSING = "complete", "missing"
+
+
+def _lse(*xs):
+    """Element-wise log(sum(exp)) of equally shaped arrays, -inf safe (pure)."""
+    m = np.maximum.reduce(xs)
+    fin = np.isfinite(m)
+    safe = np.where(fin, m, 0.0)
+    acc = sum(np.exp(x - safe) for x in xs)
+    with np.errstate(divide="ignore"):
+        return np.where(fin, safe + np.log(acc), NEG)
+
+
+def _shift(a, n: int):
+    """``a`` moved right by ``n`` places, -inf filled (pure)."""
+    return np.concatenate([np.full(min(n, len(a)), NEG), a[:len(a) - n]]) if n < len(a) else np.full(len(a), NEG)
+
+
+def min_frames(targets) -> int:
+    """Frames the shortest CTC path for ``targets`` needs: one per label plus one blank per repeated pair (pure)."""
+    t = list(targets)
+    return len(t) + sum(1 for a, b in zip(t, t[1:]) if a == b)
+
+
+def prefix_forward(logp, targets, blank: int) -> dict:
+    """CTC forward pass in log space (pure).
+
+    ``logp``: T x V frame log-posteriors; ``targets``: label ids (no blank); returns
+    ``{"prefix": array(L + 1), "full": float, "T": int, "L": int}`` where ``prefix[k]`` is log P(audio holds exactly
+    targets[:k]) and ``full == prefix[L]`` is the ordinary CTC log-likelihood. -inf where infeasible."""
+    lp = np.asarray(logp, dtype=np.float64)
+    if lp.ndim != 2:
+        raise ValueError("logp must be T x V")
+    T = lp.shape[0]
+    tg = [int(x) for x in targets]
+    if any(x == blank for x in tg):
+        raise ValueError("targets must not contain the blank id")
+    L = len(tg)
+    if T == 0:
+        pre = np.full(L + 1, NEG)
+        return {"prefix": pre, "full": float(pre[L]), "T": 0, "L": L}
+    S = 2 * L + 1
+    ext = np.array([blank if s % 2 == 0 else tg[s // 2] for s in range(S)], dtype=np.int64)
+    skip = np.zeros(S, dtype=bool)                  # s may be entered from s - 2: a label unlike the previous label
+    for s in range(3, S, 2):
+        skip[s] = ext[s] != ext[s - 2]
+    a = np.full(S, NEG)
+    a[0] = lp[0, ext[0]]
+    if S > 1:
+        a[1] = lp[0, ext[1]]
+    for t in range(1, T):
+        a = _lse(a, _shift(a, 1), np.where(skip, _shift(a, 2), NEG)) + lp[t, ext]
+    pre = np.empty(L + 1)
+    pre[0] = a[0]
+    for k in range(1, L + 1):
+        pre[k] = _lse(np.array(a[2 * k - 1]), np.array(a[2 * k]))
+    return {"prefix": pre, "full": float(pre[L]), "T": T, "L": L}
+
+
+def end_posterior(prefix) -> np.ndarray:
+    """P(end after target k | audio) for k = 0..L under a uniform prior over k (pure); all zeros if none feasible."""
+    p = np.asarray(prefix, dtype=np.float64)
+    if not np.isfinite(p).any():
+        return np.zeros_like(p)
+    m = p[np.isfinite(p)].max()
+    w = np.where(np.isfinite(p), np.exp(p - m), 0.0)
+    return w / w.sum()
+
+
+def free_path(logp) -> float:
+    """Log-probability of the recogniser's own best frame-wise path (sum_t max_v log p) (pure)."""
+    lp = np.asarray(logp, dtype=np.float64)
+    return float(lp.max(axis=1).sum()) if lp.size else 0.0
+
+
+def viterbi_states(logp, targets, blank: int, k: int | None = None):
+    """Best CTC state path for targets[:k] ending at the last frame -> list of label positions per frame (index into
+    targets, or -1 for a blank frame); None if infeasible (pure). Used for diagnostics (tail fit), not for the
+    verdict."""
+    lp = np.asarray(logp, dtype=np.float64)
+    tg = [int(x) for x in targets][: (len(targets) if k is None else k)]
+    T, L = lp.shape[0], len(tg)
+    if T == 0 or T < min_frames(tg):
+        return None
+    S = 2 * L + 1
+    ext = np.array([blank if s % 2 == 0 else tg[s // 2] for s in range(S)], dtype=np.int64)
+    skip = np.zeros(S, dtype=bool)
+    for s in range(3, S, 2):
+        skip[s] = ext[s] != ext[s - 2]
+    d = np.full(S, NEG)
+    d[0] = lp[0, ext[0]]
+    if S > 1:
+        d[1] = lp[0, ext[1]]
+    bp = np.zeros((T, S), dtype=np.int8)               # 0 stay, 1 from s-1, 2 from s-2
+    for t in range(1, T):
+        c = np.stack([d, _shift(d, 1), np.where(skip, _shift(d, 2), NEG)])
+        b = c.argmax(axis=0)
+        bp[t] = b
+        d = c[b, np.arange(S)] + lp[t, ext]
+    s = S - 1 if S == 1 or d[S - 1] >= d[S - 2] else S - 2
+    if not np.isfinite(d[s]):
+        return None
+    path = [s]
+    for t in range(T - 1, 0, -1):
+        s -= int(bp[t, s])
+        path.append(s)
+    return [(-1 if s % 2 == 0 else s // 2) for s in path[::-1]]
+
+
+# ------------------------------------------------------------------ expected phones and the notation mapping layer
+
+def expected_phones(ipa: str, equiv: dict | None = None) -> list:
+    """Expected IPA (space-separated words) -> canonical phones, word by word (pure). Segmenting the whole sentence
+    at once would merge two identical phones across a word boundary into one long phone; here each word keeps its
+    own phones, so ``la a`` stays three phones and the CTC rule puts a blank between the two ``a``."""
+    out = []
+    for w in (ipa or "").split():
+        out += segment(w, equiv=equiv)
+    return out
+
+
+def _strip_marks(p: str) -> str:
+    return "".join(c for c in unicodedata.normalize("NFD", p) if not unicodedata.combining(c))
+
+
+def map_phones(phones: list, inventory: dict, cfg: dict | None = None) -> dict:
+    """Map canonical phones to recogniser token ids through explicit, recorded rules (pure).
+
+    ``inventory``: token -> id. Rules, tried in the order of ``cfg["rules"]``:
+    ``exact`` (the phone is a token); ``equiv`` (an explicit table ``cfg["equiv"]`` phone -> token or token list);
+    ``unlength`` (``ː`` removed: a long phone emitted once, never as two tokens, which CTC would need a blank to
+    separate); ``split`` (the longest-match decomposition into tokens, e.g. a diphthong the inventory lacks);
+    ``strip_marks`` (combining diacritics removed: merges contrasts, off by default).
+    Returns ``{"ids", "owner", "rules": {rule: n}, "unmapped": [phone, ...]}``; ``owner[i]`` = index of the phone that
+    token i came from. Any unmapped phone must make the caller ABSTAIN: a phone is never dropped silently."""
+    c = {**DEFAULTS, **(cfg or {})}
+    ids, owner, used, unmapped = [], [], {}, []
+
+    def split(p):
+        res, i = [], 0
+        while i < len(p):
+            for j in range(len(p), i, -1):
+                if p[i:j] in inventory:
+                    res.append(inventory[p[i:j]])
+                    i = j
+                    break
+            else:
+                return None
+        return res
+
+    for j, p in enumerate(phones):
+        got, rule = None, None
+        for r in c["rules"]:
+            if r == "exact" and p in inventory:
+                got = [inventory[p]]
+            elif r == "equiv" and p in c["equiv"]:
+                v = c["equiv"][p]
+                v = [v] if isinstance(v, str) else list(v)
+                got = [inventory[x] for x in v] if all(x in inventory for x in v) else None
+            elif r == "unlength" and "ː" in p and p.replace("ː", "") in inventory:
+                got = [inventory[p.replace("ː", "")]]
+            elif r == "split" and len(p) > 1:
+                got = split(p.replace("ː", "")) if "ː" in p else split(p)
+            elif r == "strip_marks" and _strip_marks(p) != p:
+                q = _strip_marks(p)
+                got = [inventory[q]] if q in inventory else split(q)
+            if got:
+                rule = r
+                break
+            got = None
+        if not got:
+            unmapped.append(p)
+            continue
+        used[rule] = used.get(rule, 0) + 1
+        ids += got
+        owner += [j] * len(got)
+    return {"ids": ids, "owner": owner, "rules": used, "unmapped": unmapped}
+
+
+# ------------------------------------------------------------------ the verifier
+
+def verify(logp, targets, blank: int, cfg: dict | None = None, n_phones: int | None = None,
+           tail_frames: int = 50) -> dict:
+    """Tail verdict for one clip against an already mapped target id sequence (pure).
+
+    Returns ``{"status": MEASURED | ABSTAINED, "reason", "verdict": complete | missing | None, "p_complete",
+    "p_missing_ge_m", "expected_missing", "k_hat", "L", "T", "margin_raw", "margin_per_frame", "margin_per_phone",
+    "fit", "fit_full", "tail_fit"}``. ``n_phones``: the phone count when phones map to several tokens (the margin per
+    phone uses it); missing counts are in TOKENS of the mapped sequence."""
+    c = {**DEFAULTS, **(cfg or {})}
+    lp = np.asarray(logp, dtype=np.float64)
+    tg = [int(x) for x in targets]
+    T, L = lp.shape[0], len(tg)
+    out = {"status": MEASURED, "reason": "", "verdict": None, "L": L, "T": T}
+    if L == 0:
+        return {**out, "status": ABSTAINED, "reason": "empty reference: nothing to verify"}
+    if T < min_frames(tg):
+        return {**out, "status": ABSTAINED,
+                "reason": f"audio shorter than the minimal CTC path ({T} < {min_frames(tg)} frames)"}
+    f = prefix_forward(lp, tg, blank)
+    pre = f["prefix"]
+    post = end_posterior(pre)
+    free = free_path(lp)
+    best = float(pre[np.isfinite(pre)].max())
+    alt = pre[:L][np.isfinite(pre[:L])]
+    margin = float(pre[L] - alt.max()) if len(alt) else float("inf")
+    m = int(c["min_missing"])
+    k_hat = int(np.argmax(post))
+    vit = viterbi_states(lp, tg, blank, k_hat)
+    tail_fit = None
+    if vit is not None:
+        ext_ids = [blank if s < 0 else tg[s] for s in vit]
+        g = lp[np.arange(T), ext_ids] - lp.max(axis=1)
+        tail_fit = round(float(g[-tail_frames:].mean()), 4)
+    out.update({
+        "p_complete": float(post[L]),
+        "p_missing_ge_m": float(post[: L - m + 1].sum()) if L - m + 1 > 0 else 0.0,
+        "expected_missing": float((post * (L - np.arange(L + 1))).sum()),
+        "k_hat": k_hat,
+        "margin_raw": margin,
+        "margin_per_frame": margin / T,
+        "margin_per_phone": margin / (n_phones or L),
+        "fit": (best - free) / T,
+        "fit_full": (float(pre[L]) - free) / T if np.isfinite(pre[L]) else None,
+        "tail_fit": tail_fit,
+    })
+    if c["fit_floor"] is not None and out["fit"] < c["fit_floor"]:
+        out.update(status=ABSTAINED, reason=f"reference does not explain the audio (fit {out['fit']:.3f} < floor "
+                                            f"{c['fit_floor']}): a wrong reference or unreadable audio")
+        return out
+    out["verdict"] = MISSING if out["p_missing_ge_m"] >= c["p_flag"] else COMPLETE
+    return out
+
+
+def verify_ipa(logp, ipa: str, inventory: dict, blank: int, cfg: dict | None = None) -> dict:
+    """``verify`` from the expected IPA: word-wise phones, the mapping layer, then the posterior (pure). ABSTAINED
+    when a phone has no token, with the phones named."""
+    ph = expected_phones(ipa, (cfg or {}).get("ipa_equiv"))
+    mp = map_phones(ph, inventory, cfg)
+    if mp["unmapped"]:
+        return {"status": ABSTAINED, "verdict": None, "L": len(ph),
+                "reason": "phones without a recogniser token: " + " ".join(sorted(set(mp["unmapped"]))),
+                "mapping": mp["rules"], "unmapped": mp["unmapped"]}
+    r = verify(logp, mp["ids"], blank, cfg, n_phones=len(ph))
+    r["mapping"] = mp["rules"]
+    r["n_phones"] = len(ph)
+    return r
+
+
+def evaluator(cfg: dict | None = None, upstream: list | None = None, weights_sha256: str | None = None) -> dict:
+    """Identity: thresholds, mapping rules and the recogniser (``upstream`` / ``weights_sha256``) are all part of it."""
+    c = {**DEFAULTS, **(cfg or {})}
+    ev = {"name": NAME, "version": VERSION, "weights_sha256": weights_sha256, "config_sha256": config_sha256(c)}
+    if upstream:
+        ev["upstream"] = upstream
+    return ev
+
+
+def observe(item: str, system: str, result: dict, ev: dict, lang=None, condition=None, cluster=None) -> list:
+    """stit.observation/0 records for one ``verify`` / ``verify_ipa`` result (pure): ``tail_missing_acoustic``
+    (bool), ``p_complete`` and ``expected_missing`` (floats); all ABSTAINED with the same reason when abstaining."""
+    k = dict(item=item, system=system, evaluator=ev, lang=lang, condition=condition, cluster=cluster)
+    if result["status"] != MEASURED:
+        return [make(measure=m, status=ABSTAINED, reason=result["reason"], **k)
+                for m in ("tail_missing_acoustic", "p_complete", "expected_missing")]
+    return [make(measure="tail_missing_acoustic", value=result["verdict"] == MISSING, **k),
+            make(measure="p_complete", value=round(result["p_complete"], 6), unit="probability", **k),
+            make(measure="expected_missing", value=round(result["expected_missing"], 4), unit="tokens", **k)]
