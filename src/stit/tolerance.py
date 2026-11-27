@@ -21,6 +21,17 @@ Power comes from a power study, never from the comparison itself: the row's MDE8
 regression inflates the observed spread it is computed from). CER >= .5 (``gross_content_failure`` v1) is an
 operational ASR-based definition: a gross row is never reported as a confirmed acoustic failure.
 
+Profiles: ``PROFILE`` (v1) is the default. ``PROFILE_V2`` is a CANDIDATE (not the default, pending owner review):
+the same tolerances and CER rows, plus a gross-rate warning rule that needs the 2 x point change AND at least three
+net additional gross items clustered by text (``gross_net``). A suppressed warning never removes information: the row
+keeps ``change``, ``interval95``, ``would_be``, ``point_warning`` (the 2 x point rule alone), ``net_gross`` and
+``warning_suppressed`` (why), and the screen lists ``suppressed_warnings``. Select with ``profile=PROFILE_V2`` or
+``profile="content_engineering_tolerance/2"``. Gross failures stay in the CER / WER denominators under every profile.
+
+Row classes (docs/research/evaluation-slice.md, "Three classes of rows"): this module produces ENGINEERING TOLERANCE
+warnings and uncalibrated STATISTICAL information; the only blocking outcome (NOT_MEASURED) is a DETERMINISTIC
+measurement contract (no sentence measured in both systems).
+
 The four questions behind a tolerance are kept apart (E1): margin selection (``PROFILE``, an owner choice),
 measurement uncertainty (the interval and its ``interval_status``), training variability (an A/A floor, ``sd_floor``,
 optional, measured separately) and statistical power (``mde80``, ``established``). None of them is derived from another
@@ -70,6 +81,89 @@ def profile_sha256(p: dict | None = None) -> str:
 
 # checked by tests/test_tolerance.py: a change of PROFILE is a new version, never an edit
 PROFILE_SHA256 = "f1b34f4986048968d0090227995558e5d9b0fd2ae736d204f8f5a740ba7fd42e"
+
+# CANDIDATE, not the default (owner review pending): v1 plus a minimum clustered net count for the gross-rate
+# priority warnings. Tolerances, warning multiple and the gross definition are those of v1; CER rows are unchanged.
+PROFILE_V2 = {
+    "name": "content_engineering_tolerance",
+    "version": 2,
+    "status": "candidate engineering_tolerance, not calibrated; not the default (pending owner review)",
+    "source": "v1 (owner-proposed provisional engineering margins, 2026-11-27) + a minimum net count for gross "
+              "warnings, evaluated against v1 in a frozen simulation (reviews/2026-11-27_p3_statistical-integrity)",
+    "tolerances": json.loads(json.dumps(PROFILE["tolerances"])),
+    "macro": PROFILE["macro"],
+    "warning_multiple": 2.0,
+    "gross_warning": {
+        "min_net_clustered": 3,
+        "net_clustered": "number of text clusters with more gross_content_failure items in the candidate than in "
+                         "the baseline minus the number with fewer, over item pairs with a model result in both "
+                         "systems; a cluster is the row's text_cluster when every row has one (e.g. the source "
+                         "sentence of a translation set), else its unit (a sentence within a language: its seeds and "
+                         "voices are items of one cluster); per language: the clusters of that language; macro: all",
+        "rule": "a gross-rate priority warning (per language or macro) needs the point change above "
+                "warning_multiple x the tolerance AND net_clustered >= min_net_clustered; otherwise the warning is "
+                "suppressed and the row keeps its change, interval, would_be, point_warning and net counts",
+    },
+    "warning_role": PROFILE["warning_role"],
+    "gross_definition_sha256": gross.DEFINITION_SHA256,
+    "is_not": PROFILE["is_not"] + ["the default profile (v1 stays the default until the owner reviews v2)"],
+    "set_at": "2026-11-27",
+}
+PROFILE_V2_SHA256 = "bc696767541bd26fd883f723b703f0c5df4e230d811d241690a9b5d215bdddb6"  # tests pin it
+PROFILES = {(PROFILE["name"], 1): PROFILE, (PROFILE_V2["name"], 2): PROFILE_V2}
+
+
+def get_profile(ref) -> dict:
+    """A profile dict from a dict (returned as is), a "name/version" string or a (name, version) pair (pure)."""
+    if isinstance(ref, dict):
+        return ref
+    if isinstance(ref, str):
+        name, _, ver = ref.partition("/")
+        ref = (name, int(ver) if ver.isdigit() else ver)
+    try:
+        return PROFILES[tuple(ref)]
+    except (KeyError, TypeError):
+        raise ValueError(f"unknown tolerance profile {ref}") from None
+
+
+def gross_net(cand: list, base: list, d: dict | None = None) -> dict:
+    """Net count of additional gross_content_failure items, raw and clustered by text (pure).
+
+    Over item pairs with a model result in both systems (``gross._gross01`` not None): ``net_items`` = candidate gross
+    items - baseline gross items (raw, descriptive); per cluster (``text_cluster`` of the rows when every row has
+    one, else ``unit``) the summed item difference; ``net_clustered`` = clusters with a positive sum - clusters with a
+    negative sum. With cluster = unit this equals the sign test's units_worse - units_better."""
+    d = d or gross.DEFINITION
+    b = {r["item"]: r for r in base}
+    key = "text_cluster" if cand and all(r.get("text_cluster") is not None for r in cand) else "unit"
+    per: dict = {}
+    nc = nb = 0
+    for r in cand:
+        rb = b.get(r["item"])
+        if rb is None:
+            continue
+        gc, gb = gross._gross01(r, d), gross._gross01(rb, d)
+        if gc is None or gb is None:
+            continue
+        nc, nb = nc + gc, nb + gb
+        cl = str(r.get(key, r["item"]))
+        per[cl] = per.get(cl, 0) + gc - gb
+    worse, better = sum(v > 0 for v in per.values()), sum(v < 0 for v in per.values())
+    return {"items_candidate": nc, "items_baseline": nb, "net_items": nc - nb, "clusters": len(per),
+            "clusters_worse": worse, "clusters_better": better, "net_clustered": worse - better, "cluster_key": key}
+
+
+def _gate_gross_warning(row: dict, net: dict, p: dict) -> None:
+    """Apply the profile's gross-warning count rule to one gross-rate row in place (pure). The raw point rule stays
+    in ``point_warning`` and the net counts are always reported, whether or not the warning is suppressed."""
+    row["point_warning"] = row["priority_warning"]
+    row["net_gross"] = net
+    row["warning_suppressed"] = None
+    gmin = (p.get("gross_warning") or {}).get("min_net_clustered")
+    if gmin is not None and row["priority_warning"] and net["net_clustered"] < gmin:
+        row["priority_warning"] = False
+        row["warning_suppressed"] = (f"point change {row['change']} > {row['warn_above']} but net clustered gross "
+                                     f"count {net['net_clustered']} < {gmin} ({p['name']}/{p['version']})")
 
 # statistical power, kept apart from the margins: languages whose current evaluation sets cannot see the warning
 # level (SIMULATED on real per-sentence CER, P4 gross-failure study, 2026-11-27); a suite can replace the list
@@ -153,7 +247,7 @@ def screen(cand: list, base: list, profile: dict | None = None, method: str = "t
     """Per-language and macro tolerance screening of item rows (``stit.gross`` format) (pure). See the module
     docstring for the statuses; never PASS / FAIL / HOLD. ``sd_floor`` {lang: unit sd} turns on ``t_floor`` for a
     language when ``method`` is "t_floor" (training-variability floor from an A/A replay; else plain t)."""
-    p = profile or PROFILE
+    p = get_profile(profile) if profile is not None else PROFILE
     d = d or gross.DEFINITION
     if p.get("gross_definition_sha256") != gross.definition_sha256(d):
         raise ValueError("the tolerance profile names another gross_content_failure definition")
@@ -180,6 +274,7 @@ def screen(cand: list, base: list, profile: dict | None = None, method: str = "t
         if floor is not None:
             floors[lg] = floor
         rc, rg = _row(c["mean"], tc["language"], k), _row(gr, tg["language"], k)
+        _gate_gross_warning(rg, gross_net(cl, bl, d), p)
         rg["rate_candidate"], rg["rate_baseline"] = c["gross"]["rate_candidate"], c["gross"]["rate_baseline"]
         sign = c["gross"]
         rg["sign_test"] = {"units_worse": sign.get("units_worse"), "units_better": sign.get("units_better"),
@@ -205,6 +300,8 @@ def screen(cand: list, base: list, profile: dict | None = None, method: str = "t
             st, why = INVESTIGATE, "FAIL evidence (uncalibrated, not confirmed) on " + ", ".join(fail_ev)
         else:
             st, why = NOT_CALIBRATED, f"CER {rc['would_be']}, gross rate {rg['would_be']} (information only)"
+        if rg["warning_suppressed"]:
+            why += "; gross-rate warning suppressed: " + rg["warning_suppressed"]
         if calibrated.get(lg, True) is False:
             why += "; evaluator not calibrated for this language"
         rows[lg] = {"status": st, "reason": why, "units": units, "mde80": mde, "established": not why_ne,
@@ -213,6 +310,9 @@ def screen(cand: list, base: list, profile: dict | None = None, method: str = "t
                     "gross_interval_method": "t" if mth == "t_floor" else mth}
     mc = macro_row(units_c, tc["macro"], k, ex_c, floors, min_units)
     mg = macro_row(units_g, tg["macro"], k, ex_g, None, min_units)          # CER floors do not apply to the rate
+    _gate_gross_warning(mg, gross_net(cand, base, d), p)
+    suppressed = [lg for lg, r in rows.items() if r["gross_rate"]["warning_suppressed"]] + (
+        ["macro"] if mg["warning_suppressed"] else [])
     macro_warn = [f"macro {nm} change {r['change']} > {r['warn_above']}" for nm, r in (("CER", mc), ("gross rate", mg))
                   if r["priority_warning"]]
     macro_fail = [f"macro {nm}" for nm, r in (("CER", mc), ("gross rate", mg)) if r["would_be"] == "FAIL-evidence"]
@@ -230,7 +330,7 @@ def screen(cand: list, base: list, profile: dict | None = None, method: str = "t
     else:
         st, why = NOT_CALIBRATED, "no priority warning; no confirmatory verdict from uncalibrated intervals"
     return {"status": st, "reason": why, "languages": rows, "macro": {"cer": mc, "gross_rate": mg},
-            "priority_warnings": pw + (["macro"] if macro_warn else []),
+            "priority_warnings": pw + (["macro"] if macro_warn else []), "suppressed_warnings": suppressed,
             "not_established": sorted(lg for lg, r in rows.items() if not r["established"]),
             "profile": f"{p['name']}/{p['version']}", "profile_status": p["status"], "profile_sha256":
             profile_sha256(p), "definition_sha256": gross.definition_sha256(d),

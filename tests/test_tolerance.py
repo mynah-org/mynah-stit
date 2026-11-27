@@ -173,3 +173,133 @@ def test_suite_keeps_measurement_defects_blocking():
     t = {"id": "content", "kind": "content", "evaluator": "asr_cer"}
     rep = suite.evaluate({"schema": suite.SCHEMA, "tests": [t]}, cand, base, att, None, "cand", "base")
     assert rep["verdict"] == "NOT_MEASURED" and any("differs" in (r.get("reason") or "") for r in rep["rows"])
+
+
+# ---------------------------------------------------------------- candidate profile v2 (net clustered gross count)
+def _gross_lang(lang, n, worse_units, per=2, better_units=(), items_hit=None):
+    """n sentences x per items; candidate items of ``worse_units`` gross, of ``better_units`` the baseline's.
+    ``items_hit``: how many items of a worse unit are gross (default all). CER .55: gross, small CER change."""
+    c, b = [], []
+    for u in range(n):
+        for s in range(per):
+            k = f"{lang}{u}s{s}"
+            hit = u in worse_units and s < (per if items_hit is None else items_hit)
+            cv = 0.55 if hit else 0.05
+            bv = 0.55 if u in better_units else 0.05
+            c.append({"item": k, "lang": lang, "unit": f"{lang}{u}", "cer": cv, "wer": cv, "audio": "ok",
+                      "evaluator": "measured"})
+            b.append({"item": k, "lang": lang, "unit": f"{lang}{u}", "cer": bv, "wer": bv, "audio": "ok",
+                      "evaluator": "measured"})
+    return c, b
+
+
+def test_v2_is_a_separate_frozen_candidate_and_v1_stays_the_default():
+    p2 = tolerance.PROFILE_V2
+    assert tolerance.profile_sha256(p2) == tolerance.PROFILE_V2_SHA256 != tolerance.PROFILE_SHA256
+    assert tolerance.profile_sha256() == tolerance.PROFILE_SHA256          # v1 untouched
+    assert p2["version"] == 2 and "not the default" in p2["status"] and "not calibrated" in p2["status"]
+    assert p2["tolerances"] == tolerance.PROFILE["tolerances"] and p2["warning_multiple"] == 2.0
+    assert p2["gross_warning"]["min_net_clustered"] == 3
+    assert p2["gross_definition_sha256"] == gross.DEFINITION_SHA256 == gross.definition_sha256()
+    c, b = _gross_lang("am", 24, {0, 1})
+    assert tolerance.screen(c, b, not_established={})["profile"] == "content_engineering_tolerance/1"
+    assert tolerance.get_profile("content_engineering_tolerance/2") is p2
+    assert tolerance.get_profile(("content_engineering_tolerance", 1)) is tolerance.PROFILE
+    with pytest.raises(ValueError, match="unknown tolerance profile"):
+        tolerance.get_profile("content_engineering_tolerance/3")
+
+
+def test_gross_net_counts_raw_items_and_text_clusters():
+    c, b = _gross_lang("en", 12, {0, 1, 2}, per=4, better_units={5})
+    n = tolerance.gross_net(c, b)
+    assert (n["items_candidate"], n["items_baseline"], n["net_items"]) == (12, 4, 8)
+    assert (n["clusters_worse"], n["clusters_better"], n["net_clustered"], n["cluster_key"]) == (3, 1, 2, "unit")
+    # one sentence gross in all four items: four raw items, one cluster
+    c, b = _gross_lang("en", 12, {0}, per=4)
+    assert tolerance.gross_net(c, b)["net_items"] == 4 and tolerance.gross_net(c, b)["net_clustered"] == 1
+    # abstained items leave the count; a text_cluster on every row overrides the unit
+    c[0]["evaluator"], c[0]["cer"] = "abstained", None
+    assert tolerance.gross_net(c, b)["net_items"] == 3
+    c, b = _gross_lang("en", 12, {0, 1, 2}, per=1)
+    for r in c + b:
+        r["text_cluster"] = "src0" if r["unit"] in ("en0", "en1", "en2") else r["unit"]
+    n = tolerance.gross_net(c, b)
+    assert n["net_clustered"] == 1 and n["cluster_key"] == "text_cluster"
+
+
+def test_v2_suppresses_a_two_sentence_gross_warning_but_keeps_every_raw_difference():
+    c, b = _gross_lang("am", 24, {0, 1})                      # 2 net sentences: +.083 > .06
+    v1 = _check(tolerance.screen(c, b, not_established={}))
+    v2 = _check(tolerance.screen(c, b, profile=tolerance.PROFILE_V2, not_established={}))
+    g1, g2 = v1["languages"]["am"]["gross_rate"], v2["languages"]["am"]["gross_rate"]
+    assert g1["priority_warning"] and g1["point_warning"] and g1["warning_suppressed"] is None
+    assert v1["languages"]["am"]["status"] == "PRIORITY_WARNING"
+    assert not g2["priority_warning"] and g2["point_warning"] and "net clustered gross count 2 < 3" in \
+        g2["warning_suppressed"]
+    for k in ("change", "interval95", "would_be", "tolerance", "warn_above", "rate_candidate", "rate_baseline",
+              "sign_test", "net_gross"):
+        assert g1[k] == g2[k]                                 # raw descriptive differences retained
+    assert g2["net_gross"]["net_clustered"] == 2 and g2["net_gross"]["net_items"] == 4
+    assert v2["languages"]["am"]["status"] != "PRIORITY_WARNING" and "suppressed" in v2["languages"]["am"]["reason"]
+    assert v2["suppressed_warnings"] == ["am", "macro"] and v1["suppressed_warnings"] == []
+    assert v2["profile"] == "content_engineering_tolerance/2" and v2["profile_sha256"] == tolerance.PROFILE_V2_SHA256
+    assert v1["languages"]["am"]["cer"] == v2["languages"]["am"]["cer"]  # gross items stay in the CER rows
+
+
+def test_v2_warns_from_three_net_sentences_and_not_from_one_sentence_in_every_item():
+    c, b = _gross_lang("am", 24, {0, 1, 2})
+    r = _check(tolerance.screen(c, b, profile=tolerance.PROFILE_V2, not_established={}))["languages"]["am"]
+    assert r["gross_rate"]["priority_warning"] and r["status"] == "PRIORITY_WARNING"
+    c, b = _gross_lang("en", 12, {0}, per=4)                  # one sentence, four gross items: +.083
+    v1 = tolerance.screen(c, b, not_established={})["languages"]["en"]["gross_rate"]
+    v2 = tolerance.screen(c, b, profile="content_engineering_tolerance/2",
+                          not_established={})["languages"]["en"]["gross_rate"]
+    assert v1["priority_warning"] and not v2["priority_warning"] and v2["net_gross"]["net_items"] == 4
+    c, b = _gross_lang("am", 24, {0, 1, 2, 3}, better_units={10, 11})   # 4 worse, 2 better: net 2
+    r = tolerance.screen(c, b, profile=tolerance.PROFILE_V2, not_established={})["languages"]["am"]["gross_rate"]
+    assert r["change"] == pytest.approx(2 / 24, abs=1e-6) and not r["priority_warning"]
+
+
+def test_v2_leaves_cer_warnings_alone_and_clusters_translations_in_the_macro_row():
+    sc = _check(tolerance.screen(*_world({"sw": _jit(0.07, 0.05), "yo": _jit(0.0)}), profile=tolerance.PROFILE_V2,
+                                 not_established={}))
+    assert sc["languages"]["sw"]["status"] == "PRIORITY_WARNING" and sc["languages"]["sw"]["cer"]["priority_warning"]
+    c, b = [], []
+    for lg in ("en", "it", "fr"):                             # one net gross sentence in each language: macro +.042
+        cc, bb = _gross_lang(lg, 24, {0})
+        c += cc
+        b += bb
+    m = tolerance.screen(c, b, profile=tolerance.PROFILE_V2, not_established={})["macro"]["gross_rate"]
+    assert m["point_warning"] and m["priority_warning"] and m["net_gross"]["net_clustered"] == 3
+    for r in c + b:                                           # the same source sentence in the three languages
+        r["text_cluster"] = "fleurs-7" if r["unit"].endswith("0") and len(r["unit"]) == 3 else r["unit"]
+    m = tolerance.screen(c, b, profile=tolerance.PROFILE_V2, not_established={})["macro"]["gross_rate"]
+    assert m["point_warning"] and not m["priority_warning"] and m["net_gross"]["net_clustered"] == 1
+    assert m["change"] is not None and m["interval95"] is not None
+
+
+def test_suite_content_rows_accept_the_v2_candidate_by_name():
+    from stit import observation, suite
+    ev = {"name": "asr_cer", "version": "1", "weights_sha256": None, "config_sha256": None}
+    att, cand, base = {}, [], []
+    for u in range(24):
+        for s in range(2):
+            k = f"am/{u}/{s}"
+            att[k] = {"lang": "am", "unit": f"t{u}"}
+            cv = 0.55 if u < 2 else 0.05
+            for m in ("cer", "wer"):
+                cand.append(observation.make(k, "cand", ev, m, cv, lang="am"))
+                base.append(observation.make(k, "base", ev, m, 0.05, lang="am"))
+    out = {}
+    for prof in (None, "content_engineering_tolerance/2"):
+        t = {"id": "content", "kind": "content", "evaluator": "asr_cer", "not_established": {}}
+        if prof:
+            t["tolerance"] = prof
+        rep = suite.evaluate({"schema": suite.SCHEMA, "tests": [t]}, cand, base, att, None, "cand", "base")
+        rows = {r["group"]: r for r in rep["rows"] if r.get("decision")}
+        out[prof] = rows
+        assert rep["verdict"] in ("WARNING", "NOT_CALIBRATED")
+    assert out[None]["am"]["decision"] == "PRIORITY_WARNING" and out[None]["overall"]["profile"].endswith("/1")
+    v2 = out["content_engineering_tolerance/2"]
+    assert v2["am"]["decision"] != "PRIORITY_WARNING" and v2["overall"]["profile"].endswith("/2")
+    assert v2["am"]["screen"]["gross_rate"]["warning_suppressed"] and v2["am"]["screen"]["gross_rate"]["point_warning"]
