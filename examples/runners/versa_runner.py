@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""VERSA runner for STIT: score a STIT items file with a whitelisted VERSA config, write ``stit.observation/1``.
+"""VERSA runner for STIT: score a STIT items file with a whitelisted VERSA config, write ``stit.observation/0``.
 
 RESEARCH PROTOTYPE, optional (docs/research/evaluation-slice.md, "External evaluators: runners"). STIT never imports
 VERSA or a model: this script runs in VERSA's own environment, calls VERSA's scorer as a subprocess, and converts
@@ -43,7 +43,7 @@ import sys
 import time
 from pathlib import Path
 
-SCHEMA = "stit.observation/1"
+SCHEMA = "stit.observation/0"
 MEASURED, ABSTAINED, ERROR = "MEASURED", "ABSTAINED", "ERROR"
 COMPLETION_FIELD = "_versa_completion"          # VERSA's per-row status envelope (versa/completion.py)
 NO_ROW = "VERSA wrote no row for this item (skipped: too short, constant or unreadable audio; see the VERSA log)"

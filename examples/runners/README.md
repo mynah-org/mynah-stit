@@ -1,7 +1,7 @@
 # VERSA runner (research prototype, optional)
 
 `versa_runner.py` scores a STIT items file with [VERSA](https://github.com/wavlab-speech/versa) and writes
-`stit.observation/1` lines (see `docs/research/evaluation-slice.md`, "External evaluators: runners"). It is an
+`stit.observation/0` lines (see `docs/research/evaluation-slice.md`, "External evaluators: runners"). It is an
 example, not a STIT dependency: STIT itself never imports VERSA, torch or a model. The runner uses only the Python
 standard library and calls VERSA's scorer as a subprocess in VERSA's own environment.
 
@@ -9,7 +9,7 @@ standard library and calls VERSA's scorer as a subprocess in VERSA's own environ
 
     items.jsonl --> plan (one VERSA invocation per input role) --> pred.scp / gt.scp / text
                 --> python -m versa.bin.scorer --> per-utterance JSONL (key, values, _versa_completion)
-                --> stit.observation/1, one line per item and measure
+                --> stit.observation/0, one line per item and measure
 
 - **Whitelist.** Only the metrics in `ROLES` run, and each config entry must carry licence notes for code and for
   weights, kept separate. Anything else is a usage error.
