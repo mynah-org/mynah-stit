@@ -13,6 +13,26 @@ standard library and calls VERSA's scorer as a subprocess in VERSA's own environ
 
 - **Whitelist.** Only the metrics in `ROLES` run, and each config entry must carry licence notes for code and for
   weights, kept separate. Anything else is a usage error.
+- **Input checks first.** Every audio file an evaluator would read (the item's audio and the metric's reference)
+  is decoded and checked before VERSA runs (`audio_problems`, numpy only; VERSA itself scores a 0.05 s tone):
+
+  | Check | Default limit | Verdict |
+  |---|---|---|
+  | file cannot be decoded | - | ERROR |
+  | sample rate outside 4-192 kHz | - | ERROR |
+  | NaN / inf samples | any | ERROR |
+  | empty | 0 samples | ABSTAINED |
+  | too short | < 0.3 s | ABSTAINED |
+  | silent | peak < -50 dBFS | ABSTAINED |
+  | DC offset | mean beyond +-0.05 | ABSTAINED |
+  | clipping | > 1 % of samples at or above 0.999 | ABSTAINED |
+  | too little active signal | energy span (frames within 35 dB of the loudest 20 ms frame, as `stit.faults.speech_span`) < 0.3 s | ABSTAINED |
+  | sample rate below the models' band | < 16 kHz | ABSTAINED |
+
+  Only the first channel is judged, as VERSA uses only the first channel. The limits can be overridden with an
+  `"input_checks"` object in the config; unknown keys are a usage error. An invalid item is never sent to VERSA:
+  every measure of every metric that would read the file gets the verdict, with the reason (`invalid input: ...`).
+  `summary.json` lists every invalid file with its facts (duration, peak, DC, clipped share, active span).
 - **Nothing is dropped.** Every item gets one observation per measure of every configured metric:
   - an item without the input a metric needs (no `prompt_audio`, `ref_audio` or `ref_text`): ABSTAINED;
   - an audio path that does not exist, or contains whitespace (VERSA's scp format cannot carry it): ERROR before
@@ -28,6 +48,14 @@ standard library and calls VERSA's scorer as a subprocess in VERSA's own environ
   weights sha256 (over every file of the pinned model, from the provenance file), the config sha256, the model
   revision (`upstream`) and the licence notes. MOS predictors carry `"role": "proxy"`.
 - Extra per-item facts (LID n-best, WER edit counts) go in an optional `detail` field; STIT ignores it.
+- **Result cache (`--cache FILE`).** An append-only JSONL of VERSA results, one entry per metric and item, keyed by
+  the sha256 of the metric identity (VERSA version and sha, metric config with `${WEIGHTS}` unexpanded, weights
+  sha256, model revision) and of the inputs (sha256 of the bytes of every audio file the metric reads, and of the
+  reference text as VERSA receives it). An item whose every metric of a pass is cached is not sent to VERSA; the
+  observations are the same as a fresh run (tested). Only VERSA `success` and `abstained` results are cached, never
+  failures. Paths do not count: a renamed file still hits, a rewritten file misses. One writer at a time.
+- **Several items files.** `--items a.jsonl b.jsonl ...` scores them together, one VERSA invocation per input role,
+  so each model loads once for all of them (for example several checkpoints, as different `system` values).
 
 ## Items
 
@@ -78,7 +106,7 @@ The provenance file is written when the weights are fetched:
 
     CUDA_VISIBLE_DEVICES="" HF_HUB_OFFLINE=1 python versa_runner.py --items items.jsonl --out obs.jsonl \
         --config versa_whitelist.json --provenance provenance.json --work-dir work/ --weights-dir weights/ \
-        [--only vad,speaker] [--timeout 3600]
+        [--only vad,speaker] [--timeout 3600] [--cache scores_cache.jsonl]
 
 `--work-dir` and `--out` must be new paths. The work directory keeps VERSA's inputs, logs, raw scores and a
 `summary.json` with per-pass wall time and coverage per measure and language.
@@ -95,3 +123,11 @@ The provenance file is written when the weights are fetched:
 - `lid` covers the OWSM v4 inventory; the inventory list in the config limits which item languages are judged.
 - UTMOS is trained on English synthetic-speech ratings; it is a proxy and never a gate.
 - Corpus-level VERSA metrics (FAD, KID) do not fit the per-item contract and are not supported here.
+- VERSA scores one utterance at a time: its `batch_size` only groups utterances between writes, so it does not
+  change the cost per clip. The fixed cost is the model load of each invocation; several items files in one run
+  share it.
+- `mcd_f0` cost is dominated by WORLD analysis (Harvest F0) of BOTH signals, not by the DTW. VERSA's fastdtw
+  (radius 1) is an approximation: an exact DTW over the same features gives a slightly lower MCD and can change
+  the F0 correlation noticeably on some pairs. Reference-side features are recomputed for every pair; the result
+  cache only helps when both audio files are unchanged.
+- The input checks are energy and sample statistics, not voice activity: a clip of noise passes them.

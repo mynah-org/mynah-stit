@@ -86,6 +86,12 @@ A first prototype wraps VERSA (`examples/runners/versa_runner.py`, README next t
 whose code and weights licences permit commercial use (Silero VAD, RawNet3 speaker similarity, MCD / F0, OWSM v4
 spoken LID, faster-whisper as a second recogniser, UTMOS as a proxy), a pinned VERSA commit and model revisions,
 the weights sha256 in the identity, and every item VERSA skips or fails on reported as ERROR with a reason.
+Input audio is checked before any evaluator sees it (unreadable, implausible sample rate, NaN / inf: ERROR; empty,
+too short, silent, DC offset, clipped, too little active signal: ABSTAINED), because VERSA itself scores a 0.05 s
+tone. An optional result cache reuses a VERSA result only for the same metric identity and the same input bytes
+(sha256), so a rerun on unchanged inputs (the real-speech baseline, an already scored checkpoint) costs only the
+hashing. Calibration cells from this
+runner are development material: none supports a gate yet.
 
 ## Towards a phonetic capability atlas
 

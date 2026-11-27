@@ -7,6 +7,7 @@ import math
 import sys
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 from stit import observation
@@ -49,13 +50,19 @@ def by(obs):
     return {(o["item"], o["measure"]): o for o in obs}
 
 
-def test_runner_uses_the_standard_library_only():
-    tree = ast.parse(RUNNER.read_text())
-    mods = {(n.module if isinstance(n, ast.ImportFrom) else a.name).split(".")[0]
-            for n in ast.walk(tree) if isinstance(n, (ast.Import, ast.ImportFrom))
+def _imports(nodes):
+    return {(n.module if isinstance(n, ast.ImportFrom) else a.name).split(".")[0]
+            for n in nodes if isinstance(n, (ast.Import, ast.ImportFrom))
             for a in (n.names if isinstance(n, ast.Import) else [n])}
-    assert mods <= {"__future__", "argparse", "hashlib", "json", "math", "os", "subprocess", "sys", "time",
-                    "pathlib"}, mods
+
+
+def test_runner_uses_the_standard_library_only_except_inside_the_input_checks():
+    tree = ast.parse(RUNNER.read_text())
+    assert _imports(tree.body) <= {"__future__", "argparse", "hashlib", "json", "math", "os", "subprocess", "sys",
+                                   "time", "pathlib"}
+    funcs = {f.name: f for f in ast.walk(tree) if isinstance(f, ast.FunctionDef)}
+    lazy = {name: _imports(ast.walk(f)) for name, f in funcs.items() if _imports(ast.walk(f))}
+    assert lazy == {"active_span": {"numpy"}, "audio_problems": {"numpy"}, "check_file": {"soundfile"}}, lazy
 
 
 def test_shipped_whitelist_is_valid_and_excludes_restricted_metrics():
@@ -230,7 +237,7 @@ with open(a.output_file, "w") as f:
         if "crash" in path:
             sys.exit("cannot read " + path)
         f.write(json.dumps({"key": key, "spk_similarity": 0.5, "_versa_completion": {"metrics": {
-            "speaker": {"status": "success"}}}}) + "\\n")
+            "speaker": {"status": "success", "fields": ["spk_similarity"]}}}}) + "\\n")
         f.flush()
 '''
 
@@ -266,3 +273,178 @@ def test_a_metric_that_fails_to_load_fails_every_item_with_the_same_reason(fake_
     assert rows == [] and sorted(errors) == ["k000000", "k000001", "k000002"]
     assert all(v.startswith("VERSA invocation failed before scoring any item") for v in errors.values())
     assert len(timing["invocations"]) == 2
+
+
+# --------------------------------------------------------------------------------------------- input checks
+SR = 16000
+
+
+def speechlike(seconds=2.0, sr=SR, amp=0.3, seed=0):
+    """Amplitude-modulated noise: no DC, no clipping, active over the whole clip (synthetic, not speech)."""
+    rng = np.random.default_rng(seed)
+    t = np.arange(int(seconds * sr)) / sr
+    return amp * rng.standard_normal(len(t)).clip(-3, 3) / 3 * (0.6 + 0.4 * np.sin(2 * np.pi * 3 * t))
+
+
+def test_a_valid_clip_passes_and_reports_its_facts():
+    st, why, facts = vr.audio_problems(speechlike(), SR)
+    assert st is None and why == ""
+    assert facts["seconds"] == 2.0 and facts["channels"] == 1 and facts["clip_share"] == 0.0
+    assert facts["active_s"] > 1.9 and abs(facts["dc"]) < 0.01
+
+
+@pytest.mark.parametrize("x, sr, status, words", [
+    (np.zeros(0), SR, "ABSTAINED", "empty audio"),
+    (speechlike(0.05), SR, "ABSTAINED", "shorter than 0.3 s"),               # the tone the prototype scored
+    (np.zeros(SR * 2), SR, "ABSTAINED", "silent"),
+    (speechlike() * 1e-4, SR, "ABSTAINED", "silent"),                        # peak about -70 dBFS
+    (speechlike() * 0.1 + 0.2, SR, "ABSTAINED", "DC offset"),
+    (np.clip(speechlike() * 20, -1, 1), SR, "ABSTAINED", "clipped"),
+    (np.concatenate([np.zeros(SR), speechlike(0.1), np.zeros(SR)]), SR, "ABSTAINED", "active span"),
+    (speechlike(sr=8000), 8000, "ABSTAINED", "below 16000 Hz"),
+    (speechlike(), 1000, "ERROR", "implausible sample rate"),
+    (np.where(np.arange(SR * 2) == 7, np.nan, speechlike()), SR, "ERROR", "non-finite"),
+    (np.where(np.arange(SR * 2) == 7, np.inf, speechlike()), SR, "ERROR", "non-finite"),
+])
+def test_invalid_clips_are_never_valid(x, sr, status, words):
+    st, why, _ = vr.audio_problems(x, sr)
+    assert st == status and why.startswith("invalid input:") and words in why, why
+
+
+def test_limits_are_overridable_and_only_the_first_channel_is_judged():
+    assert vr.audio_problems(speechlike(0.2), SR, {"min_seconds": 0.1, "min_active_seconds": 0.1})[0] is None
+    x = np.stack([speechlike(), np.zeros(SR * 2)], axis=1)                  # VERSA uses channel 0
+    st, _, facts = vr.audio_problems(x, SR)
+    assert st is None and facts["channels"] == 2
+    assert vr.audio_problems(x[:, ::-1], SR)[0] == "ABSTAINED"
+
+
+def test_active_span_matches_stit_speech_span():
+    from stit.faults import speech_span
+    rng = np.random.default_rng(3)
+    for _ in range(5):
+        x = np.concatenate([np.zeros(int(rng.uniform(0, 1) * SR)), speechlike(rng.uniform(0.3, 2), seed=4),
+                            np.zeros(int(rng.uniform(0, 1) * SR))]).astype(np.float32)
+        assert vr.active_span(x, SR) == speech_span(x, SR)
+
+
+def test_check_file_reads_real_files_and_reports_unreadable_ones(tmp_path):
+    import soundfile as sf
+    good = tmp_path / "good.wav"
+    sf.write(str(good), speechlike().astype(np.float32), SR)
+    assert vr.check_file(str(good))[0] is None
+    short = tmp_path / "short.wav"
+    sf.write(str(short), speechlike(0.05).astype(np.float32), SR)
+    assert vr.check_file(str(short))[0] == "ABSTAINED"
+    bad = tmp_path / "bad.wav"
+    bad.write_bytes(b"RIFF....not a wave file")
+    st, why, _ = vr.check_file(str(bad))
+    assert st == "ERROR" and why.startswith("invalid input: unreadable audio")
+
+
+def test_plan_keeps_invalid_inputs_away_from_versa():
+    its = items(4)
+    verdict = {"/a/1.wav": ("ABSTAINED", "invalid input: empty audio", {}),
+               "/a/2.wav": ("ERROR", "invalid input: unreadable audio (x)", {}),
+               "/p/3.wav": ("ABSTAINED", "invalid input: silent", {})}
+    check = lambda path: verdict.get(path, (None, "", {}))                  # noqa: E731
+    ps = {p["role"]: p for p in vr.plan(its, [entry("vad"), entry("speaker")], exists=lambda _: True, check=check)}
+    assert list(ps[None]["keys"].values()) == [0, 3]                         # the bad prompt does not matter to vad
+    assert ps[None]["abstain"] == {1: "audio: invalid input: empty audio"}
+    assert ps[None]["error"] == {2: "audio: invalid input: unreadable audio (x)"}
+    assert list(ps["prompt_audio"]["keys"].values()) == [0]
+    assert ps["prompt_audio"]["abstain"][3] == "prompt_audio: invalid input: silent"
+    obs = by(vr.convert(its, ps[None], [], PROV))
+    assert obs[("it/1/real", "vad_speech_s")]["status"] == "ABSTAINED"
+    assert obs[("it/2/real", "vad_speech_s")]["status"] == "ERROR"
+
+
+# --------------------------------------------------------------------------------------------- cache
+def test_cache_key_follows_metric_identity_and_input_content():
+    its = items(1)
+    p = one_pass(its, "fwhisper_wer")
+    sha = {"/a/0.wav": "a" * 64}.get
+    e = p["entries"][0]
+    k = vr.cache_key(e, PROV, vr.cache_inputs(p, its[0], sha))
+    assert k == vr.cache_key(json.loads(json.dumps(e)), PROV, vr.cache_inputs(p, its[0], sha))
+    e2 = json.loads(json.dumps(e))
+    e2["versa"]["beam_size"] = 1
+    assert vr.cache_key(e2, PROV, vr.cache_inputs(p, its[0], sha)) != k              # metric config
+    e3 = dict(e, licence={"code": "x", "weights": "y"})
+    assert vr.cache_key(e3, PROV, vr.cache_inputs(p, its[0], sha)) == k              # licence notes do not count
+    prov2 = json.loads(json.dumps(PROV))
+    prov2["versa"]["git_sha"] = "0" * 40
+    assert vr.cache_key(e, prov2, vr.cache_inputs(p, its[0], sha)) != k              # VERSA version
+    assert vr.cache_key(e, PROV, vr.cache_inputs(p, its[0], {"/a/0.wav": "b" * 64}.get)) != k   # audio bytes
+    its2 = items(1, ref_text="ciao  a\ttutti")                                       # same text for VERSA
+    assert vr.cache_key(e, PROV, vr.cache_inputs(p, its2[0], sha)) == k
+    its3 = items(1, ref_text="ciao a voi")
+    assert vr.cache_key(e, PROV, vr.cache_inputs(p, its3[0], sha)) != k
+
+
+def test_only_successes_and_abstentions_are_cached_and_a_cached_row_converts_identically(tmp_path):
+    its = items(2)
+    p = one_pass(its, "speaker")
+    rows = [ok_row("k000000", "speaker", spk_similarity=0.7),
+            {"key": "k000001", "_versa_completion": {"metrics": {"speaker": {"status": "failed", "error": "x"}}}}]
+    rows[0]["_versa_completion"]["metrics"]["speaker"]["fields"] = ["spk_similarity"]
+    assert vr.split_row(rows[1], "speaker") is None
+    part = vr.split_row(rows[0], "speaker")
+    c = vr.ScoreCache(str(tmp_path / "c.jsonl"))
+    c.put("K", part)
+    (tmp_path / "c.jsonl").open("a").write('{"schema": "other", "key": "Z", "value": {}}\n{"trunc')
+    c2 = vr.ScoreCache(str(tmp_path / "c.jsonl"))
+    assert set(c2.data) == {"K"}
+    again = vr.join_parts("k000000", {"speaker": c2.get("K")})
+    sub = dict(p, keys={"k000000": 0})
+    assert vr.convert(its, sub, [again], PROV) == vr.convert(its, sub, rows[:1], PROV)
+
+
+def _write_inputs(tmp, n=3):
+    import soundfile as sf
+    its = []
+    for i in range(n):
+        a, pr = tmp / f"a{i}.wav", tmp / f"p{i}.wav"
+        sf.write(str(a), speechlike(seed=i).astype(np.float32), SR)
+        sf.write(str(pr), speechlike(seed=10 + i).astype(np.float32), SR)
+        its.append({"item": f"x/{i}", "system": "ckpt1", "lang": "en", "condition": "tts", "audio": str(a),
+                    "prompt_audio": str(pr)})
+    short = tmp / "short.wav"
+    sf.write(str(short), speechlike(0.05).astype(np.float32), SR)
+    its.append({"item": "x/short", "system": "ckpt1", "lang": "en", "condition": "tts", "audio": str(short),
+                "prompt_audio": str(tmp / "p0.wav")})
+    (tmp / "items.jsonl").write_text("".join(json.dumps(i) + "\n" for i in its))
+    (tmp / "cfg.json").write_text(json.dumps({"schema": "stit.versa_whitelist/1", "metrics": [entry("speaker")]}))
+    (tmp / "prov.json").write_text(json.dumps(PROV))
+    return its
+
+
+def test_main_checks_inputs_and_a_second_run_is_served_from_the_cache(fake_versa):
+    t = fake_versa
+    _write_inputs(t)
+    common = ["--items", str(t / "items.jsonl"), "--config", str(t / "cfg.json"), "--provenance",
+              str(t / "prov.json"), "--python", sys.executable, "--cache", str(t / "cache.jsonl")]
+    assert vr.main(common + ["--out", str(t / "o1.jsonl"), "--work-dir", str(t / "w1")]) == 0
+    assert vr.main(common + ["--out", str(t / "o2.jsonl"), "--work-dir", str(t / "w2")]) == 0
+    o1, o2 = (t / "o1.jsonl").read_text(), (t / "o2.jsonl").read_text()
+    assert o1 == o2
+    obs = by([json.loads(x) for x in o1.splitlines()])
+    assert obs[("x/short", "spk_similarity")]["status"] == "ABSTAINED"
+    assert "shorter than 0.3 s" in obs[("x/short", "spk_similarity")]["reason"]
+    assert [obs[(f"x/{i}", "spk_similarity")]["status"] for i in range(3)] == ["MEASURED"] * 3
+    s1, s2 = (json.loads((t / w / "summary.json").read_text()) for w in ("w1", "w2"))
+    assert len(s1["passes"]["prompt_audio"]["invocations"]) == 1 and s1["cache"]["stored"] == 3
+    assert s2["passes"]["prompt_audio"]["invocations"] == [] and s2["passes"]["prompt_audio"]["cache_hits"] == 3
+    assert list(s1["input_checks"]["invalid"]) == [str(t / "short.wav")]
+
+
+def test_several_items_files_are_scored_in_one_invocation(fake_versa):
+    t = fake_versa
+    its = _write_inputs(t)
+    (t / "ckpt2.jsonl").write_text("".join(json.dumps(dict(i, system="ckpt2")) + "\n" for i in its))
+    args = ["--items", str(t / "items.jsonl"), str(t / "ckpt2.jsonl"), "--config", str(t / "cfg.json"),
+            "--provenance", str(t / "prov.json"), "--python", sys.executable, "--out", str(t / "o.jsonl"),
+            "--work-dir", str(t / "w")]
+    assert vr.main(args) == 0
+    s = json.loads((t / "w" / "summary.json").read_text())
+    assert s["items"] == 8 and len(s["passes"]["prompt_audio"]["invocations"]) == 1
