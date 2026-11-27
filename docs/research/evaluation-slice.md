@@ -226,6 +226,16 @@ change must exceed 2 x the tolerance AND the **net clustered gross count** must 
   `suppressed_warnings`. Gross failures stay in the CER / WER denominators under both profiles.
 - Select it with `profile=tolerance.PROFILE_V2`, or `"tolerance": "content_engineering_tolerance/2"` in a content
   suite test.
+- SIMULATED, pre-registered, v1 and v2 on the same draws (9 worlds x 20 scenarios x 400 whole 21-language
+  evaluations, real per-sentence CER of one lineage plus one synthetic world): v2 lowers the null rate of evaluations
+  with at least one gross-rate warning from .512 to .289 (mean of 8 null worlds; -68 to -82 % in the A/A and full-set
+  worlds, 0 to -39 % in the close-pair worlds, where the null warnings already come from >= 3 sentences), and the
+  false gross warning per row from .036 to .020. It costs power where an item is a sentence (one seed, one voice):
+  a 2 x regression is warned .66 -> .38 (12 sentences x 2 voices) and .66 -> .43 (24 x 1), a 3 x one .74 -> .51; rows
+  with 2-4 items per sentence lose <= .03. One language regressed by 3 x is missed .245 -> .369 (pooled over worlds
+  and targets); wrong-language gross flags fall .53 -> .35. Macro gross warnings and every CER row are identical.
+  Consequence: in single-item rows v2 behaves like a point threshold of 3 / n sentences (.125 at 24 sentences),
+  not 2 x the tolerance.
 
 ## Three classes of rows
 
