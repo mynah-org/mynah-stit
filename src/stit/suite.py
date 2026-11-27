@@ -14,16 +14,27 @@ RESEARCH SLICE (docs/research/evaluation-slice.md). A suite is data, not code:
 
 Per test and group the report keeps the complete denominators: attempted (the universe), measured, abstained,
 error, missing. ``missing_as``: "failed" (default; no observation counts as a failure) or "unknown" (the rate is
-reported as bounds). Verdicts:
-- NOT_MEASURED: no usable calibration for the evaluator identity and scope, fewer than ``min_n`` measured items, or
-  more than ``max_abstain`` of the attempted items abstained / errored (an evaluator that abstains is not a pass);
-- FAIL / WARNING / PASS: the candidate's rate against ``max_rate`` / ``warn_rate``;
-- the paired comparison uses ``stit.paired`` over units: PASS only under a declared ``compare.margin`` with the whole
-  interval below it and minimum evidence (``min_units`` / ``min_items``); FAIL when the interval is entirely above the
-  margin, or (without a margin) when the candidate is significantly worse; otherwise INCONCLUSIVE, which blocks like
-  NOT_MEASURED and is never described as a defect;
-- runner ERRORs above ``max_error`` (default 0) make the row NOT_MEASURED (infrastructure); rows keep proven failures,
-  unknowns by cause (abstained / error / missing) and the policy rate separately.
+reported as bounds).
+
+Three classes of rows, kept apart in code (``row["class"]``, ``row["compare"]["class"]``) and in the report:
+- DETERMINISTIC CONTRACT (``"deterministic_contract"``): a fact about the inputs that is true or false without
+  sampling. The measurement contract of every row: no usable calibration for the evaluator identity and scope, fewer
+  than ``min_n`` measured items, more than ``max_abstain`` of the attempted items abstained / errored, runner ERRORs
+  above ``max_error`` (default 0, infrastructure), non-boolean values, several evaluator identities, a baseline
+  evaluator that differs, no item measured in both systems -> NOT_MEASURED (blocks like FAIL, never a pass). A test
+  declared ``"class": "contract"`` (e.g. missing audio, manifest integrity: deterministic measures, never a
+  detector with false positives) also judges the candidate's rate against ``max_rate`` / ``warn_rate``:
+  FAIL / WARNING / PASS.
+- ENGINEERING TOLERANCE (``"engineering_tolerance"``, the default for the rate of a test that is not declared a
+  contract): ``max_rate`` / ``warn_rate`` are owner tolerances on an observed rate, not calibrated thresholds:
+  above ``max_rate`` -> PRIORITY_WARNING, above ``warn_rate`` -> INVESTIGATE (both suite level WARNING, non-blocking),
+  else WITHIN_TOLERANCE (level NOT_CALIBRATED: neither a pass nor a block); ``would_be`` keeps FAIL / WARNING / PASS.
+- STATISTICAL INFERENCE (``"statistical_inference"``): the paired comparison (``stit.paired`` over units: sign test,
+  interval, rule of three, ``compare.margin``, minimum evidence). Uncalibrated by default: core FAIL -> INVESTIGATE
+  (WARNING, non-blocking), core PASS / INCONCLUSIVE -> NOT_CALIBRATED; ``would_be`` keeps the core verdict and the
+  interval stays in the row. Only ``compare.confirmatory: true`` with a ``compare.calibrated_by`` reference (the
+  calibration study that licenses this row) restores PASS / FAIL / INCONCLUSIVE (INCONCLUSIVE then blocks like
+  NOT_MEASURED). Rows keep proven failures, unknowns by cause (abstained / error / missing) and the policy rate.
 Boolean measures only in this slice (value true = the failure the test is about), except ``"kind": "content"``
 tests: numeric CER / WER observations reported by ``stit.gross`` and screened by ``stit.tolerance`` against the
 owner engineering tolerance profile (``run_content``): non-blocking warnings and information only, never PASS / FAIL /
@@ -42,7 +53,32 @@ from .observation import ABSTAINED, ERROR, MEASURED, evaluator_id
 from .verdict import FAIL, INFO, NOT_CALIBRATED, NOT_MEASURED, PASS, WARNING, Finding, overall
 
 SCHEMA = "stit.suite/0"
-INCONCLUSIVE = "INCONCLUSIVE"     # a row-level outcome; it blocks like NOT_MEASURED (never a pass)
+INCONCLUSIVE = "INCONCLUSIVE"     # a confirmatory row-level outcome; it blocks like NOT_MEASURED (never a pass)
+STATISTICAL, CONTRACT, TOLERANCE = "statistical_inference", "deterministic_contract", "engineering_tolerance"
+PRIORITY_WARNING, INVESTIGATE, WITHIN_TOLERANCE = "PRIORITY_WARNING", "INVESTIGATE", "WITHIN_TOLERANCE"
+# decisions of non-confirmatory statistical rows and tolerance rows -> suite levels (never PASS / FAIL / HOLD)
+DECISION_LEVEL = {PRIORITY_WARNING: WARNING, INVESTIGATE: WARNING, NOT_CALIBRATED: NOT_CALIBRATED,
+                  WITHIN_TOLERANCE: NOT_CALIBRATED, NOT_MEASURED: NOT_MEASURED}
+
+
+def _statistical_decision(res: dict, c: dict) -> dict:
+    """Class and decision of a paired (statistical inference) row, in place (pure). ``would_be`` keeps the core
+    verdict; without a declared calibration the row never PASSes or FAILs."""
+    core = res["verdict"]
+    res["class"], res["would_be"] = STATISTICAL, core
+    if c.get("confirmatory"):
+        res["calibration"] = c["calibrated_by"]
+        res["confirmatory"] = True
+        return res
+    res["confirmatory"] = False
+    res["calibration"] = NOT_CALIBRATED
+    if core == NOT_MEASURED:                              # no item measured in both systems: a measurement defect
+        return res
+    res["verdict"] = INVESTIGATE if core == FAIL else NOT_CALIBRATED
+    res["reason"] = (f"{res.get('reason')}; " if res.get("reason") else "") + (
+        "FAIL evidence from an uncalibrated paired row, not confirmed" if core == FAIL else
+        "no confirmatory verdict from an uncalibrated paired row")
+    return res
 
 
 def load(path: str) -> dict:
@@ -114,6 +150,8 @@ def _compare(t: dict, items: list, co: dict, bo: dict, unit_of) -> dict:
         fc, fb = _failed(sc, t), _failed(sb, t)
         pairs.append((unit_of(i), None if fc is None else int(fc), None if fb is None else int(fb)))
     c = t["compare"]
+    if c.get("confirmatory") and not isinstance(c.get("calibrated_by"), str):
+        raise ValueError(f"{t['id']}: compare.confirmatory needs compare.calibrated_by (the calibration study)")
     res = paired.compare(pairs, "binary", margin=c.get("margin"), alpha=c.get("alpha", 0.05),
                          min_units=c.get("min_units", 10), min_items=c.get("min_items", 20), boot=c.get("boot", 2000),
                          interval=c.get("interval", "t"))
@@ -124,7 +162,7 @@ def _compare(t: dict, items: list, co: dict, bo: dict, unit_of) -> dict:
             and res["verdict"] == PASS:
         res.update(verdict=INCONCLUSIVE, reason=f"{res['items_unknown']} of {len(items)} pairs unknown "
                                                 f"(> {c.get('max_unknown', 0.1):.0%})")
-    return res
+    return _statistical_decision(res, c)
 
 
 def run_test(t: dict, cand: list, base: list | None, attempted: dict | None, reg: dict | None,
@@ -135,7 +173,12 @@ def run_test(t: dict, cand: list, base: list | None, attempted: dict | None, reg
     Policies: ``abstain_as`` / ``missing_as`` "failed" (default: an untranscribable or missing output counts as a
     failure of the system) or "unknown" (the rate is then given as bounds). Runner errors are always unknown.
     ``role``: "confirmatory" (default) rows decide the suite verdict; "descriptive" rows are reported only (a
-    per-language breakdown with ~50 items per cell has little power and many comparisons)."""
+    per-language breakdown with ~50 items per cell has little power and many comparisons). ``class``: "contract"
+    (the rate is a deterministic integrity contract: PASS / FAIL) or "tolerance" (default: an engineering tolerance,
+    warnings only); see the module docstring for the three row classes."""
+    if t.get("class", "tolerance") not in ("contract", "tolerance"):
+        raise ValueError(f"{t['id']}: class must be 'contract' or 'tolerance', not {t.get('class')!r}")
+    rate_class = CONTRACT if t.get("class") == "contract" else TOLERANCE
     by = t.get("by", "lang")
     co = _select(cand, t, cand_system)
     bo = _select(base, t, base_system) if base is not None else None
@@ -207,7 +250,9 @@ def run_test(t: dict, cand: list, base: list | None, attempted: dict | None, reg
         if t.get("abstain_as", "failed") == "unknown" and n and (cnt["abstained"] + cnt["error"]) / n > \
                 t.get("max_abstain", 0.2):
             reasons.append(f"{cnt['abstained'] + cnt['error']} of {n} items abstained or errored")
-        if reasons:
+        row["class"] = rate_class
+        row["measurement_contract"] = "violated: " + "; ".join(reasons) if reasons else "ok"
+        if reasons:                                   # deterministic measurement contract: blocks
             row.update(verdict=NOT_MEASURED, reason="; ".join(reasons))
         else:
             v = PASS
@@ -215,15 +260,21 @@ def run_test(t: dict, cand: list, base: list | None, attempted: dict | None, reg
                 v = FAIL
             elif t.get("warn_rate") is not None and rate > t["warn_rate"]:
                 v = WARNING
-            row["verdict"] = v
+            row["would_be"] = v
+            if rate_class == CONTRACT:
+                row["verdict"] = row["decision"] = v
+            else:                                     # engineering tolerance on an observed rate: warnings only
+                row["decision"] = {FAIL: PRIORITY_WARNING, WARNING: INVESTIGATE, PASS: WITHIN_TOLERANCE}[v]
+                row["verdict"] = DECISION_LEVEL[row["decision"]]
         if bo is not None and t.get("compare") and row["verdict"] != NOT_MEASURED:
             if ids_b != ids_c:
-                row["compare"] = {"verdict": NOT_MEASURED, "reason": f"baseline evaluator {ids_b} differs from "
-                                                                     f"the candidate's {ids_c}"}
+                row["compare"] = {"class": CONTRACT, "verdict": NOT_MEASURED, "reason": f"baseline evaluator {ids_b} "
+                                  f"differs from the candidate's {ids_c}"}
             else:
                 row["compare"] = _compare(t, items, co, bo, unit_of)
             cv = row["compare"]["verdict"]
-            row["verdict"] = overall([{"level": row["verdict"]}, {"level": NOT_MEASURED if cv == INCONCLUSIVE else cv}])
+            lv = NOT_MEASURED if cv == INCONCLUSIVE else DECISION_LEVEL.get(cv, cv)
+            row["verdict"] = overall([{"level": row["verdict"]}, {"level": lv}])
             if cv == INCONCLUSIVE:
                 row["inconclusive"] = True
         rows.append(row)
@@ -389,13 +440,17 @@ def render(rep: dict) -> str:
             continue
         rate = r.get("rate") if r.get("rate") is not None else r.get("rate_bounds")
         tag = "" if r.get("role", "confirmatory") == "confirmatory" else " (descriptive)"
+        if r.get("class"):
+            wb = r.get("would_be")
+            tag += f" [{r['class']}" + (f", would be {wb}" if wb not in (None, r["verdict"]) else "") + "]"
         s = (f"{r['verdict']:12s} {r['test']}{tag} [{r['group']}] attempted {r.get('attempted')} bad {r.get('bad')} "
              f"abstained {r.get('abstained')} missing {r.get('missing')} error {r.get('error')} rate {rate}")
         if r.get("compare"):
             c = r["compare"]
             if "table" in c:
-                s += (f" | vs baseline: units worse {c['units_worse']} better {c['units_better']} of {c['units']}, "
-                      f"p {c['p_sign_units']} ({c['verdict']}); table {c['table']}")
+                s += (f" | vs baseline ({c.get('class')}): units worse {c['units_worse']} better {c['units_better']}"
+                      f" of {c['units']}, p {c['p_sign_units']}, interval {c.get('interval95')} ({c['verdict']}, "
+                      f"would be {c.get('would_be')}); table {c['table']}")
             else:
                 s += f" | vs baseline: {c['verdict']} ({c.get('reason')})"
         if r.get("reason"):

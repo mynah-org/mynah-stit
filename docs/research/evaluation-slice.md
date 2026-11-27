@@ -208,6 +208,39 @@ apart and none is derived from another:
 | training variability | how much two trainings / seeds of the same recipe differ | A/A seed replays on the final sets (per-language unit sd, used as the `t_floor` floor); +.03 per-language CER rule false-alarms in 6-9 % of A/A cells | independent training reruns (not only decoding seeds); a floor for new languages |
 | statistical power | the smallest change a row detects at its size | SIMULATED: FAIL .45 at +.05 / .76 at +.08 per language; hi (12 sentences), rw / am cannot see +.10 | larger per-language sets (>= 30-40 sentences); a power study per new set |
 
+### Candidate profile v2 for gross-rate warnings (not the default)
+
+`stit.tolerance.PROFILE_V2` (`content_engineering_tolerance` v2, sha256 pinned by a test) is a candidate pending owner
+review; v1 stays the default and is unchanged. It keeps every v1 tolerance, the 2 x warning multiple, the CER rows and
+the frozen gross definition, and adds one rule for gross-rate priority warnings (per language and macro): the point
+change must exceed 2 x the tolerance AND the **net clustered gross count** must be at least 3.
+
+- Net clustered gross count (`tolerance.gross_net`): over item pairs with a model result in both systems, per text
+  cluster the candidate's gross items minus the baseline's; the count is the clusters with a positive sum minus the
+  clusters with a negative sum. A cluster is the row's `text_cluster` when every row carries one (for example the
+  source sentence of a translation set, so translations of one sentence count once in the macro row), else its unit
+  (a sentence within a language; its seeds and voices are items of one cluster). With cluster = unit it equals the
+  gross sign test's units worse minus units better. The raw item difference (`net_items`) is reported next to it.
+- A suppressed warning never removes information: the row keeps `change`, `interval95`, `would_be`, `point_warning`
+  (the 2 x point rule alone), `net_gross` and `warning_suppressed` (the reason); the screen lists
+  `suppressed_warnings`. Gross failures stay in the CER / WER denominators under both profiles.
+- Select it with `profile=tolerance.PROFILE_V2`, or `"tolerance": "content_engineering_tolerance/2"` in a content
+  suite test.
+
+## Three classes of rows
+
+Every row the slice emits belongs to exactly one class, and the class is written into the row:
+
+| class | what it is | outcomes | blocks? |
+|---|---|---|---|
+| deterministic contract (`deterministic_contract`) | a fact about the inputs that holds or not without sampling: missing audio / output for an attempted item, manifest integrity, evaluator identity (a baseline evaluator that differs, several identities), a usable calibration record, runner errors, minimum measured items, abstention share | PASS / FAIL for a test declared `"class": "contract"`; NOT_MEASURED for a violated measurement contract | yes (FAIL, NOT_MEASURED) |
+| engineering tolerance (`engineering_tolerance`) | an owner tolerance on an observed value: a suite test's `max_rate` / `warn_rate` (default class of a rate), the `stit.tolerance` content profiles | PRIORITY_WARNING / INVESTIGATE (level WARNING), WITHIN_TOLERANCE or NOT_CALIBRATED (level NOT_CALIBRATED); `would_be` keeps the threshold verdict | no |
+| statistical inference (`statistical_inference`) | a paired comparison (`stit.paired`: sign test, interval, margin) or an interval-based content row | uncalibrated (default): core FAIL -> INVESTIGATE, core PASS / INCONCLUSIVE -> NOT_CALIBRATED, `would_be` = the core verdict, interval kept; confirmatory only with `compare.confirmatory: true` and a `compare.calibrated_by` reference | no, unless declared confirmatory with a calibration reference |
+
+A contract must be a deterministic measure: a detector with false positives (a tail detector, a recogniser threshold)
+is never a contract, even at `max_rate: 0`. As of 2026-11-27 no statistical row of the slice is calibrated, so no
+suite row infers a confirmatory PASS / FAIL / HOLD from an interval or a sign test.
+
 ## Not yet done
 
 - `wrong_label`, `unseen_speaker` and `unseen_word` tests; acoustic evaluators (a first one, for Czech ř, is the next

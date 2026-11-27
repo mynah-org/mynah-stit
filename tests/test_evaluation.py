@@ -123,7 +123,10 @@ def test_abstentions_and_missing_items_count_as_failures_by_default():
     att = {str(i): {"lang": "en"} for i in range(100)}
     cand = _obs("c", {**{str(i): False for i in range(81)}, **{str(i): "abst" for i in range(81, 100)}})
     r = _run(dict(TEST, compare=None, max_rate=0.02), cand, att=att)["rows"][0]
-    assert (r["abstained"], r["rate"], r["verdict"]) == (19, 0.19, "FAIL")     # was PASS before the fix
+    assert (r["abstained"], r["rate"], r["would_be"]) == (19, 0.19, "FAIL")    # was PASS before the fix
+    assert (r["class"], r["decision"], r["verdict"]) == ("engineering_tolerance", "PRIORITY_WARNING", "WARNING")
+    r = _run(dict(TEST, compare=None, max_rate=0.02, **{"class": "contract"}), cand, att=att)["rows"][0]
+    assert (r["class"], r["verdict"]) == ("deterministic_contract", "FAIL")
     r = _run(dict(TEST, compare=None, abstain_as="unknown", max_abstain=0.5), cand, att=att)["rows"][0]
     assert r["rate"] is None and r["rate_bounds"] == [0.0, 0.19]
     miss = _obs("c", {str(i): False for i in range(90)})
@@ -136,7 +139,8 @@ def test_paired_table_keeps_abstained_and_missing_items():
     base = _obs("b", {str(i): False for i in range(60)})
     cand = _obs("c", {**{str(i): False for i in range(50)}, **{str(i): "abst" for i in range(50, 60)}})
     c = _run(dict(TEST, max_rate=0.5, warn_rate=None), cand, base, att)["rows"][0]["compare"]
-    assert c["table"]["abstained|ok"] == 10 and c["units_worse"] == 10 and c["verdict"] == "FAIL"
+    assert c["table"]["abstained|ok"] == 10 and c["units_worse"] == 10 and c["would_be"] == "FAIL"
+    assert c["verdict"] == "INVESTIGATE" and c["class"] == "statistical_inference" and not c["confirmatory"]
 
 
 def test_clustered_units_are_one_observation():
@@ -144,7 +148,8 @@ def test_clustered_units_are_one_observation():
     base = _obs("b", {k: False for k in att})
     worse = {k: k.startswith(("0/", "1/", "2/", "3/")) for k in att}        # 4 units, both seeds each
     c = _run(dict(TEST, max_rate=0.5, warn_rate=None), _obs("c", worse), base, att)["rows"][0]["compare"]
-    assert c["units_worse"] == 4 and c["p_sign_units"] == 0.125 and c["verdict"] == "INCONCLUSIVE"  # 8 items, 4 units
+    assert c["units_worse"] == 4 and c["p_sign_units"] == 0.125 and c["would_be"] == "INCONCLUSIVE"  # 8 items, 4 units
+    assert c["verdict"] == "NOT_CALIBRATED"
 
 
 def test_identity_mismatch_and_mixed_identities_are_not_measured():
@@ -165,7 +170,7 @@ def test_pooled_row_needs_every_language_calibrated_and_descriptive_rows_do_not_
     r = _run(dict(TEST, by="all", compare=None), cand, att=att, reg=_reg(("en",)))["rows"][0]
     assert r["verdict"] == "NOT_MEASURED" and "yo" in r["reason"]
     rep = _run(dict(TEST, compare=None, role="descriptive"), cand, att=att, reg=_reg(("en",)))
-    assert {x["group"]: x["verdict"] for x in rep["rows"]} == {"en": "PASS", "yo": "NOT_MEASURED"}
+    assert {x["group"]: x["verdict"] for x in rep["rows"]} == {"en": "NOT_CALIBRATED", "yo": "NOT_MEASURED"}
     assert rep["verdict"] == "PASS"                                     # descriptive rows are reported only
 
 
@@ -204,7 +209,8 @@ def test_cli_observe_selftest_suite_end_to_end(tmp_path):
                str(tmp_path / "att.jsonl"), "--registry", str(tmp_path / "reg.json"), "--out",
                str(tmp_path / "rep.json"), "--quiet"])
     rep = json.loads((tmp_path / "rep.json").read_text())
-    assert rc == 1 and rep["verdict"] == "FAIL" and rep["rows"][0]["bad"] == 3
+    row = rep["rows"][0]                           # 3 / 30 > .05: an engineering tolerance, warnings only
+    assert rc == 0 and rep["verdict"] == "WARNING" and row["bad"] == 3 and row["would_be"] == "FAIL"
     assert rep["header"]["inputs"] and all(i["sha256"] for i in rep["header"]["inputs"])
 
 
@@ -221,15 +227,18 @@ def test_no_power_is_inconclusive_never_pass(tmp_path):
     att = {str(i): {"lang": "en"} for i in range(48)}
     same = _obs("c", {str(i): False for i in range(48)})
     r = _run(dict(TEST, warn_rate=None), same, _obs("b", {str(i): False for i in range(48)}), att)["rows"][0]
-    assert r["compare"]["verdict"] == "INCONCLUSIVE" and r["verdict"] == "NOT_MEASURED"      # 0 vs 0 discordant
+    assert r["compare"]["would_be"] == "INCONCLUSIVE" and r["verdict"] == "NOT_CALIBRATED"   # 0 vs 0 discordant
+    conf = dict(TEST, warn_rate=None, compare=dict(TEST["compare"], confirmatory=True, calibrated_by="study-x"))
+    r = _run(conf, same, _obs("b", {str(i): False for i in range(48)}), att)["rows"][0]
+    assert r["compare"]["verdict"] == "INCONCLUSIVE" and r["verdict"] == "NOT_MEASURED"   # confirmatory: blocks
     att = {str(i): {"lang": "en", "unit": f"u{i // 2}"} for i in range(400)}
     base = _obs("b", {str(i): i % 50 == 0 for i in range(400)})
     cand = _obs("c", {str(i): i % 50 == 3 for i in range(400)})
     t = dict(TEST, max_rate=0.5, warn_rate=None, compare={"margin": 0.02})
     c = _run(t, cand, base, att)["rows"][0]["compare"]
-    assert c["interval95"][0] <= 0 <= c["interval95"][1] and c["verdict"] in ("PASS", "INCONCLUSIVE")
+    assert c["interval95"][0] <= 0 <= c["interval95"][1] and c["would_be"] in ("PASS", "INCONCLUSIVE")
     c = _run(dict(t, compare={"margin": 0.001}), cand, base, att)["rows"][0]["compare"]
-    assert c["verdict"] == "INCONCLUSIVE"
+    assert c["would_be"] == "INCONCLUSIVE" and c["verdict"] == "NOT_CALIBRATED"
     (tmp_path / "a.jsonl").write_text(json.dumps({"item": "x", "lang": "en", "unit": "t1"}) + "\n")
     assert suite.load_attempted(str(tmp_path / "a.jsonl"))["x"]["unit"] == "t1"
 
@@ -238,10 +247,11 @@ def test_margin_with_no_discordant_units_needs_enough_items():
     small = {str(i): {"lang": "en"} for i in range(5)}
     t = dict(TEST, min_n=1, max_rate=0.5, warn_rate=None, compare={"margin": 0.02})
     r = _run(t, _obs("c", {k: False for k in small}), _obs("b", {k: False for k in small}), small)["rows"][0]
-    assert r["compare"]["verdict"] == "INCONCLUSIVE"                       # 3 / 5 = .6 > .02
+    assert r["compare"]["would_be"] == "INCONCLUSIVE"                      # 3 / 5 = .6 > .02
     big = {str(i): {"lang": "en"} for i in range(200)}
     r = _run(t, _obs("c", {k: False for k in big}), _obs("b", {k: False for k in big}), big)["rows"][0]
-    assert r["compare"]["verdict"] == "PASS" and r["compare"]["interval95"][1] == 0.015   # 3 / 200
+    assert r["compare"]["would_be"] == "PASS" and r["compare"]["interval95"][1] == 0.015  # 3 / 200
+    assert r["compare"]["verdict"] == "NOT_CALIBRATED" and r["verdict"] == "NOT_CALIBRATED"  # never a PASS
 
 
 def test_runner_errors_are_infrastructure_not_a_pass():
@@ -252,3 +262,81 @@ def test_runner_errors_are_infrastructure_not_a_pass():
     r = _run(dict(TEST, compare=None, max_rate=0.95), obs, att=att)["rows"][0]
     assert r["verdict"] == "NOT_MEASURED" and "infrastructure" in r["reason"]
     assert r["unknown_by_cause"] == {"abstained": 0, "error": 2, "missing": 0} and r["proven_failures"] == 0
+
+
+# ---------------------------------------------------------------- three row classes (no confirmatory statistics)
+def _pair_world(n_units=40, worse=0, per=2):
+    att = {f"{u}/s{s}": {"lang": "en", "unit": f"u{u}"} for u in range(n_units) for s in range(per)}
+    base = _obs("b", {k: False for k in att})
+    cand = _obs("c", {k: int(k.split("/")[0]) < worse for k in att})
+    return att, cand, base
+
+
+def test_uncalibrated_paired_rows_never_pass_or_fail_and_keep_would_be():
+    att, cand, base = _pair_world(worse=12)                    # 12 of 40 units worse: core FAIL (sign test)
+    t = dict(TEST, max_rate=0.9, warn_rate=None)
+    rep = _run(t, cand, base, att)
+    r = rep["rows"][0]
+    c = r["compare"]
+    assert (c["class"], c["would_be"], c["verdict"], c["calibration"]) == (
+        "statistical_inference", "FAIL", "INVESTIGATE", "NOT_CALIBRATED")
+    assert "not confirmed" in c["reason"] and c["interval95"] is not None
+    assert r["verdict"] == "WARNING" and rep["verdict"] == "WARNING"          # non-blocking
+    att, cand, base = _pair_world(n_units=200, worse=0, per=1)
+    c = _run(dict(t, compare={"margin": 0.02}), cand, base, att)["rows"][0]["compare"]
+    assert c["would_be"] == "PASS" and c["verdict"] == "NOT_CALIBRATED"       # PASS evidence, never a PASS
+
+
+def test_confirmatory_paired_rows_need_a_declared_calibration():
+    att, cand, base = _pair_world(worse=12)
+    t = dict(TEST, max_rate=0.9, warn_rate=None, compare={"alpha": 0.05, "confirmatory": True})
+    with pytest.raises(ValueError, match="calibrated_by"):
+        _run(t, cand, base, att)
+    t["compare"]["calibrated_by"] = "reviews/calibration-study-x"
+    rep = _run(dict(t, **{"class": "contract"}), cand, base, att)
+    c = rep["rows"][0]["compare"]
+    assert c["verdict"] == c["would_be"] == "FAIL" and c["confirmatory"] and c["calibration"].endswith("study-x")
+    assert rep["verdict"] == "FAIL"
+
+
+def test_deterministic_contracts_keep_pass_and_fail():
+    att = {str(i): {"lang": "en"} for i in range(30)}
+    t = dict(TEST, compare=None, max_rate=0.0, warn_rate=None, **{"class": "contract"})
+    ok = _run(t, _obs("c", {str(i): False for i in range(30)}), att=att)
+    assert ok["rows"][0]["class"] == "deterministic_contract" and ok["verdict"] == "PASS"
+    bad = _run(t, _obs("c", {str(i): False for i in range(29)}), att=att)    # one attempted item has no output
+    r = bad["rows"][0]
+    assert (r["missing"], r["verdict"], bad["verdict"]) == (1, "FAIL", "FAIL")
+    # the measurement contract blocks whatever the class: too few measured items
+    r = _run(dict(TEST, compare=None, min_n=50), _obs("c", {str(i): False for i in range(30)}), att=att)["rows"][0]
+    assert r["verdict"] == "NOT_MEASURED" and r["measurement_contract"].startswith("violated")
+
+
+def test_engineering_tolerance_rows_only_warn():
+    att = {str(i): {"lang": "en"} for i in range(100)}
+    vals = lambda k: {str(i): i < k for i in range(100)}                              # noqa: E731
+    t = dict(TEST, compare=None, max_rate=0.10, warn_rate=0.05)
+    got = {k: _run(t, _obs("c", vals(k)), att=att) for k in (2, 7, 20)}
+    rows = {k: r["rows"][0] for k, r in got.items()}
+    assert {k: (r["decision"], r["would_be"], r["verdict"]) for k, r in rows.items()} == {
+        2: ("WITHIN_TOLERANCE", "PASS", "NOT_CALIBRATED"), 7: ("INVESTIGATE", "WARNING", "WARNING"),
+        20: ("PRIORITY_WARNING", "FAIL", "WARNING")}
+    assert all(r["class"] == "engineering_tolerance" for r in rows.values())
+    assert got[2]["verdict"] == "NOT_CALIBRATED" and got[20]["verdict"] == "WARNING"
+    assert verdict_exit(got[20]["verdict"]) == 0 and verdict_exit(got[2]["verdict"]) == 0
+    with pytest.raises(ValueError, match="class must be"):
+        _run(dict(t, **{"class": "statistical"}), _obs("c", vals(2)), att=att)
+
+
+def test_evaluator_identity_mismatch_is_a_contract_and_blocks():
+    att = {str(i): {"lang": "en"} for i in range(20)}
+    other = content.evaluator({"min_frac": 0.2}, upstream=ASR)
+    rep = _run(TEST, _obs("c", {str(i): False for i in range(20)}), _obs("b", {str(i): False for i in range(20)},
+                                                                         ev=other), att)
+    c = rep["rows"][0]["compare"]
+    assert (c["class"], c["verdict"], rep["verdict"]) == ("deterministic_contract", "NOT_MEASURED", "NOT_MEASURED")
+
+
+def verdict_exit(level):
+    from stit.verdict import EXIT_CODES
+    return EXIT_CODES[level]
