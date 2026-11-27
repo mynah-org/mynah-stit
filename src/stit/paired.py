@@ -120,7 +120,7 @@ def compare(pairs: list, kind: str = "binary", margin: float | None = None, alph
     elif kind == "binary" and worse > better and out["p_sign"] < alpha:
         v, why = FAIL, f"worse in {worse} of {worse + better} changed units, p {out['p_sign']}"
     elif kind != "binary":                                      # a sign test tests the median, not the mean
-        v, why = INCONCLUSIVE, "numeric comparison without a margin: no verdict on the mean (a sign test tests the median)"
+        v, why = INCONCLUSIVE, "numeric change without a margin: no verdict on the mean (a sign test tests the median)"
     else:
         v, why = INCONCLUSIVE, "no margin declared: only a significant worsening can be shown"
     out.update(verdict=v, reason=why)
