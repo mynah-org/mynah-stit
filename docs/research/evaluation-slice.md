@@ -82,6 +82,11 @@ cannot judge an item must abstain rather than guess. Planned reference runners (
 runner that writes transcripts and the content observations; a phone-recogniser runner for `stit.phonetics`; a
 speaker-embedding runner; a language-identification runner.
 
+A first prototype wraps VERSA (`examples/runners/versa_runner.py`, README next to it): a whitelist of metrics
+whose code and weights licences permit commercial use (Silero VAD, RawNet3 speaker similarity, MCD / F0, OWSM v4
+spoken LID, faster-whisper as a second recogniser, UTMOS as a proxy), a pinned VERSA commit and model revisions,
+the weights sha256 in the identity, and every item VERSA skips or fails on reported as ERROR with a reason.
+
 ## Towards a phonetic capability atlas
 
 A reusable, per-language record of what can be measured and what has been measured, generated from the registry
