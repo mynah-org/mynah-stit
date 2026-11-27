@@ -7,7 +7,7 @@ its per-utterance JSON lines into observations. It uses the standard library onl
 
     python versa_runner.py --items items.jsonl [more.jsonl ...] --out observations.jsonl \\
         --config versa_whitelist.json --provenance provenance.json --work-dir WORK [--weights-dir DIR] \\
-        [--cache scores_cache.jsonl]
+        [--cache scores_cache.jsonl] [--workers N --threads-per-worker T --min-available-gb G]
 
     items.jsonl: {"item", "system", "lang", "condition", "audio", "ref_text"?, "prompt_audio"?, "ref_audio"?,
                   "unit"?}
@@ -26,7 +26,12 @@ Contract (each rule has a unit test in tests/test_versa_runner.py):
 - measures marked ``proxy`` (MOS predictors) are reported, never meant as gates;
 - with ``--cache``, a VERSA result is reused only for the same metric identity (VERSA sha, metric config, weights
   sha256) and the same input bytes (sha256 of every audio file, the reference text); the observations are identical
-  to a fresh run.
+  to a fresh run;
+- a clip below the silence peak but above digital silence is ABSTAINED at its original amplitude with a reason that
+  says whether it looks like low-level speech after gain normalisation; with ``"low_level": "normalise"`` a
+  speech-like one is also scored on a normalised copy under a separate evaluator (``versa:<metric>:gain_normalised``);
+- ``--workers`` uses VERSA's CPU process pool within ``--max-workers``; the memory guard refuses to start when
+  MemAvailable is below the configured floor plus the per-worker estimate.
 
 The runner module imports the standard library only; numpy and soundfile (both VERSA dependencies) are imported
 inside the input checks.
@@ -55,8 +60,13 @@ ROLES = {"vad": None, "lid": None, "pseudo_mos": None, "fwhisper_wer": "text",
 
 # ISO 639-1 (STIT items) -> the language tokens of OWSM models (ISO 639-3 in angle brackets) that count as a match.
 # A macrolanguage may appear under more than one code: OWSM v4 has both <swa> and <swh> (individual Swahili).
+# Luganda has two tokens. ISO 639-3 "lug" is Ganda (ISO 639-1 "lg"); ISO 639-3 "lga" is Lungga, an unrelated
+# language of the Solomon Islands. OWSM's "<lga>" is not Lungga: ESPnet's OWSM v3 data preparation maps the Common
+# Voice locale "lg" (Luganda) to "lga" (egs2/owsm_v3/s2t1/local/cv-iso-693-3.txt, line "lg lga"), and ESPnet's own
+# ML-SUPERB 2.0 recipes undo it with LID_MAP {"lga": "lug"}. So "<lga>" holds Common Voice Luganda and "<lug>" the
+# other Luganda sources; both count as Luganda. The mapping is specific to OWSM token lists.
 OWSM_LANG = {"am": ("amh",), "cs": ("ces",), "de": ("deu",), "en": ("eng",), "es": ("spa",), "et": ("est",),
-             "fr": ("fra",), "ha": ("hau",), "hi": ("hin",), "it": ("ita",), "ko": ("kor",), "lg": ("lug",),
+             "fr": ("fra",), "ha": ("hau",), "hi": ("hin",), "it": ("ita",), "ko": ("kor",), "lg": ("lug", "lga"),
              "nl": ("nld",), "pl": ("pol",), "pt": ("por",), "ru": ("rus",), "rw": ("kin",), "sw": ("swa", "swh"),
              "tr": ("tur",), "yo": ("yor",), "zu": ("zul",)}
 
@@ -77,7 +87,59 @@ INPUT_LIMITS = {
     "floor_db": 35.0,            # active span: frames within floor_db of the loudest (as stit.faults.speech_span)
     "frame_s": 0.02,
     "min_active_seconds": 0.3,   # active span shorter than this: ABSTAINED
+    # Low level: a clip whose peak is below silence_peak_dbfs is ABSTAINED at its original amplitude in every case
+    # (the threshold is not changed). Below digital_silence_dbfs it is silence. Between the two it is analysed once
+    # more after gain normalisation, and called speech-like when its frame energies move by at least
+    # low_level_min_modulation_db (p90 - p10 of 20 ms frame levels, gain invariant). A heuristic, set between
+    # synthetic stationary signals (white / pink / high-passed brown noise, mains hum: at most about 8 dB) and real
+    # read speech (about 12 dB and more on held-out recordings); it is not voice activity detection.
+    # With low_level "normalise", a speech-like clip is also scored on a copy normalised to
+    # low_level_target_peak_dbfs, under an evaluator identity of its own ("...:gain_normalised"), next to the
+    # original-amplitude observation. "abstain" (default) keeps only the original-amplitude observation.
+    "digital_silence_dbfs": -80.0,
+    "low_level_min_modulation_db": 10.0,
+    "low_level_target_peak_dbfs": -3.0,
+    "low_level": "abstain",
 }
+LOW_LEVEL_POLICIES = ("abstain", "normalise")
+
+
+def frame_levels_db(x, sr: int, frame: float = 0.02):
+    """20 ms frame RMS levels in dBFS of a 1-d array (pure)."""
+    import numpy as np
+    n = max(1, int(frame * sr))
+    k = len(x) // n
+    if k == 0:
+        return np.zeros(0)
+    e = np.sqrt(np.mean(np.asarray(x[:k * n], dtype=np.float64).reshape(k, n) ** 2, axis=1))
+    return 20 * np.log10(np.maximum(e, 1e-12))
+
+
+def modulation_db(x, sr: int, frame: float = 0.02, span_db: float = 60.0) -> float:
+    """p90 - p10 of the frame levels, frames floored at span_db below the loudest: how much the level moves. Gain
+    invariant. Speech moves with its syllables; stationary noise and dither do not (pure)."""
+    import numpy as np
+    lv = frame_levels_db(x, sr, frame)
+    if not len(lv):
+        return 0.0
+    lv = np.maximum(lv, lv.max() - span_db)
+    return float(np.percentile(lv, 90) - np.percentile(lv, 10))
+
+
+def low_level_analysis(x, sr: int, lim: dict) -> dict:
+    """The gain-normalised view of a clip below the silence peak (pure): gain applied, active span and level
+    modulation after normalisation, and whether it looks like speech (a heuristic, not voice activity)."""
+    import numpy as np
+    peak = float(np.max(np.abs(x))) if len(x) else 0.0
+    peak_db = 20 * math.log10(max(peak, 1e-12))
+    gain_db = lim["low_level_target_peak_dbfs"] - peak_db
+    y = x * (10 ** (gain_db / 20))
+    s, e = active_span(y - float(np.mean(y)), sr, lim["floor_db"], lim["frame_s"])
+    mod = modulation_db(y, sr, lim["frame_s"])
+    out = {"gain_db": round(gain_db, 2), "active_s": round(float(e - s), 3), "modulation_db": round(mod, 2)}
+    out["speech_like"] = bool(mod >= lim["low_level_min_modulation_db"]
+                              and out["active_s"] >= lim["min_active_seconds"])
+    return out
 
 
 def active_span(x, sr: int, floor_db: float = 35.0, frame: float = 0.02) -> tuple:
@@ -121,7 +183,14 @@ def audio_problems(x, sr: int, limits: dict | None = None) -> tuple:
     peak = float(a.max())
     facts["peak_dbfs"] = round(20 * math.log10(max(peak, 1e-12)), 2)
     if facts["peak_dbfs"] < lim["silence_peak_dbfs"]:
-        return ABSTAINED, f"invalid input: silent (peak {facts['peak_dbfs']} dBFS < {lim['silence_peak_dbfs']})", facts
+        if facts["peak_dbfs"] < lim["digital_silence_dbfs"]:
+            return ABSTAINED, (f"invalid input: silent (peak {facts['peak_dbfs']} dBFS < "
+                               f"{lim['digital_silence_dbfs']}, digital silence)"), facts
+        facts["low_level"] = ll = low_level_analysis(x, sr, lim)
+        kind = "speech-like" if ll["speech_like"] else "not speech-like (stationary or too short)"
+        return ABSTAINED, (f"invalid input: low level (peak {facts['peak_dbfs']} dBFS < {lim['silence_peak_dbfs']}); "
+                           f"after +{ll['gain_db']} dB: {kind}, modulation {ll['modulation_db']} dB, active "
+                           f"{ll['active_s']} s"), facts
     facts["dc"] = round(float(x.mean()), 5)
     if abs(facts["dc"]) > lim["max_dc"]:
         return ABSTAINED, f"invalid input: DC offset {facts['dc']} (limit {lim['max_dc']})", facts
@@ -372,15 +441,18 @@ def evaluator(entry: dict, prov: dict) -> dict:
     wsha = None
     if files:
         wsha = sha256_json({"files": {k: v["sha256"] for k, v in sorted(files.items())}})
-    ev = {"name": f"versa:{name}",
+    inp = entry.get("_input")
+    ev = {"name": f"versa:{name}" + (":gain_normalised" if inp else ""),
           "version": f"{versa.get('version', '?')}+g{(versa.get('git_sha') or '?')[:12]}",
           "weights_sha256": wsha,
-          "config_sha256": sha256_json(entry["versa"]),
+          "config_sha256": sha256_json(dict(entry["versa"], _input=inp) if inp else entry["versa"]),
           "upstream": {"tool": "versa", "versa_git_sha": versa.get("git_sha"), "metric": name,
                        "model": entry.get("model"), "model_revision": w.get("revision")},
           "licence": dict(entry["licence"])}
     if entry.get("proxy"):
         ev["role"] = "proxy"
+    if inp:
+        ev["input"] = dict(inp)
     return ev
 
 
@@ -473,6 +545,121 @@ def coverage(obs: list) -> dict:
         bl = m["by_lang"].setdefault(o["scope"]["lang"], {})
         bl[o["status"]] = bl.get(o["status"], 0) + 1
     return out
+
+
+# --------------------------------------------------------------------------------------------- low-level inputs
+def _pass_fields(role) -> tuple:
+    return ("audio",) + ((role,) if role not in (None, "text") else ())
+
+
+def normalise_candidates(items: list, p: dict, checked: dict) -> dict:
+    """{item index: {field: gain_db}} of the items a pass abstained on only because one or more of its files are
+    low-level speech-like (pure given ``checked``: path -> (status, reason, facts)). An item with any other problem
+    (missing input, another invalid file, a low-level file that is not speech-like) is not a candidate."""
+    out = {}
+    for idx in sorted(p["abstain"]):
+        gains, ok = {}, True
+        for f in _pass_fields(p["role"]):
+            path = items[idx].get(f)
+            if not isinstance(path, str) or path not in checked:
+                ok = False
+                break
+            st, _, facts = checked[path]
+            ll = (facts or {}).get("low_level") or {}
+            if st is None:
+                continue
+            if st == ABSTAINED and ll.get("speech_like"):
+                gains[f] = ll["gain_db"]
+            else:
+                ok = False
+                break
+        if ok and gains:
+            out[idx] = gains
+    return out
+
+
+def write_normalised(path: str, gain_db: float, out_dir: Path) -> str:
+    """A float WAV copy of ``path`` scaled by ``gain_db`` (all channels), named by the source sha256 and the gain;
+    an existing copy is reused (same name, same content)."""
+    import soundfile as sf
+    dst = out_dir / f"{file_sha256(path)[:16]}_{gain_db:+.2f}dB.wav"
+    if not dst.exists():
+        x, sr = sf.read(path, dtype="float64", always_2d=False)
+        out_dir.mkdir(parents=True, exist_ok=True)
+        tmp = dst.with_suffix(".tmp.wav")
+        sf.write(str(tmp), x * (10 ** (gain_db / 20)), int(sr), subtype="FLOAT")
+        os.replace(tmp, dst)
+    return str(dst)
+
+
+def normalised_pass(items: list, p: dict, cands: dict, new_paths: dict, target_db: float) -> tuple:
+    """(items with the candidates' low-level files replaced by their normalised copies, the variant pass) (pure).
+    ``new_paths``: {(idx, field): path}. The variant's entries carry ``_input``, so its evaluator identity differs
+    from the original-amplitude one."""
+    items2 = list(items)
+    for idx, gains in cands.items():
+        items2[idx] = dict(items[idx], **{f: new_paths[(idx, f)] for f in gains})
+    inp = {"gain": "peak_normalised", "target_peak_dbfs": target_db}
+    vp = {"role": p["role"], "tag": "gain_normalised", "entries": [dict(e, _input=inp) for e in p["entries"]],
+          "keys": {f"k{idx:06d}": idx for idx in sorted(cands)}, "abstain": {}, "error": {}}
+    return items2, vp
+
+
+# --------------------------------------------------------------------------------------------- CPU resources
+def mem_available_bytes(meminfo: str | None):
+    """MemAvailable of a /proc/meminfo text in bytes, None when absent (pure)."""
+    for line in (meminfo or "").splitlines():
+        if line.startswith("MemAvailable:"):
+            parts = line.split()
+            if len(parts) >= 2 and parts[1].isdigit():
+                return int(parts[1]) * 1024
+    return None
+
+
+def read_meminfo():
+    try:
+        return Path("/proc/meminfo").read_text(encoding="utf-8")
+    except OSError:
+        return None
+
+
+def resource_plan(workers: int, threads, max_workers: int, cpus: int) -> dict:
+    """{workers, threads}: validated worker count and threads per worker (pure). Too many workers is a UsageError;
+    threads default to an even share of the CPUs (None with one worker: the environment is left alone)."""
+    if workers < 1 or max_workers < 1:
+        raise UsageError("--workers and --max-workers must be at least 1")
+    if workers > max_workers:
+        raise UsageError(f"--workers {workers} exceeds --max-workers {max_workers}")
+    if threads is not None and threads < 1:
+        raise UsageError("--threads-per-worker must be at least 1")
+    if threads is None and workers > 1:
+        threads = max(1, cpus // workers)
+    return {"workers": workers, "threads": threads}
+
+
+def memory_refusal(available, floor_gb: float, per_worker_gb: float, workers: int):
+    """Why the run must not start, or None (pure). Needed: floor_gb + workers x per_worker_gb of available RAM.
+    An unknown amount with a positive requirement is a refusal: the guard cannot be checked."""
+    need = floor_gb + workers * per_worker_gb
+    if need <= 0:
+        return None
+    if available is None:
+        return f"cannot read the available RAM to check the {need:.1f} GB requirement"
+    if available < need * 2 ** 30:
+        return (f"available RAM {available / 2 ** 30:.1f} GB is below the required {need:.1f} GB "
+                f"(floor {floor_gb} GB + {workers} worker(s) x {per_worker_gb} GB)")
+    return None
+
+
+THREAD_VARS = ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS", "NUMEXPR_NUM_THREADS")
+
+
+def worker_env(base: dict, threads) -> dict:
+    """The scorer's environment: the thread variables set to ``threads`` (unchanged when None) (pure)."""
+    env = dict(base)
+    if threads is not None:
+        env.update({k: str(threads) for k in THREAD_VARS})
+    return env
 
 
 # --------------------------------------------------------------------------------------------- result cache
@@ -583,12 +770,16 @@ def _log_tail(path: Path, n: int = 3) -> str:
     return " | ".join(lines[-n:])[-300:]
 
 
-def run_pass(p: dict, items: list, work: Path, weights_dir, python: str, timeout: int, max_attempts: int = 5):
+def run_pass(p: dict, items: list, work: Path, weights_dir, python: str, timeout: int, max_attempts: int = 5,
+             workers: int = 1, env=None):
     """Write VERSA's inputs and config, run the scorer, return (rows, errors {key: reason}, timing).
 
     A crash is isolated: the item VERSA died on becomes ERROR with the log tail, and the remaining items are
-    scored in a new invocation (at most ``max_attempts``); whatever is left after that is ERROR too."""
-    d = work / f"pass_{p['role'] or 'audio'}"
+    scored in a new invocation (at most ``max_attempts``); whatever is left after that is ERROR too. With
+    ``workers`` > 1 the first invocation uses VERSA's process pool (--num_workers); its rows still come in input
+    order, but a dead worker breaks the pool, so nobody is blamed for a failed pooled invocation: the rest is
+    retried with one worker, where the first unscored item is the culprit."""
+    d = work / f"pass_{p['role'] or 'audio'}" if not p.get("tag") else work / f"pass_{p['role'] or 'audio'}_{p['tag']}"
     d.mkdir(parents=True, exist_ok=False)
     cfg = [expand(e["versa"], weights_dir) for e in p["entries"]]
     (d / "score_config.yaml").write_text(json.dumps(cfg, indent=1), encoding="utf-8")   # JSON is valid YAML
@@ -608,10 +799,13 @@ def run_pass(p: dict, items: list, work: Path, weights_dir, python: str, timeout
             cmd += ["--gt", str(a / "gt.scp")]
         if (a / "text").exists():
             cmd += ["--text", str(a / "text")]
+        pooled = attempt == 0 and workers > 1
+        if pooled:
+            cmd += ["--num_workers", str(workers)]
         t0 = time.time()
         with open(a / "versa.log", "w", encoding="utf-8") as log:
             try:
-                rc = subprocess.run(cmd, stdout=log, stderr=subprocess.STDOUT, timeout=timeout).returncode
+                rc = subprocess.run(cmd, stdout=log, stderr=subprocess.STDOUT, timeout=timeout, env=env).returncode
             except subprocess.TimeoutExpired:
                 rc = "timeout"
         walls.append(round(time.time() - t0, 2))
@@ -619,6 +813,10 @@ def run_pass(p: dict, items: list, work: Path, weights_dir, python: str, timeout
         rows += got
         if rc == 0:
             break
+        if pooled:
+            done = {r.get("key") for r in got if isinstance(r, dict)}
+            keys = [k for k in keys if k not in done]
+            continue
         tail = _log_tail(a / "versa.log")
         if not got and blind:
             # two invocations in a row died before their first row: the metric itself fails (load error, missing
@@ -636,7 +834,26 @@ def run_pass(p: dict, items: list, work: Path, weights_dir, python: str, timeout
     for k in keys:
         if k not in {r.get("key") for r in rows}:
             errors.setdefault(k, f"not scored: VERSA kept failing after {max_attempts} invocations")
-    return rows, errors, {"wall_s": round(sum(walls), 2), "invocations": walls, "n": len(p["keys"])}
+    return rows, errors, {"wall_s": round(sum(walls), 2), "invocations": walls, "n": len(p["keys"]),
+                          "workers": workers}
+
+
+def score_pass(p: dict, items: list, prov: dict, cache, sha, work: Path, a, res: dict, env: dict, timings: dict):
+    """Observations of one pass: cached rows reused, the rest scored by VERSA (side effects: runs VERSA, writes the
+    cache, records the timing)."""
+    hits, ckeys = cached_rows(p, items, prov, cache, sha) if cache else ({}, {})
+    todo = dict(p, keys={k: i for k, i in p["keys"].items() if k not in hits})
+    rows, err, timing = run_pass(todo, items, work, a.weights_dir, a.python, a.timeout,
+                                 workers=res["workers"], env=env)
+    if cache:
+        for r in rows:
+            for e in p["entries"]:
+                part = split_row(r, e["versa"]["name"]) if r.get("key") in ckeys else None
+                if part is not None:
+                    cache.put(ckeys[r["key"]][e["versa"]["name"]], part)
+    name = (p["role"] or "audio") + (f"_{p['tag']}" if p.get("tag") else "")
+    timings[name] = dict(timing, metrics=[e["versa"]["name"] for e in p["entries"]], cache_hits=len(hits))
+    return convert(items, p, rows + list(hits.values()), prov, err)
 
 
 def main(argv=None) -> int:
@@ -653,6 +870,14 @@ def main(argv=None) -> int:
     ap.add_argument("--only", default=None, help="comma-separated metric names to run from the config")
     ap.add_argument("--cache", default=None, help="append-only JSONL of VERSA results keyed by metric identity and "
                     "input sha256 (reused across runs and checkpoints)")
+    ap.add_argument("--workers", type=int, default=1, help="VERSA CPU worker processes (--num_workers); each loads "
+                    "its own copy of the metric")
+    ap.add_argument("--max-workers", type=int, default=8, help="upper bound on --workers")
+    ap.add_argument("--threads-per-worker", type=int, default=None, help="OMP / MKL / OpenBLAS threads of each worker "
+                    "(default: an even share of the CPUs with several workers, unchanged with one)")
+    ap.add_argument("--min-available-gb", type=float, default=2.0, help="refuse to start when MemAvailable is below "
+                    "this floor plus --ram-per-worker-gb per worker")
+    ap.add_argument("--ram-per-worker-gb", type=float, default=0.0, help="expected peak RAM of one worker")
     a = ap.parse_args(argv)
     try:
         lines = []
@@ -665,6 +890,9 @@ def main(argv=None) -> int:
         unknown = set(limits) - set(INPUT_LIMITS)
         if unknown:
             raise UsageError(f"input_checks has unknown keys: {sorted(unknown)}")
+        if limits["low_level"] not in LOW_LEVEL_POLICIES:
+            raise UsageError(f"input_checks.low_level must be one of {LOW_LEVEL_POLICIES}")
+        res = resource_plan(a.workers, a.threads_per_worker, a.max_workers, os.cpu_count() or 1)
         if a.only:
             keep = set(a.only.split(","))
             unknown = keep - {e["versa"]["name"] for e in entries}
@@ -678,6 +906,12 @@ def main(argv=None) -> int:
     except (UsageError, OSError, json.JSONDecodeError) as e:
         print(f"usage error: {e}", file=sys.stderr)
         return 3
+    avail = mem_available_bytes(read_meminfo())
+    refusal = memory_refusal(avail, a.min_available_gb, a.ram_per_worker_gb, res["workers"])
+    if refusal:
+        print(f"resource guard: {refusal}; nothing was run", file=sys.stderr)
+        return 4
+    env = worker_env(os.environ, res["threads"])
     work.mkdir(parents=True)
     checked, shas = {}, {}
 
@@ -692,28 +926,38 @@ def main(argv=None) -> int:
         return shas[path]
 
     cache = ScoreCache(a.cache) if a.cache else None
-    obs, timings = [], {}
+    obs, timings, normalised = [], {}, {}
     t0 = time.time()
     passes = plan(items, entries, check=check)
     check_s = round(time.time() - t0, 2)
     for p in passes:
         hits, ckeys = cached_rows(p, items, prov, cache, sha) if cache else ({}, {})
-        todo = dict(p, keys={k: i for k, i in p["keys"].items() if k not in hits})
-        rows, err, timing = run_pass(todo, items, work, a.weights_dir, a.python, a.timeout)
-        if cache:
-            for r in rows:
-                for e in p["entries"]:
-                    part = split_row(r, e["versa"]["name"]) if r.get("key") in ckeys else None
-                    if part is not None:
-                        cache.put(ckeys[r["key"]][e["versa"]["name"]], part)
-        timings[p["role"] or "audio"] = dict(timing, metrics=[e["versa"]["name"] for e in p["entries"]],
-                                             cache_hits=len(hits))
-        obs += convert(items, p, rows + list(hits.values()), prov, err)
+        obs += score_pass(p, items, prov, cache, sha, work, a, res, env, timings)
+        cands = normalise_candidates(items, p, checked) if limits["low_level"] == "normalise" else {}
+        if cands:
+            new_paths = {(idx, f): write_normalised(items[idx][f], g, work / "gain_normalised")
+                         for idx, gains in cands.items() for f, g in gains.items()}
+            items2, vp = normalised_pass(items, p, cands, new_paths, limits["low_level_target_peak_dbfs"])
+            for (idx, f), path in new_paths.items():
+                st, why, _ = check(path)
+                if st is not None:                             # the copy itself is invalid: not scored
+                    vp["keys"].pop(f"k{idx:06d}", None)
+                    vp["error" if st == ERROR else "abstain"][idx] = f"{f} (gain-normalised copy): {why}"
+            for o in score_pass(vp, items2, prov, cache, sha, work, a, res, env, timings):
+                idx = next(i for i, it in enumerate(items) if (it["item"], it["system"]) == (o["item"], o["system"]))
+                o["detail"] = dict(o.get("detail") or {}, input_gain_db=cands.get(idx, {}))
+                obs.append(o)
+            normalised.update({f"{items[i]['item']}|{f}": g for i, gains in cands.items() for f, g in gains.items()})
     out.write_text("".join(json.dumps(o, sort_keys=True, ensure_ascii=False) + "\n" for o in obs), encoding="utf-8")
     summary = {"items": len(items), "observations": len(obs), "passes": timings, "coverage": coverage(obs),
                "input_checks": {"limits": limits, "seconds": check_s,
                                 "invalid": {path: {"status": st, "reason": why, "facts": facts}
                                             for path, (st, why, facts) in sorted(checked.items()) if st}}}
+    summary["resources"] = dict(res, max_workers=a.max_workers, min_available_gb=a.min_available_gb,
+                                ram_per_worker_gb=a.ram_per_worker_gb,
+                                mem_available_gb_at_start=round(avail / 2 ** 30, 2) if avail else None)
+    if normalised:
+        summary["gain_normalised"] = normalised
     if cache:
         summary["cache"] = {"path": str(a.cache), "hits": cache.hits, "misses": cache.misses, "stored": cache.stored}
     (work / "summary.json").write_text(json.dumps(summary, indent=1, sort_keys=True), encoding="utf-8")

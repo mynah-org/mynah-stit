@@ -22,7 +22,7 @@
   {"versa": {"name": "lid", "model_tag": "espnet/owsm_v4_base_102M@b1895fccb0af5ad22465d04053a74fa26cab772e",
              "nbest": 3, "cache_dir": "${WEIGHTS}/espnet_model_zoo"},
    "model": "espnet/owsm_v4_base_102M@b1895fccb0af5ad22465d04053a74fa26cab772e",
-   "inventory": ["amh", "ces", "deu", "eng", "spa", "est", "fra", "hau", "hin", "ita", "kor", "lug", "nld", "pol",
+   "inventory": ["amh", "ces", "deu", "eng", "spa", "est", "fra", "hau", "hin", "ita", "kor", "lug", "lga", "nld", "pol",
                  "por", "rus", "kin", "swa", "swh", "tur", "yor", "zul"],
    "licence": {"code": "Apache-2.0 (ESPnet)",
                "weights": "CC-BY-4.0 (model card metadata, https://huggingface.co/espnet/owsm_v4_base_102M): attribution required"}},

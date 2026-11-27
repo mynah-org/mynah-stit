@@ -62,7 +62,9 @@ def test_runner_uses_the_standard_library_only_except_inside_the_input_checks():
                                    "time", "pathlib"}
     funcs = {f.name: f for f in ast.walk(tree) if isinstance(f, ast.FunctionDef)}
     lazy = {name: _imports(ast.walk(f)) for name, f in funcs.items() if _imports(ast.walk(f))}
-    assert lazy == {"active_span": {"numpy"}, "audio_problems": {"numpy"}, "check_file": {"soundfile"}}, lazy
+    assert lazy == {"active_span": {"numpy"}, "audio_problems": {"numpy"}, "check_file": {"soundfile"},
+                    "frame_levels_db": {"numpy"}, "modulation_db": {"numpy"}, "low_level_analysis": {"numpy"},
+                    "write_normalised": {"soundfile"}}, lazy
 
 
 def test_shipped_whitelist_is_valid_and_excludes_restricted_metrics():
@@ -227,7 +229,9 @@ import argparse, json, sys
 ap = argparse.ArgumentParser()
 for a in ("--score_config", "--pred", "--output_file", "--io", "--cache_folder", "--gt", "--text"):
     ap.add_argument(a)
+ap.add_argument("--num_workers", type=int, default=1)
 a = ap.parse_args()
+open(a.output_file + ".argv", "w").write(json.dumps(sys.argv[1:]))
 cfg = json.load(open(a.score_config))
 with open(a.output_file, "w") as f:
     for line in open(a.pred):
@@ -297,7 +301,8 @@ def test_a_valid_clip_passes_and_reports_its_facts():
     (np.zeros(0), SR, "ABSTAINED", "empty audio"),
     (speechlike(0.05), SR, "ABSTAINED", "shorter than 0.3 s"),               # the tone the prototype scored
     (np.zeros(SR * 2), SR, "ABSTAINED", "silent"),
-    (speechlike() * 1e-4, SR, "ABSTAINED", "silent"),                        # peak about -70 dBFS
+    (speechlike() * 1e-4, SR, "ABSTAINED", "silent"),                        # peak about -90 dBFS
+    (speechlike() * 3e-3, SR, "ABSTAINED", "low level"),                     # peak about -61 dBFS
     (speechlike() * 0.1 + 0.2, SR, "ABSTAINED", "DC offset"),
     (np.clip(speechlike() * 20, -1, 1), SR, "ABSTAINED", "clipped"),
     (np.concatenate([np.zeros(SR), speechlike(0.1), np.zeros(SR)]), SR, "ABSTAINED", "active span"),
@@ -423,7 +428,8 @@ def test_main_checks_inputs_and_a_second_run_is_served_from_the_cache(fake_versa
     t = fake_versa
     _write_inputs(t)
     common = ["--items", str(t / "items.jsonl"), "--config", str(t / "cfg.json"), "--provenance",
-              str(t / "prov.json"), "--python", sys.executable, "--cache", str(t / "cache.jsonl")]
+              str(t / "prov.json"), "--python", sys.executable, "--cache", str(t / "cache.jsonl"),
+              "--min-available-gb", "0"]
     assert vr.main(common + ["--out", str(t / "o1.jsonl"), "--work-dir", str(t / "w1")]) == 0
     assert vr.main(common + ["--out", str(t / "o2.jsonl"), "--work-dir", str(t / "w2")]) == 0
     o1, o2 = (t / "o1.jsonl").read_text(), (t / "o2.jsonl").read_text()
@@ -444,7 +450,154 @@ def test_several_items_files_are_scored_in_one_invocation(fake_versa):
     (t / "ckpt2.jsonl").write_text("".join(json.dumps(dict(i, system="ckpt2")) + "\n" for i in its))
     args = ["--items", str(t / "items.jsonl"), str(t / "ckpt2.jsonl"), "--config", str(t / "cfg.json"),
             "--provenance", str(t / "prov.json"), "--python", sys.executable, "--out", str(t / "o.jsonl"),
-            "--work-dir", str(t / "w")]
+            "--work-dir", str(t / "w"), "--min-available-gb", "0"]
     assert vr.main(args) == 0
     s = json.loads((t / "w" / "summary.json").read_text())
     assert s["items"] == 8 and len(s["passes"]["prompt_audio"]["invocations"]) == 1
+
+
+# --------------------------------------------------------------------------------------------- Luganda LID
+def test_owsm_lga_token_counts_as_luganda_but_not_for_other_languages():
+    # OWSM's <lga> is Common Voice Luganda (ESPnet maps CV "lg" to "lga"; ISO 639-3 lga is Lungga), <lug> the rest.
+    assert vr.OWSM_LANG["lg"] == ("lug", "lga")
+    assert all("lga" not in codes for lang, codes in vr.OWSM_LANG.items() if lang != "lg")
+    cfg = json.loads((ROOT / "examples" / "runners" / "versa_whitelist.json").read_text())
+    inv = next(e for e in cfg["metrics"] if e["versa"]["name"] == "lid")["inventory"]
+    assert {"lug", "lga"} <= set(inv)
+    its = items(2, lang="lg")
+    rows = [ok_row("k000000", "lid", language=[["<lga>", 0.75], ["<lug>", 0.21]]),
+            ok_row("k000001", "lid", language=[["<sna>", 0.5], ["<lga>", 0.3]])]
+    b = by(vr.convert(its, one_pass(its, "lid", inventory=inv), rows, PROV))
+    assert b[("it/0/real", "lid_top1_match")]["value"] is True
+    assert b[("it/1/real", "lid_top1_match")]["value"] is False
+    sw = items(1, lang="sw")
+    obs = vr.convert(sw, one_pass(sw, "lid", inventory=inv), [ok_row("k000000", "lid", language=[["<lga>", 0.9]])],
+                     PROV)
+    assert obs[0]["value"] is False
+
+
+# --------------------------------------------------------------------------------------------- CPU resources
+def test_resource_plan_bounds_workers_and_shares_threads():
+    assert vr.resource_plan(1, None, 8, 20) == {"workers": 1, "threads": None}
+    assert vr.resource_plan(4, None, 8, 20) == {"workers": 4, "threads": 5}
+    assert vr.resource_plan(4, 2, 8, 20) == {"workers": 4, "threads": 2}
+    assert vr.resource_plan(8, None, 8, 4) == {"workers": 8, "threads": 1}
+    for args in ((9, None, 8, 20), (0, None, 8, 20), (2, 0, 8, 20)):
+        with pytest.raises(vr.UsageError):
+            vr.resource_plan(*args)
+
+
+def test_memory_guard_refuses_below_the_floor_and_when_it_cannot_check():
+    meminfo = "MemTotal:       131072000 kB\nMemFree:  1000 kB\nMemAvailable:   8388608 kB\n"
+    avail = vr.mem_available_bytes(meminfo)
+    assert avail == 8 * 2 ** 30 and vr.mem_available_bytes("MemTotal: 1 kB\n") is None
+    assert vr.memory_refusal(avail, 4.0, 1.0, 4) is None                  # needs 8 GB, has 8
+    assert "below the required 8.5 GB" in vr.memory_refusal(avail, 4.5, 1.0, 4)
+    assert "cannot read" in vr.memory_refusal(None, 2.0, 0.0, 1)
+    assert vr.memory_refusal(None, 0.0, 0.0, 4) is None                   # no requirement: nothing to check
+    env = vr.worker_env({"PATH": "/bin", "OMP_NUM_THREADS": "20"}, 3)
+    assert env["PATH"] == "/bin" and all(env[k] == "3" for k in vr.THREAD_VARS)
+    assert vr.worker_env({"OMP_NUM_THREADS": "20"}, None) == {"OMP_NUM_THREADS": "20"}
+
+
+def test_main_refuses_to_start_when_the_memory_guard_fails(fake_versa, monkeypatch):
+    t = fake_versa
+    _write_inputs(t)
+    monkeypatch.setattr(vr, "read_meminfo", lambda: "MemAvailable:   1048576 kB\n")
+    args = ["--items", str(t / "items.jsonl"), "--config", str(t / "cfg.json"), "--provenance", str(t / "prov.json"),
+            "--python", sys.executable, "--out", str(t / "o.jsonl"), "--work-dir", str(t / "w"),
+            "--workers", "2", "--min-available-gb", "1", "--ram-per-worker-gb", "0.5"]
+    assert vr.main(args) == 4
+    assert not (t / "w").exists() and not (t / "o.jsonl").exists()
+    assert vr.main(args[:-6] + ["--workers", "9"]) == 3                   # above --max-workers 8
+
+
+def test_workers_are_passed_to_versa_and_a_failed_pooled_run_blames_nobody(fake_versa):
+    its = items(4)
+    its[1]["audio"] = "/a/crash.wav"
+    p = one_pass(its, "speaker")
+    rows, errors, timing = vr.run_pass(p, its, fake_versa / "work", None, sys.executable, 60, workers=3)
+    argv0 = json.loads((fake_versa / "work" / "pass_prompt_audio" / "attempt0" / "scores.jsonl.argv").read_text())
+    argv1 = json.loads((fake_versa / "work" / "pass_prompt_audio" / "attempt1" / "scores.jsonl.argv").read_text())
+    assert argv0[argv0.index("--num_workers") + 1] == "3" and "--num_workers" not in argv1
+    # pooled attempt (no blame), single-worker attempt dies on the culprit, last attempt scores the rest
+    assert len(timing["invocations"]) == 3 and timing["workers"] == 3
+    assert list(errors) == ["k000001"] and "cannot read /a/crash.wav" in errors["k000001"]
+    assert sorted(r["key"] for r in rows) == ["k000000", "k000002", "k000003"]
+
+
+# --------------------------------------------------------------------------------------------- low-level speech
+def stationary(seconds=2.0, sr=SR, amp=0.3, seed=0):
+    return amp * np.random.default_rng(seed).standard_normal(int(seconds * sr)).clip(-3, 3) / 3
+
+
+def syllables(seconds=2.0, sr=SR, amp=0.3, seed=0):
+    """Noise bursts at 4 Hz with 30 dB pauses: level moves like speech (synthetic, not speech)."""
+    t = np.arange(int(seconds * sr)) / sr
+    env = np.where(np.sin(2 * np.pi * 4 * t) > 0, 1.0, 0.03)
+    return stationary(seconds, sr, amp, seed) * env
+
+
+def test_low_level_clips_are_told_apart_from_silence_and_stationary_noise():
+    g = 10 ** (-57 / 20) / 0.3                                            # peak about -57 dBFS
+    st, why, f = vr.audio_problems(syllables() * g, SR)
+    assert st == "ABSTAINED" and "low level" in why and f["low_level"]["speech_like"] is True
+    assert f["low_level"]["modulation_db"] >= 20 > vr.INPUT_LIMITS["low_level_min_modulation_db"]
+    assert 50 < f["low_level"]["gain_db"] < 60
+    st, why, f = vr.audio_problems(stationary() * g, SR)
+    assert st == "ABSTAINED" and "not speech-like" in why and f["low_level"]["speech_like"] is False
+    st, why, f = vr.audio_problems(syllables() * 1e-5, SR)                # about -100 dBFS
+    assert st == "ABSTAINED" and "digital silence" in why and "low_level" not in f
+    # gain invariance of the analysis, and the threshold itself is unchanged
+    a = vr.low_level_analysis(syllables() * g, SR, vr.INPUT_LIMITS)
+    b = vr.low_level_analysis(syllables() * g * 3, SR, vr.INPUT_LIMITS)
+    assert a["modulation_db"] == b["modulation_db"] and a["active_s"] == b["active_s"]
+    assert vr.audio_problems(syllables(), SR)[0] is None and vr.INPUT_LIMITS["silence_peak_dbfs"] == -50.0
+
+
+def test_normalise_candidates_need_every_problem_to_be_speech_like_low_level():
+    its = items(4)
+    ok, low, noise = (None, "", {}), ("ABSTAINED", "low", {"low_level": {"speech_like": True, "gain_db": 50.0}}), \
+        ("ABSTAINED", "low", {"low_level": {"speech_like": False, "gain_db": 50.0}})
+    checked = {"/a/0.wav": low, "/p/0.wav": ok, "/a/1.wav": ok, "/p/1.wav": low, "/a/2.wav": low, "/p/2.wav": noise,
+               "/a/3.wav": ok, "/p/3.wav": ok}
+    p = one_pass(its, "speaker")
+    p["abstain"] = {0: "x", 1: "x", 2: "x"}
+    assert vr.normalise_candidates(its, p, checked) == {0: {"audio": 50.0}, 1: {"prompt_audio": 50.0}}
+    items2, vp = vr.normalised_pass(its, p, {0: {"audio": 50.0}}, {(0, "audio"): "/n/0.wav"}, -3.0)
+    assert items2[0]["audio"] == "/n/0.wav" and items2[0]["prompt_audio"] == "/p/0.wav"
+    assert its[0]["audio"] == "/a/0.wav"
+    assert vp["keys"] == {"k000000": 0} and vp["tag"] == "gain_normalised"
+    ev0, ev1 = vr.evaluator(p["entries"][0], PROV), vr.evaluator(vp["entries"][0], PROV)
+    assert ev1["name"] == "versa:speaker:gain_normalised" and ev1["config_sha256"] != ev0["config_sha256"]
+    assert ev1["input"] == {"gain": "peak_normalised", "target_peak_dbfs": -3.0} and "input" not in ev0
+
+
+def test_normalise_policy_keeps_the_original_observation_and_adds_a_gain_normalised_one(fake_versa):
+    import soundfile as sf
+    t = fake_versa
+    its = _write_inputs(t)
+    quiet = t / "quiet.wav"
+    sf.write(str(quiet), (syllables(seed=3) * 10 ** (-57 / 20) / 0.3).astype(np.float32), SR)
+    its.append(dict(its[0], item="x/quiet", audio=str(quiet)))
+    (t / "items.jsonl").write_text("".join(json.dumps(i) + "\n" for i in its))
+    common = ["--items", str(t / "items.jsonl"), "--provenance", str(t / "prov.json"), "--python", sys.executable,
+              "--min-available-gb", "0"]
+    assert vr.main(common + ["--config", str(t / "cfg.json"), "--out", str(t / "a.jsonl"), "--work-dir",
+                             str(t / "wa")]) == 0
+    cfg = {"schema": "stit.versa_whitelist/1", "metrics": [entry("speaker")],
+           "input_checks": {"low_level": "normalise"}}
+    (t / "cfg_n.json").write_text(json.dumps(cfg))
+    assert vr.main(common + ["--config", str(t / "cfg_n.json"), "--out", str(t / "n.jsonl"), "--work-dir",
+                             str(t / "wn")]) == 0
+    a = [json.loads(x) for x in (t / "a.jsonl").read_text().splitlines()]
+    n = [json.loads(x) for x in (t / "n.jsonl").read_text().splitlines()]
+    assert len(n) == len(a) + 1                                           # only the quiet item gets a second one
+    q = [o for o in n if o["item"] == "x/quiet"]
+    assert [(o["evaluator"]["name"], o["status"]) for o in q] == [("versa:speaker", "ABSTAINED"),
+                                                                   ("versa:speaker:gain_normalised", "MEASURED")]
+    assert "low level" in q[0]["reason"] and 50 < q[1]["detail"]["input_gain_db"]["audio"] < 60
+    assert all(not observation.validate(o) for o in n)
+    assert observation.select(n, "spk_similarity", evaluator="versa:speaker")    # no duplicate per evaluator name
+    s = json.loads((t / "wn" / "summary.json").read_text())
+    assert list(s["gain_normalised"]) == ["x/quiet|audio"] and "prompt_audio_gain_normalised" in s["passes"]
