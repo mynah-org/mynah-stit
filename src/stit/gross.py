@@ -31,6 +31,7 @@ import math
 from . import paired
 
 PASS, FAIL, INCONCLUSIVE, INVESTIGATE, NOT_MEASURED = "PASS", "FAIL", "INCONCLUSIVE", "INVESTIGATE", "NOT_MEASURED"
+NOT_CALIBRATED = "NOT_CALIBRATED"
 
 DEFINITION = {
     "name": "gross_content_failure",
@@ -210,7 +211,8 @@ def compare(cand: list, base: list, margin: float = 0.03, alpha: float = 0.05, m
 
 
 def language_status(c: dict, calibrated: bool = True, min_units: int = 20, max_mde: float | None = None,
-                    warn_point: bool | float = False, gross_warn_net: int | None = None) -> dict:
+                    warn_point: bool | float = False, gross_warn_net: int | None = None,
+                    confirmatory: bool = False) -> dict:
     """Decision of one language from ``compare`` output (pure).
 
     FAIL         confirmed: >= ``min_units`` sentences, calibrated evaluator, and the mean row FAILs (interval above
@@ -223,7 +225,13 @@ def language_status(c: dict, calibrated: bool = True, min_units: int = 20, max_m
     INCONCLUSIVE otherwise (not established; never a defect).
     Defaults: no point-estimate or gross-count warnings. Simulated on real per-sentence CER (P4 gross-failure study):
     warnings at 1 x margin / net 2 sent 68-84 % of null 21-language evaluations to INVESTIGATE; at 2 x margin (no
-    gross-count warning) 11-30 %, catching more localised degradations: an owner-chosen watch, not a default."""
+    gross-count warning) 11-30 %, catching more localised degradations: an owner-chosen watch, not a default.
+
+    ``confirmatory`` (default False): the rules above give confirmed FAIL / PASS only when the interval methods are
+    calibrated for the rows. None is as of 2026-11-27 (owner decision: no statistical HOLD / STOP or confirmatory PASS
+    from uncalibrated intervals), so by default FAIL becomes INVESTIGATE (non-blocking, "FAIL evidence, not
+    confirmed") and PASS becomes NOT_CALIBRATED; ``would_be`` keeps the confirmatory verdict as information. The
+    owner tolerance screening is ``stit.tolerance.screen``."""
     m, g = c["mean"], c["gross"]
     units = m.get("units", 0)
     eligible = units >= min_units
@@ -258,21 +266,40 @@ def language_status(c: dict, calibrated: bool = True, min_units: int = 20, max_m
             why.append("evaluator not calibrated")
         if not powered:
             why.append(f"MDE80 {m.get('mde80')} > {max_mde}: underpowered")
-    return {"verdict": v, "reason": "; ".join(why), "units": units, "eligible": eligible, "calibrated": calibrated}
+    would = v
+    if not confirmatory and v == FAIL:
+        v = INVESTIGATE
+        why.append("not confirmed: the interval methods are not calibrated (confirmatory=False)")
+    elif not confirmatory and v == PASS:
+        v = NOT_CALIBRATED
+        why.append("PASS evidence only: the interval methods are not calibrated (confirmatory=False)")
+    return {"verdict": v, "would_be": would, "reason": "; ".join(why), "units": units, "eligible": eligible,
+            "calibrated": calibrated, "confirmatory": confirmatory}
 
 
 def decide(per_lang: dict, pooled: dict | None = None, calibrated: dict | None = None, **kw) -> dict:
-    """Overall verdict from per-language ``compare`` outputs (pure). FAIL if any language is a confirmed FAIL;
+    """Overall verdict from per-language ``compare`` outputs (pure). Without ``confirmatory=True`` (the default, see
+    ``language_status``): INVESTIGATE when any language or the pooled row has FAIL evidence or a warning, else
+    NOT_CALIBRATED; never FAIL or PASS. With it: FAIL if any language is a confirmed FAIL;
     otherwise INVESTIGATE if any language is; otherwise PASS only if the pooled mean row PASSes (when given) and no
     language FAILs or INVESTIGATEs; otherwise INCONCLUSIVE. Every language row is returned; the pooled row is an
     extra line, never a replacement."""
     calibrated = calibrated or {}
+    conf = kw.get("confirmatory", False)
     rows = {lg: language_status(c, calibrated.get(lg, True), **kw) for lg, c in sorted(per_lang.items())}
     fails = [lg for lg, r in rows.items() if r["verdict"] == FAIL]
     inv = [lg for lg, r in rows.items() if r["verdict"] == INVESTIGATE]
     pv = pooled["mean"]["verdict"] if pooled else None
-    pooled_fail = pooled is not None and pv == FAIL and pooled["mean"].get("units", 0) >= kw.get("min_units", 20)
-    if fails or pooled_fail:
+    pooled_ev = pooled is not None and pv == FAIL and pooled["mean"].get("units", 0) >= kw.get("min_units", 20)
+    pooled_fail = pooled_ev and conf
+    if not conf:                                                # no confirmatory verdict from uncalibrated intervals
+        if inv or pooled_ev:
+            v, why = INVESTIGATE, "; ".join(x for x in ("FAIL evidence or warnings (not confirmed): " + ", ".join(inv)
+                                                        if inv else "", "pooled mean row FAIL evidence (not "
+                                                        "confirmed)" if pooled_ev else "") if x)
+        else:
+            v, why = NOT_CALIBRATED, "no confirmatory verdict: the interval methods are not calibrated"
+    elif fails or pooled_fail:
         v, why = FAIL, "; ".join(x for x in ("confirmed per-language FAIL: " + ", ".join(fails) if fails else "",
                                              "pooled mean row FAILs" if pooled_fail else "") if x)
     elif inv:

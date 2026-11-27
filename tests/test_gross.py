@@ -1,7 +1,7 @@
 """Gross-content failures, unconditional / conditional CER rows, skew-aware intervals and the decision rule."""
 import pytest
 
-from stit import gross, paired, robust
+from stit import gross, paired, robust, tolerance
 
 
 def _row(item, lang="it", unit=None, cer=0.0, audio="ok", evaluator="measured", **kw):
@@ -66,28 +66,28 @@ def _pair(n, cand_cer, base_cer=0.05, per=2, lang="it"):
 
 def test_twelve_sentences_never_confirm_even_a_clear_fail_but_investigate():
     c, b = _pair(12, lambda u, s: 0.5 if u < 6 else 0.05)
-    r = gross.language_status(gross.compare(c, b), min_units=20)
+    r = gross.language_status(gross.compare(c, b), min_units=20, confirmatory=True)
     assert r["verdict"] == "INVESTIGATE" and "12 sentences < 20" in r["reason"]
     c, b = _pair(24, lambda u, s: 0.5 if u < 12 else 0.05)
-    assert gross.language_status(gross.compare(c, b))["verdict"] == "FAIL"
-    assert gross.language_status(gross.compare(c, b), calibrated=False)["verdict"] == "INVESTIGATE"
+    assert gross.language_status(gross.compare(c, b), confirmatory=True)["verdict"] == "FAIL"
+    assert gross.language_status(gross.compare(c, b), calibrated=False, confirmatory=True)["verdict"] == "INVESTIGATE"
 
 
 def test_pass_needs_twenty_sentences_calibration_and_power():
     c, b = _pair(24, lambda u, s: 0.05 + (0.004 if u % 2 else -0.004))
     cmp_ = gross.compare(c, b)
-    assert gross.language_status(cmp_)["verdict"] == "PASS"
-    assert gross.language_status(cmp_, calibrated=False)["verdict"] == "INCONCLUSIVE"
-    assert gross.language_status(cmp_, max_mde=1e-6)["verdict"] == "INCONCLUSIVE"
+    assert gross.language_status(cmp_, confirmatory=True)["verdict"] == "PASS"
+    assert gross.language_status(cmp_, calibrated=False, confirmatory=True)["verdict"] == "INCONCLUSIVE"
+    assert gross.language_status(cmp_, max_mde=1e-6, confirmatory=True)["verdict"] == "INCONCLUSIVE"
     c, b = _pair(12, lambda u, s: 0.05)
-    assert gross.language_status(gross.compare(c, b))["verdict"] == "INCONCLUSIVE"
+    assert gross.language_status(gross.compare(c, b), confirmatory=True)["verdict"] == "INCONCLUSIVE"
 
 
 def test_sparse_gross_failures_fail_on_the_gross_row():
     c, b = _pair(24, lambda u, s: 0.9 if u < 8 else 0.05)
     cmp_ = gross.compare(c, b, margin=0.5)                     # the mean row alone would not FAIL at this margin
     assert cmp_["gross"]["verdict"] == "FAIL" and cmp_["mean"]["verdict"] != "FAIL"
-    assert gross.language_status(cmp_)["verdict"] == "FAIL"
+    assert gross.language_status(cmp_, confirmatory=True)["verdict"] == "FAIL"
     assert cmp_["gross"]["rate_candidate"] == round(16 / 48, 4) and cmp_["gross"]["rate_baseline"] == 0.0
 
 
@@ -103,11 +103,26 @@ def test_a_localised_fail_blocks_a_pooled_pass_and_warnings_investigate():
     good = {lg: per[lg] for lg in ("en", "it")}
     pooled_good = gross.compare([r for r in allc if r["lang"] != "sw"], [r for r in allb if r["lang"] != "sw"],
                                 margin=0.01)
-    assert gross.decide(good, pooled_good)["verdict"] == "PASS"
-    d = gross.decide(per, pooled_good)                       # even with a pooled PASS
+    assert gross.decide(good, pooled_good, confirmatory=True)["verdict"] == "PASS"
+    d = gross.decide(per, pooled_good, confirmatory=True)    # even with a pooled PASS
     assert d["verdict"] == "FAIL" and d["languages"]["sw"]["verdict"] == "FAIL" and set(d["languages"]) == set(per)
-    d = gross.decide(per, pooled_good, calibrated={"sw": False})
+    d = gross.decide(per, pooled_good, calibrated={"sw": False}, confirmatory=True)
     assert d["verdict"] == "INVESTIGATE"
+
+
+def test_without_calibrated_intervals_no_confirmed_fail_or_pass():
+    c, b = _pair(24, lambda u, s: 0.5 if u < 12 else 0.05)
+    r = gross.language_status(gross.compare(c, b))                       # default: confirmatory=False
+    assert r["verdict"] == "INVESTIGATE" and r["would_be"] == "FAIL" and "not confirmed" in r["reason"]
+    c, b = _pair(24, lambda u, s: 0.05 + (0.004 if u % 2 else -0.004))
+    r = gross.language_status(gross.compare(c, b))
+    assert r["verdict"] == "NOT_CALIBRATED" and r["would_be"] == "PASS"
+    good = {"en": gross.compare(c, b)}
+    assert gross.decide(good, gross.compare(c, b, margin=0.01))["verdict"] == "NOT_CALIBRATED"
+    cb, bb = _pair(24, lambda u, s: 0.5 if u < 12 else 0.05, lang="sw")
+    d = gross.decide(dict(good, sw=gross.compare(cb, bb)), gross.compare(c + cb, b + bb, margin=0.01))
+    assert d["verdict"] == "INVESTIGATE" and {r["verdict"] for r in d["languages"].values()} <= {
+        "INVESTIGATE", "NOT_CALIBRATED", "INCONCLUSIVE"}
 
 
 def test_unequal_abstention_keeps_a_pass_from_hiding_failures():
@@ -173,12 +188,22 @@ def test_suite_content_kind_reports_and_decides_per_language():
     by = {(r["group"], r["role"]): r for r in rep["rows"]}
     assert by[("it", "descriptive")]["counts"]["missing"] == 1 and by[("it|clone", "descriptive")]["attempted"] == 48
     assert by[("pooled", "descriptive")]["attempted"] == 96
-    assert by[("sw", "confirmatory")]["decision"] == "FAIL" and rep["verdict"] == "FAIL"
-    assert by[("overall", "confirmatory")]["decision"] == "FAIL"
-    assert by[("it", "confirmatory")]["decision"] in ("PASS", "INCONCLUSIVE", "INVESTIGATE")
+    # sw: +.55 CER on half its sentences -> priority warning (non-blocking), never FAIL / HOLD
+    assert by[("sw", "confirmatory")]["decision"] == "PRIORITY_WARNING" and by[("sw", "confirmatory")]["verdict"] \
+        == "WARNING"
+    assert by[("overall", "confirmatory")]["decision"] == "PRIORITY_WARNING" and rep["verdict"] == "WARNING"
+    assert by[("it", "confirmatory")]["decision"] in ("NOT_CALIBRATED", "INVESTIGATE", "PRIORITY_WARNING")
+    assert by[("macro", "confirmatory")]["decision"] == "PRIORITY_WARNING"
+    assert by[("overall", "confirmatory")]["profile_sha256"] == tolerance.PROFILE_SHA256
+    assert {r["verdict"] for r in rep["rows"]} <= {"INFO", "WARNING", "NOT_CALIBRATED"}
+    assert "sw" not in by[("overall", "confirmatory")]["not_established"]
     suite.render(rep)
     rep = suite.evaluate({"schema": suite.SCHEMA, "tests": [t]}, cand, base, att, None, "cand", "base")
-    assert {r["decision"] for r in rep["rows"] if r.get("decision") and r["group"] == "sw"} == {"INVESTIGATE"}
+    assert {r["decision"] for r in rep["rows"] if r.get("decision") and r["group"] == "sw"} == {"PRIORITY_WARNING"}
+    assert "evaluator not calibrated" in next(r for r in rep["rows"] if r["group"] == "sw" and "decision" in r)[
+        "reason"]
+    with pytest.raises(ValueError, match="tolerance profile"):
+        suite.evaluate({"schema": suite.SCHEMA, "tests": [dict(t, margin=0.05)]}, cand, base, att, reg, "cand", "base")
 
 
 def test_warnings_are_opt_in_and_scale_with_the_margin():

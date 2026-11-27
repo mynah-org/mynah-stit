@@ -163,7 +163,9 @@ ones (checked with `stit partitions`), and reusing `stit.universe` for the attem
   gross row (exact sign test over sentences whose gross count changed; FAIL only on a significant increase). FAIL is
   confirmed only with >= 20 sentences and a calibrated evaluator; the same evidence below 20 sentences or uncalibrated
   is INVESTIGATE; PASS needs >= 20 sentences, calibration, an optional MDE80 bound and no FAIL evidence. A confirmed
-  per-language FAIL makes the overall verdict FAIL whatever the pooled row says. Suites: `"kind": "content"`.
+  per-language FAIL makes the overall verdict FAIL whatever the pooled row says. Since the owner decision of
+  2026-11-27 these rules apply only with `confirmatory=True` (no method is calibrated); suites use the tolerance
+  screening below.
 - **Simulated on real per-sentence CER** (one lineage, one recogniser; no interval method is calibrated per language):
   at a true change equal to the margin, rows with >= 20 sentences FAIL 1.9-5.9 % with the t interval and false PASS
   2.0-7.8 % (nominal 2.5 % each), up to 22-24 % FAIL in the worst language; Hall / BCa / bootstrap-t are worse; the t
@@ -171,6 +173,40 @@ ones (checked with `stit partitions`), and reusing `stit.universe` for the attem
   language 10-13 % FAIL). 12-sentence rows FAIL 8 % at the margin (worst 36 %). The gross row FAILs <= 0.02 % per
   language on A/A and full-set nulls and 55-89 % at a 20 % per-item gross rate. Point-estimate warnings are opt-in:
   at 1 x margin they send most null 21-language evaluations to INVESTIGATE.
+
+## Engineering tolerances, priority warnings and E1 (`stit.tolerance`)
+
+Owner decision, 2026-11-27: gross content failure stays a separate metric next to unconditional CER / WER (gross
+failures are never removed from the CER / WER denominator); CER >= .5 (`gross_content_failure` v1, hash unchanged) is
+the frozen operational ASR-based definition and is never equated with a confirmed acoustic failure.
+
+- **Profile** `content_engineering_tolerance` v1 (`stit.tolerance.PROFILE`, sha256 pinned by a test), labelled
+  `status: engineering_tolerance, not calibrated`: CER +.01 macro / +.03 per language; gross rate +.01 macro / +.03
+  per language (absolute); macro = unweighted mean of the per-language changes. These are owner-proposed tolerances
+  for investigation, not calibrated statistical thresholds.
+- **Priority warnings** at 2 x the tolerance (point change), per language and macro, for CER and gross rate: suite
+  level WARNING, non-blocking.
+- **No statistical verdict from uncalibrated intervals.** Rows keep the interval and what it would say (`would_be`:
+  PASS-evidence / FAIL-evidence / INCONCLUSIVE) with status `NOT_CALIBRATED` (new level: neither a pass nor a block,
+  exit code 0) or `INVESTIGATE` (FAIL evidence, non-blocking WARNING). `"kind": "content"` suites never emit PASS,
+  FAIL or HOLD; the earlier margin / warning keys are refused. `gross.language_status` / `decide` keep the confirmatory
+  rules behind `confirmatory=True` for a future calibrated method; by default FAIL -> INVESTIGATE, PASS ->
+  NOT_CALIBRATED. Measurement defects still block: no sentence measured in both systems, or a baseline evaluator that
+  differs, is NOT_MEASURED.
+- **Not established.** Rows below 20 sentences and the languages a power study showed blind at the warning level
+  (`POWER_NOT_ESTABLISHED`: hi, rw, am on the current sets) are marked NOT ESTABLISHED; they are still reported and can
+  still warn, and are never described as passed.
+
+**E1, stated explicitly:** the .03 per-language tolerance is an engineering tolerance pending further validation, not
+an empirically established universal threshold. Its original derivation is NOT RECOVERABLE. Four questions are kept
+apart and none is derived from another:
+
+| question | what it is | evidence that exists | what is missing |
+|---|---|---|---|
+| margin selection | the largest worsening the owner accepts (a product decision) | owner-proposed values (2026-11-27); no recorded derivation of the earlier .03 | a product / listening argument for each value; per-language validation |
+| measurement uncertainty | how far a measured change can sit from the true change for fixed systems (sentence sampling, recogniser) | SIMULATED on real per-sentence CER: t / t_floor rows over- or under-cover per language (coverage .86-.96 / .93-1.0; worst language up to 26 % FAIL at the margin) | a calibrated per-language interval; a second recogniser; more sentences |
+| training variability | how much two trainings / seeds of the same recipe differ | A/A seed replays on the final sets (per-language unit sd, used as the `t_floor` floor); +.03 per-language CER rule false-alarms in 6-9 % of A/A cells | independent training reruns (not only decoding seeds); a floor for new languages |
+| statistical power | the smallest change a row detects at its size | SIMULATED: FAIL .45 at +.05 / .76 at +.08 per language; hi (12 sentences), rw / am cannot see +.10 | larger per-language sets (>= 30-40 sentences); a power study per new set |
 
 ## Not yet done
 

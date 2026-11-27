@@ -25,7 +25,9 @@ reported as bounds). Verdicts:
 - runner ERRORs above ``max_error`` (default 0) make the row NOT_MEASURED (infrastructure); rows keep proven failures,
   unknowns by cause (abstained / error / missing) and the policy rate separately.
 Boolean measures only in this slice (value true = the failure the test is about), except ``"kind": "content"``
-tests: numeric CER / WER observations reported and decided by ``stit.gross`` (``run_content``).
+tests: numeric CER / WER observations reported by ``stit.gross`` and screened by ``stit.tolerance`` against the
+owner engineering tolerance profile (``run_content``): non-blocking warnings and information only, never PASS / FAIL /
+HOLD from an uncalibrated interval.
 Suite-level: the sum of the clean false-positive rates of the calibrated checks is compared with ``fp_budget``
 (independent checks at 2 % each flag ~8 % of clean items together); over budget -> WARNING.
 """
@@ -37,7 +39,7 @@ from pathlib import Path
 from . import __version__
 from .calibration import lookup
 from .observation import ABSTAINED, ERROR, MEASURED, evaluator_id
-from .verdict import FAIL, HOLD, INFO, NOT_MEASURED, PASS, WARNING, Finding, overall
+from .verdict import FAIL, INFO, NOT_CALIBRATED, NOT_MEASURED, PASS, WARNING, Finding, overall
 
 SCHEMA = "stit.suite/0"
 INCONCLUSIVE = "INCONCLUSIVE"     # a row-level outcome; it blocks like NOT_MEASURED (never a pass)
@@ -231,7 +233,10 @@ def run_test(t: dict, cand: list, base: list | None, attempted: dict | None, reg
     return rows
 
 
-LEVEL = {"PASS": PASS, "FAIL": FAIL, "INVESTIGATE": HOLD, "INCONCLUSIVE": NOT_MEASURED, "NOT_MEASURED": NOT_MEASURED}
+# stit.tolerance statuses -> suite levels: warnings never block; no PASS / FAIL / HOLD from uncalibrated intervals
+LEVEL = {"PRIORITY_WARNING": WARNING, "INVESTIGATE": WARNING, "NOT_CALIBRATED": NOT_CALIBRATED,
+         "NOT_MEASURED": NOT_MEASURED}
+LEGACY_CONTENT_KEYS = ("margin", "pooled_margin", "warn_point", "gross_warn_net", "max_mde")
 
 
 def _content_rows(t: dict, obs: list | None, system: str | None, uni: dict) -> tuple:
@@ -261,15 +266,22 @@ def _content_rows(t: dict, obs: list | None, system: str | None, uni: dict) -> t
 def run_content(t: dict, cand: list, base: list | None, attempted: dict | None, reg: dict | None,
                 cand_system: str | None = None, base_system: str | None = None) -> list:
     """Rows of a ``"kind": "content"`` test (pure): the descriptive ``stit.gross.report`` rows (per language, per
-    subgroup, pooled) and, with a baseline, one decision row per language plus the pooled decision row.
+    subgroup, pooled) and, with a baseline, the ``stit.tolerance.screen`` rows: one per language, one macro row and
+    the overall row.
 
-    Keys: ``margin`` (per language, default .03), ``pooled_margin`` (.01), ``min_units`` (20), ``max_mde``,
-    ``method`` (interval, default "t"; "t_floor" uses ``sd_floor`` {lang: per-unit A/A sd} and falls back to "t"
-    for a language without one), ``warn_point`` / ``gross_warn_net`` (optional warnings), ``needs`` (calibration
-    tests per language), ``langs``, ``condition``.
-    Decision levels: FAIL = a confirmed, calibrated per-language FAIL (blocks the suite); INVESTIGATE -> HOLD (owner
-    review); INCONCLUSIVE -> NOT_MEASURED (never a pass); the pooled row cannot hide a language row."""
-    from . import gross
+    Keys: ``tolerance`` (a profile dict; default ``stit.tolerance.PROFILE``, the owner engineering tolerance, NOT
+    calibrated), ``min_units`` (20), ``method`` (interval, default "t"; "t_floor" uses ``sd_floor`` {lang: per-unit
+    A/A sd} and falls back to "t" for a language without one), ``not_established`` ({lang: reason}; default
+    ``stit.tolerance.POWER_NOT_ESTABLISHED``), ``needs`` (calibration tests per language), ``langs``, ``condition``.
+    Margins and warnings come only from the profile: the earlier keys (``margin``, ``pooled_margin``,
+    ``warn_point``, ``gross_warn_net``, ``max_mde``) are refused.
+    Levels: PRIORITY_WARNING and INVESTIGATE -> WARNING (non-blocking); NOT_CALIBRATED -> NOT_CALIBRATED (neither a
+    pass nor a block); no sentence measured in both systems or a baseline evaluator that differs -> NOT_MEASURED
+    (blocks, as before). No row of this kind is ever PASS, FAIL or HOLD."""
+    from . import gross, tolerance
+    bad = [k for k in LEGACY_CONTENT_KEYS if k in t]
+    if bad:
+        raise ValueError(f"content test {t.get('id')}: {bad} replaced by a tolerance profile (stit.tolerance)")
     uni = attempted if attempted is not None else {
         o["item"]: o["scope"] for o in cand if o["measure"] == t.get("cer_measure", "cer")}
     langs = t.get("langs", ["*"])
@@ -284,29 +296,30 @@ def run_content(t: dict, cand: list, base: list | None, attempted: dict | None, 
     if ids_b != ids_c:
         return out + [{"test": t["id"], "group": "decision", "role": "confirmatory", "verdict": NOT_MEASURED,
                        "reason": f"baseline evaluator {ids_b} differs from the candidate's {ids_c}"}]
-    kw = {"margin": t.get("margin", 0.03), "min_units": t.get("min_units", 20), "method": t.get("method", "t")}
-    per, cal = {}, {}
+    cal = {}
     for lg in sorted({r["lang"] for r in crows}, key=str):
-        cl = [r for r in crows if r["lang"] == lg]
-        bl = [r for r in brows if r["lang"] == lg]
-        floor = (t.get("sd_floor") or {}).get(lg)           # per-language A/A seed-noise sd per unit (t_floor)
-        if kw["method"] == "t_floor" and floor is not None:
-            per[lg] = gross.compare(cl, bl, **kw, sd_floor=floor)
-        else:
-            per[lg] = gross.compare(cl, bl, **dict(kw, method="t" if kw["method"] == "t_floor" else kw["method"]))
         ok, _, _ = lookup(reg, ev, t.get("cer_measure", "cer"), t.get("needs", []), lang=lg,
-                            condition=t.get("condition"))
-        cal[lg] = ok
-    pooled = gross.compare(crows, brows, **dict(kw, margin=t.get("pooled_margin", 0.01))) if len(per) > 1 else None
-    dec = gross.decide(per, pooled, cal, min_units=kw["min_units"], max_mde=t.get("max_mde"),
-                       warn_point=t.get("warn_point", False), gross_warn_net=t.get("gross_warn_net"))
-    for lg, r in dec["languages"].items():
-        out.append({"test": t["id"], "group": lg, "role": "confirmatory", "verdict": LEVEL[r["verdict"]],
-                    "decision": r["verdict"], "reason": r["reason"], "calibration": "ok" if cal[lg] else "missing",
-                    "content_compare": {k: per[lg][k] for k in ("mean", "gross")}})
-    out.append({"test": t["id"], "group": "overall", "role": "confirmatory", "verdict": LEVEL[dec["verdict"]],
-                "decision": dec["verdict"], "reason": dec["reason"], "not_established": dec["not_established"],
-                "pooled": dec["pooled"], "definition_sha256": gross.DEFINITION_SHA256})
+                          condition=t.get("condition"))
+        cal[str(lg)] = ok
+    sc = tolerance.screen(crows, brows, t.get("tolerance"), method=t.get("method", "t"), sd_floor=t.get("sd_floor"),
+                          min_units=t.get("min_units", 20), calibrated=cal, not_established=t.get("not_established"))
+    for lg, r in sc["languages"].items():
+        out.append({"test": t["id"], "group": lg, "role": "confirmatory", "verdict": LEVEL[r["status"]],
+                    "decision": r["status"], "reason": r["reason"], "calibration": "ok" if cal[lg] else "missing",
+                    "established": r["established"], "not_established": r["not_established"],
+                    "screen": {k: r[k] for k in ("cer", "gross_rate", "units", "mde80", "interval_method")}})
+    macro_st = tolerance.PRIORITY_WARNING if "macro" in sc["priority_warnings"] else (
+        tolerance.INVESTIGATE if any(m["would_be"] == "FAIL-evidence" for m in sc["macro"].values())
+        else tolerance.NOT_CALIBRATED)
+    out.append({"test": t["id"], "group": "macro", "role": "confirmatory", "verdict": LEVEL[macro_st],
+                "decision": macro_st, "reason": "; ".join(f"{k} {m['would_be']} ({m['reason']})"
+                                                          for k, m in sc["macro"].items()),
+                "screen": sc["macro"]})
+    out.append({"test": t["id"], "group": "overall", "role": "confirmatory", "verdict": LEVEL[sc["status"]],
+                "decision": sc["status"], "reason": sc["reason"], "not_established": sc["not_established"],
+                "priority_warnings": sc["priority_warnings"], "profile": sc["profile"],
+                "profile_status": sc["profile_status"], "profile_sha256": sc["profile_sha256"],
+                "definition_sha256": sc["definition_sha256"]})
     return out
 
 
