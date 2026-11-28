@@ -44,6 +44,8 @@ def evaluator_id(ev: dict) -> str:
         s += f"+c:{ev['config_sha256'][:12]}"
     if ev.get("upstream"):                       # the recogniser / normaliser whose output this evaluator reads
         s += f"+u:{config_sha256({'u': ev['upstream']})[:12]}"
+    if ev.get("alignment"):                      # how two recordings were time-aligned (MCD / F0)
+        s += f"+a:{ev['alignment'].get('method')}"
     return s
 
 

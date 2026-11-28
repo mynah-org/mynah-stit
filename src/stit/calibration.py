@@ -16,6 +16,13 @@ A suite names what it needs (``needs.tests``); a cell is usable only if its stat
 test is present and passed, and the identity matches the observations' evaluator (name, version and config hash:
 a calibration of another version or configuration does not carry over). Otherwise the result is NOT_MEASURED with
 the reason, never a pass. Status is derived, not asserted: ``validated`` requires every recorded test to pass.
+
+Alignment-dependent measures (MCD, F0 correlation / RMSE between a generated and a reference recording) are
+comparable only within one alignment: an approximate DTW (fastdtw) gives errors that depend on the pair type, so
+its scores cannot be mixed with exact-DTW scores. The evaluator of such a measure must declare its ``alignment``
+(``{"method": ..., "exact": true|false}``); the lookup refuses an undeclared alignment (scores written before the
+field existed, which were approximate), an approximate one, a cell whose alignment differs, and any evaluator
+whose ``role`` is ``parity_check`` (a cross-check backend, never calibrated).
 """
 from __future__ import annotations
 
@@ -24,6 +31,24 @@ from pathlib import Path
 
 SCHEMA = "stit.calibration/0"
 VALIDATED, REJECTED, NOT_TESTED = "validated", "rejected", "not_tested"
+ALIGNED_MEASURES = ("mcd", "f0_corr", "f0_rmse")      # measured on a time alignment of two recordings
+PARITY_ROLE = "parity_check"
+IDENTITY_KEYS = ("name", "version", "config_sha256", "weights_sha256", "upstream", "alignment", "role")
+
+
+def refusal(evaluator: dict, measure: str) -> str | None:
+    """Why observations of this evaluator and measure can never be calibrated, None when they can (pure)."""
+    if evaluator.get("role") == PARITY_ROLE:
+        return f"{evaluator.get('name')} is a parity-check backend: its scores are compared, never calibrated"
+    if measure in ALIGNED_MEASURES:
+        al = evaluator.get("alignment")
+        if not isinstance(al, dict) or "exact" not in al:
+            return (f"{evaluator.get('name')} {measure}: no declared alignment (scores written before alignments "
+                    "were recorded used an approximate DTW): not comparable with exact-DTW scores")
+        if al.get("exact") is not True:
+            return (f"{evaluator.get('name')} {measure}: approximate alignment ({al.get('method')}): its error "
+                    "depends on the pair type, not comparable with exact-DTW scores")
+    return None
 
 
 def cell(evaluator: dict, measure: str, tests: dict, lang="*", feature=None, condition=None, source: str = "",
@@ -31,8 +56,7 @@ def cell(evaluator: dict, measure: str, tests: dict, lang="*", feature=None, con
     """A calibration cell whose status follows from its tests (pure): no tests -> not_tested, any failed test ->
     rejected, else validated."""
     status = NOT_TESTED if not tests else REJECTED if not all(t.get("pass") for t in tests.values()) else VALIDATED
-    return {"evaluator": {k: evaluator.get(k) for k in ("name", "version", "config_sha256", "weights_sha256",
-                                                        "upstream")},
+    return {"evaluator": {k: evaluator.get(k) for k in IDENTITY_KEYS},
             "measure": measure, "scope": {"lang": lang, "feature": feature, "condition": condition},
             "status": status, "tests": tests, "source": source, "date": date}
 
@@ -84,6 +108,9 @@ def lookup(reg: dict | None, evaluator: dict, measure: str, needs: list, lang=No
     missing needed test, a failed needed test or another evaluator version / configuration -> not usable."""
     if not needs:
         return True, None, "no calibration required by the suite"
+    why = refusal(evaluator, measure)
+    if why:
+        return False, None, why
     cands, other_version = [], False
     for c in (reg or {}).get("cells", []):
         if c["measure"] != measure or c["evaluator"].get("name") != evaluator.get("name"):
@@ -92,8 +119,7 @@ def lookup(reg: dict | None, evaluator: dict, measure: str, needs: list, lang=No
         if not (_matches(s.get("lang"), lang) and _matches(s.get("feature"), feature)
                 and _matches(s.get("condition"), condition)):
             continue
-        same = all(c["evaluator"].get(k) == evaluator.get(k)
-                   for k in ("version", "config_sha256", "weights_sha256", "upstream"))
+        same = all(c["evaluator"].get(k) == evaluator.get(k) for k in IDENTITY_KEYS[1:])
         if not same:
             other_version = True
             continue

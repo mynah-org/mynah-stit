@@ -82,6 +82,24 @@ cannot judge an item must abstain rather than guess. Planned reference runners (
 runner that writes transcripts and the content observations; a phone-recogniser runner for `stit.phonetics`; a
 speaker-embedding runner; a language-identification runner.
 
+A first prototype wraps VERSA (`examples/runners/versa_runner.py`, README next to it): a whitelist of metrics
+whose code and weights licences permit commercial use (Silero VAD, RawNet3 speaker similarity, MCD / F0, OWSM v4
+spoken LID, faster-whisper as a second recogniser, UTMOS as a proxy), a pinned VERSA commit and model revisions,
+the weights sha256 in the identity, and every item VERSA skips or fails on reported as ERROR with a reason.
+Input audio is checked before any evaluator sees it (unreadable, implausible sample rate, NaN / inf: ERROR; empty,
+too short, silent, DC offset, clipped, too little active signal: ABSTAINED), because VERSA itself scores a 0.05 s
+tone. An optional result cache reuses a VERSA result only for the same metric identity and the same input bytes
+(sha256), so a rerun on unchanged inputs (the real-speech baseline, an already scored checkpoint) costs only the
+hashing. Calibration cells from this
+runner are development material: none supports a gate yet.
+
+MCD and F0 distances depend on how two recordings are time-aligned. The default backend is a direct runner
+(`examples/runners/direct_runner.py`, VERSA's WORLD / SPTK recipe with an exact DTW, `mcd_f0:exactdtw`); VERSA's
+own scores use fastdtw, whose error depends on the pair type, and are kept for sampled parity checks only
+(`versa:mcd_f0:fastdtw`, role `parity_check`). The alignment is part of the evaluator identity, and the
+calibration lookup refuses approximate or undeclared alignments, so approximate and exact scores are never mixed.
+A faster DIO F0 backend has its own identity and calibration (screening only).
+
 ## Towards a phonetic capability atlas
 
 A reusable, per-language record of what can be measured and what has been measured, generated from the registry
