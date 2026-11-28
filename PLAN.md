@@ -53,6 +53,15 @@
 - [x] Risk detection vs model recovery documented (MEASURED: corrected EOS targets did not reduce the cap rate in a
       matched +1000-step recovery run); HOLD semantics unchanged
 
+## Done (2026-11-28, 0.1.0 release candidate)
+
+- [x] Scope: stable MVP + the research slice as experimental, opt-in modules (`/0` schemas) + the VERSA / direct
+      runners as research examples; capability matrix (docs/capabilities.md); quickstart with profile / validate /
+      compare / gate and one experimental suite; CHANGELOG 0.1.0; NOTICE third-party section
+- [x] Release blockers fixed: ruff on the frozen `ctc_tail.py` (per-file ignore, file unchanged), direct-runner
+      tests skip without their optional extras, runners' README in the sdist
+- [x] Full suite, ruff, sdist + wheel, clean-venv install from the wheel with the sdist's tests
+
 ## TODO
 
 - [ ] Owner review and first push (CI runs then; NOT VERIFIED until then)

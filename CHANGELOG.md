@@ -5,6 +5,38 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-11-28 (first public version)
+
+Capabilities are classified in docs/capabilities.md (stable, development-calibrated, experimental, not calibrated /
+not verified, research only), with what each detects, cannot detect and the decision it may support.
+
+### Experimental (opt-in; schemas ending in `/0` may change in any release)
+- Evaluation slice: `stit observe-text`, `stit selftest-text`, `stit suite` with `stit.observation/0`,
+  `stit.calibration/0` and `stit.suite/0`; a paired comparison core (`stit.paired`, NOT CALIBRATED on real
+  checkpoint pairs), content evaluators (`stit.content`: `tail_error_rate`; the boolean `tail` rule is deprecated
+  as decision logic), the frozen gross-content-failure row (`stit.gross` v1), engineering tolerances
+  (`stit.tolerance` v1 default, v2 candidate), deterministic audio faults (`stit.fault/0`) and self-tests. Three
+  row classes: deterministic contract rows may block; tolerance rows only warn; uncalibrated statistical rows are
+  NOT_CALIBRATED (a new non-blocking level, exit 0).
+- `stit inventory` (`stit.inventory/0`): phonetic inventory discrepancy audit of IPA labels; INFO / INVESTIGATE
+  only. PHOIBLE-format data is read in place from a path you give; nothing of it is bundled.
+- Modules without a command: `stit.ctc_tail` (CTC prefix-end posterior and edit scores over recogniser posteriors
+  computed outside stit), `stit.features` (`stit.features/0`), `stit.dsp_features`, `stit.tokens`
+  (`stit.tokens/0`), `stit.nuclei` (`stit.nuclei/0`), `stit.prompt_quality`; research only: `stit.contrast`,
+  `stit.phonetics`, `stit.robust`.
+- `examples/runners/`: VERSA and direct MCD / F0 / speaker runners (research examples, not installed with the
+  package; they need their own environment). The calibration lookup refuses approximate-DTW and parity-check
+  scores.
+- `examples/experimental/`: synthetic inputs for the experimental quickstart.
+
+### Release preparation
+- ruff: `src/stit/ctc_tail.py` keeps three long docstring lines (per-file E501 ignore), so the file stays
+  byte-identical to the copy recorded in frozen evaluation configs.
+- Tests of the direct runner that need its optional extras (scipy, librosa) are skipped when they are absent, so a
+  clean `.[test]` install passes.
+- The sdist includes the runners' README.
+
+
 ### Added
 - docs/methodology.md: the four integrity layers (dataset, effective supervision, capability regression, checkpoint
   recovery), the real case behind each, verified limits, the order of use and commands that run on the demo data.
@@ -55,9 +87,7 @@ All notable changes to this project are documented here. The format follows
   Face tokenizer (stdlib JSON reader; byte fallback WARNING / HOLD, unknown token FAIL, byte-level BPE
   NOT_MEASURED).
 
-## [0.1.0] - unreleased (first public version)
-
-### Added
+### Added (initial scope)
 - `stit profile`: model-agnostic integrity (missing / unreadable audio, latents listed without audio, duration
   agreement, alignment sanity), level and clipping statistics, lead / trail / internal silence estimates, per-corpus
   aligner late-end bias, outliers; per-file cache; process pool.

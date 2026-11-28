@@ -49,6 +49,12 @@ Tests use synthetic sine-tone fixtures only; they need no data, network or GPU.
   (`report`, `verdict`), side tools (`lock`, `export`, `compare`, `gate`, `telemetry`, `phonemes`), model-agnostic
   supervision and evaluation accounting (`supervision`, `universe`, `partitions`, `eos_margin`, `recurrence`), the
   CLI (`cli`).
+- `src/stit/` experimental modules (opt-in, schemas `/0`, see docs/capabilities.md): the evaluation slice
+  (`observation`, `calibration`, `suite`, `selftest`, `faults`, `paired`, `content`, `gross`, `tolerance`, `robust`),
+  `ctc_tail`, `features` / `dsp_features` / `tokens`, `inventory`, `nuclei`, `prompt_quality`, `contrast`,
+  `phonetics`. Stable commands must never import them. `ctc_tail.py`, `content.py`, `stats.py` and `phonetics.py`
+  are recorded by sha256 in frozen evaluation configs: do not reformat them; a behaviour change is a new version.
+- `examples/runners/`: research runners for external evaluators (VERSA); not part of the package.
 - `src/stit/profiles/`: model training contracts (`pocket_tts_phonemic`, `pocket_eos_fix`, `pocket_eos_positives`).
   Model-specific rules go into an adapter here, never into the generic core.
 - `tests/`: pytest, synthetic fixtures in `conftest.py`.

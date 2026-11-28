@@ -19,14 +19,51 @@ stit is not on PyPI yet. From a clone (Python 3.9 or later):
 git clone https://github.com/mynah-org/mynah-stit && cd mynah-stit
 python3 -m venv .venv && . .venv/bin/activate
 pip install -U pip                              # editable installs need pip >= 21.3
-pip install -e ".[dev]"
+pip install -e ".[dev]"                         # or: pip install .  (runtime only: numpy, soundfile)
 python examples/make_synthetic.py demo          # sine-tone "speech", no real audio
+```
+
+**1. Profile** any speech manifest (model-agnostic integrity, levels, silence, alignment):
+
+```bash
+stit profile demo/train.jsonl --out out/profile_train.json   # exit 1: latents whose audio is missing (planted)
+stit profile demo/valid.jsonl --out out/profile_valid.json   # exit 0
+```
+
+**2. Validate** against a model's training contract:
+
+```bash
 stit validate demo/train.jsonl --valid demo/valid.jsonl
 echo "exit code $?"                             # 1: the demo contains hard failures on purpose
 ```
 
 The demo prints a FAIL for rows whose latents exist while their audio is missing, a FAIL for the train/valid
 overlap, a HOLD for the group with a late aligner, and a "Next step" line that says what to do.
+
+**3. Compare** two profile reports (a new data version, another split):
+
+```bash
+stit compare out/profile_train.json out/profile_valid.json   # KS / PSI per measure: WARNING on a large shift
+```
+
+**4. Gate** a checkpoint's metric JSON from your evaluation harness:
+
+```bash
+stit gate --spec examples/gates_pocket_native.json \
+          --candidate examples/candidate_metrics.json --baseline examples/baseline_metrics.json
+# FAIL: a threshold is missed, and metrics the spec requires but the files lack are NOT_MEASURED (they block too)
+```
+
+**5. Experimental: a content suite** over recogniser transcripts (opt-in, schemas `/0`, may change):
+
+```bash
+stit observe-text examples/experimental/asr_rows.jsonl --asr demo-asr@1 --obs-out out/obs.jsonl
+stit selftest-text examples/experimental/clean_rows.jsonl --asr demo-asr@1 --operating 0.3 \
+                   --registry-out out/registry.json          # calibration cell from planted faults
+stit suite examples/experimental/suite_tail.json --candidate out/obs.jsonl \
+           --attempted examples/experimental/attempted.jsonl --registry out/registry.json
+# WARNING: 3 / 30 endings missing is over the suite's tolerance; tolerance rows warn, they never block
+```
 
 Then try the other commands on the same files:
 
@@ -49,6 +86,23 @@ stit gate --overlap demo/accounting/run_a.json demo/accounting/run_b.json --atte
 stit partitions demo/accounting/fit.jsonl demo/accounting/final.jsonl --names fit,final   # FAIL: a shared sentence
 stit eos-margin demo/accounting/margin.jsonl             # WARNING: margins, one empty generation kept in the counts
 ```
+
+## What it can and cannot tell you
+
+[docs/capabilities.md](docs/capabilities.md) classifies every capability (stable, development-calibrated,
+experimental, not calibrated / not verified, research only) with what it detects, what it cannot detect and the
+decision it may support. In short:
+
+| class | examples | may support |
+|---|---|---|
+| Stable | row integrity, trainer rules, lock / verify, supervision, EOS positives, accounting, partitions, gate | BLOCK (FAIL / NOT_MEASURED) |
+| Development-calibrated | EOS-target data risk, `eos-fix` proposal, text tail error rate, CTC tail | HOLD (a person decides) or INVESTIGATE |
+| Experimental (`/0` schemas) | observations / calibration / suites, tolerances, inventory audit, prompt level, feature layer | INVESTIGATE / INFO; only deterministic contract rows block |
+| Not calibrated / not verified | energy boundaries, paired regression core, per-language statistical rows | INFO |
+| Research only | contrast cues, round-trip skeleton, robust intervals, VERSA / direct runners (`examples/runners/`) | none |
+
+No data statistic or evaluator in stit predicts which checkpoint fails; checkpoint decisions rest on free-running
+evaluations on independent items.
 
 ## Manifest format
 
@@ -87,6 +141,8 @@ One JSON object per line:
 | `partitions` | fit / calibration / final item sets must share no text and no clip; overlap is FAIL | independent evaluation |
 | `eos-margin` | stop-logit margin at a verified speech end and first-crossing time, per language and length; stopped (censored) and capped peaks kept apart | EOS diagnostics |
 | `profiles` | lists the model profiles and the rules they encode | |
+| `inventory` | EXPERIMENTAL: phonetic inventory discrepancy audit of IPA labels against curated references or a PHOIBLE-format CSV you provide (nothing bundled); INFO / INVESTIGATE only | G2P / label audits |
+| `observe-text`, `selftest-text`, `suite` | EXPERIMENTAL: content observations from ASR transcripts, evaluator self-tests by fault injection, declarative suites with calibration lookups (`stit.observation/0`, `stit.calibration/0`, `stit.suite/0`) | evaluation research |
 
 Every report command takes `--out FILE` (JSON, the source of truth), `--format text|json|md` (what is printed on
 stdout) and `--quiet`. `stit COMMAND --help` lists every flag.
@@ -149,7 +205,8 @@ The numbers match the source project's reference tools exactly on real manifests
 
 ## What stit does not do
 
-- It does not run your trainer's loader, a model or ASR.
+- It does not run your trainer's loader, a model or ASR. The optional runners in `examples/runners/` call
+  external evaluators (VERSA) in their own environment; they are research examples, not part of the package.
 - It does not edit data: `eos-fix` writes a proposal; applying it is your decision, with your own tool.
 - Its silence and speech boundaries are energy estimates, not listening checks.
 - Dataset statistics do not predict which checkpoint fails, and neither does a teacher-forced EOS probe: gate on
@@ -173,6 +230,7 @@ The numbers match the source project's reference tools exactly on real manifests
 
 ## Documentation
 
+- [docs/capabilities.md](docs/capabilities.md): the capability matrix and the decisions each output may support.
 - [docs/methodology.md](docs/methodology.md): the four layers (dataset integrity, effective supervision, capability
   regression, checkpoint recovery), the real case behind each, the order of use and runnable commands.
 - [docs/architecture.md](docs/architecture.md): modules, levels, reproducibility, extension points (ASR, streaming
@@ -184,6 +242,8 @@ The numbers match the source project's reference tools exactly on real manifests
   one checkpoint-level correction) and the accounting checks it produced.
 - [docs/inventory.md](docs/inventory.md): which source tools were extracted, adapted or left out.
 - [docs/validation.md](docs/validation.md): tests, parity checks and real-data runs.
+- [docs/research/](docs/research/): the experimental evaluation slice, the CTC tail verifier and the phonetic
+  round-trip design, with their measurements and negative results.
 - [docs/PROVENANCE.md](docs/PROVENANCE.md), [NOTICE.md](NOTICE.md): licences and attribution.
 - [CHANGELOG.md](CHANGELOG.md), [CONTRIBUTING.md](CONTRIBUTING.md), [AGENTS.md](AGENTS.md) (for coding agents).
 

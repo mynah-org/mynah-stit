@@ -177,7 +177,8 @@ def build_parser() -> argparse.ArgumentParser:
     _output(ph)
     _grouping(ph)
 
-    iv = _sub(sub, "inventory", "phonetic inventory discrepancy audit of IPA labels (INFO / INVESTIGATE only)")
+    iv = _sub(sub, "inventory", "EXPERIMENTAL: phonetic inventory discrepancy audit of IPA labels (INFO / "
+              "INVESTIGATE only)")
     iv.add_argument("manifest")
     iv.add_argument("--reference", help="curated reference JSON {lang: {phonemes, tones, allophones, notation, "
                     "unwritten, dialectal, complete, source}}")
@@ -289,7 +290,7 @@ def build_parser() -> argparse.ArgumentParser:
     un.add_argument("--missing-as", default="failed", choices=["failed", "unknown"])
     _output(un)
 
-    ob = _sub(sub, "observe-text", "RESEARCH: content observations (missing tail, prefix truncation, tail repeat) "
+    ob = _sub(sub, "observe-text", "EXPERIMENTAL: content observations (missing tail, prefix truncation, tail repeat) "
               "from ASR rows {item, system, lang, condition, ref, hyp, failed?}")
     ob.add_argument("rows", help="JSONL or JSON list of ASR rows")
     ob.add_argument("--obs-out", required=True, help="observations JSONL (stit.observation/0) to write")
@@ -297,7 +298,7 @@ def build_parser() -> argparse.ArgumentParser:
                     "[+NORMALISER@VERSION] (part of the evaluator identity)")
     _output(ob)
 
-    st = _sub(sub, "selftest-text", "RESEARCH: fault-inject a text check on clean transcripts and write its "
+    st = _sub(sub, "selftest-text", "EXPERIMENTAL: fault-inject a text check on clean transcripts and write its "
               "calibration cell (clean false positives + sensitivity at the operating strength)")
     st.add_argument("rows", help="clean ASR rows (e.g. the real recordings' transcripts): {ref, hyp, lang?}")
     st.add_argument("--measure", default="tail_missing", choices=["tail_missing", "tail_repeat"])
@@ -311,7 +312,7 @@ def build_parser() -> argparse.ArgumentParser:
     st.add_argument("--registry-out", required=True, help="calibration registry (stit.calibration/0) to write")
     _output(st)
 
-    su = _sub(sub, "suite", "RESEARCH: run a declarative capability suite (stit.suite/0) on observations")
+    su = _sub(sub, "suite", "EXPERIMENTAL: run a declarative capability suite (stit.suite/0) on observations")
     su.add_argument("suite_file", metavar="SUITE")
     su.add_argument("--candidate", required=True, help="candidate observations JSONL")
     su.add_argument("--baseline", help="baseline observations JSONL (paired comparison)")

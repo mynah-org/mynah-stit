@@ -1,6 +1,6 @@
 # Research: multilingual phonetic round-trip validation
 
-Status: **research and design, not a release feature.** A small pure-Python skeleton (`src/stit/phonetics.py`,
+Status: **research and design; research only in 0.1.0 (docs/capabilities.md).** A small pure-Python skeleton (`src/stit/phonetics.py`,
 `tests/test_phonetics.py`) implements the parts that need no model: segmentation, alignment, two-sided feature
 calibration and the paired checkpoint comparison. Nothing in it is wired into the CLI yet.
 

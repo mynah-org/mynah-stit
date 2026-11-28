@@ -1,0 +1,16 @@
+{
+ "schema": "stit.suite/0",
+ "name": "demo-tail",
+ "tests": [
+  {
+   "id": "tail",
+   "measure": "tail_missing",
+   "max_rate": 0.05,
+   "min_n": 10,
+   "needs": [
+    "clean_fp",
+    "sensitivity_text"
+   ]
+  }
+ ]
+}

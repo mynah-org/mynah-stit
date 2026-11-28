@@ -1,6 +1,6 @@
 # Research: an acoustic tail verifier (CTC prefix-end posterior)
 
-Status: **research prototype, not a release feature and not a calibrated gate.** Code: `src/stit/ctc_tail.py`,
+Status: **experimental module in 0.1.0 (development-calibrated, docs/capabilities.md); not a calibrated gate.** Code: `src/stit/ctc_tail.py`,
 tests: `tests/test_ctc_tail.py`. Nothing is wired into the CLI or a suite.
 
 Labels as elsewhere in stit: **VERIFIED** (read in code or reproduced), **MEASURED** (our numbers, method stated),

@@ -1,7 +1,8 @@
 # Research slice: observations, calibration, self-tests and suites
 
-Status: RESEARCH, on a separate branch; not part of the released CLI surface. The current STIT release (profile,
-validate, compare, gate, universe, ...) does not depend on anything here.
+Status: EXPERIMENTAL in 0.1.0 (opt-in commands `observe-text`, `selftest-text`, `suite`; schemas `/0` may
+change). The stable commands (profile, validate, compare, gate, universe, ...) do not depend on anything here.
+Classification of each part: docs/capabilities.md.
 
 ## Why
 
