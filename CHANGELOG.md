@@ -35,6 +35,9 @@ not verified, research only), with what each detects, cannot detect and the deci
 - Tests of the direct runner that need its optional extras (scipy, librosa) are skipped when they are absent, so a
   clean `.[test]` install passes.
 - The sdist includes the runners' README.
+- `stit.tolerance` candidate profile v2: the `source` field no longer names an internal file, so its pinned sha256
+  changed from `bc696767…dddb6` (pre-release research builds) to `d58c0e42…19be0d`. The rule and every other field
+  are unchanged; v1, the default, keeps `f1b34f49…7fd42e`. v2 had no release use before this change.
 
 
 ### Added

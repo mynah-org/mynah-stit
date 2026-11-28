@@ -197,6 +197,9 @@ def test_v2_is_a_separate_frozen_candidate_and_v1_stays_the_default():
     p2 = tolerance.PROFILE_V2
     assert tolerance.profile_sha256(p2) == tolerance.PROFILE_V2_SHA256 != tolerance.PROFILE_SHA256
     assert tolerance.profile_sha256() == tolerance.PROFILE_SHA256          # v1 untouched
+    # literal pins: v1 never changed; v2 re-pinned in 0.1.0 (source text only, was bc696767...dddb6)
+    assert tolerance.PROFILE_SHA256 == "f1b34f4986048968d0090227995558e5d9b0fd2ae736d204f8f5a740ba7fd42e"
+    assert tolerance.PROFILE_V2_SHA256 == "d58c0e424e56e6614c6079c5e70cd665f21b1e175caa7b45e134c108cb19be0d"
     assert p2["version"] == 2 and "not the default" in p2["status"] and "not calibrated" in p2["status"]
     assert p2["tolerances"] == tolerance.PROFILE["tolerances"] and p2["warning_multiple"] == 2.0
     assert p2["gross_warning"]["min_net_clustered"] == 3

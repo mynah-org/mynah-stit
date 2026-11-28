@@ -89,7 +89,7 @@ PROFILE_V2 = {
     "version": 2,
     "status": "candidate engineering_tolerance, not calibrated; not the default (pending owner review)",
     "source": "v1 (owner-proposed provisional engineering margins, 2026-11-27) + a minimum net count for gross "
-              "warnings, evaluated against v1 in a frozen simulation (reviews/2026-11-27_p3_statistical-integrity)",
+              "warnings, evaluated against v1 in a frozen simulation (2026-11-27)",
     "tolerances": json.loads(json.dumps(PROFILE["tolerances"])),
     "macro": PROFILE["macro"],
     "warning_multiple": 2.0,
@@ -109,7 +109,9 @@ PROFILE_V2 = {
     "is_not": PROFILE["is_not"] + ["the default profile (v1 stays the default until the owner reviews v2)"],
     "set_at": "2026-11-27",
 }
-PROFILE_V2_SHA256 = "bc696767541bd26fd883f723b703f0c5df4e230d811d241690a9b5d215bdddb6"  # tests pin it
+# tests pin it. 0.1.0 re-pinned it (was bc696767...dddb6 in pre-release research builds): the `source` text changed
+# before any release use; the rule, tolerances and every other field are unchanged
+PROFILE_V2_SHA256 = "d58c0e424e56e6614c6079c5e70cd665f21b1e175caa7b45e134c108cb19be0d"
 PROFILES = {(PROFILE["name"], 1): PROFILE, (PROFILE_V2["name"], 2): PROFILE_V2}
 
 

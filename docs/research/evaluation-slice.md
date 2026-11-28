@@ -230,7 +230,9 @@ apart and none is derived from another:
 ### Candidate profile v2 for gross-rate warnings (not the default)
 
 `stit.tolerance.PROFILE_V2` (`content_engineering_tolerance` v2, sha256 pinned by a test) is a candidate pending owner
-review; v1 stays the default and is unchanged. It keeps every v1 tolerance, the 2 x warning multiple, the CER rows and
+review; v1 stays the default and is unchanged. In 0.1.0 its sha256 is `d58c0e42…19be0d`: the pre-release research
+builds recorded `bc696767…dddb6`, and the only difference is the wording of the `source` field (an internal reference
+was removed before any release use). A record made with the old hash refers to the same rule. It keeps every v1 tolerance, the 2 x warning multiple, the CER rows and
 the frozen gross definition, and adds one rule for gross-rate priority warnings (per language and macro): the point
 change must exceed 2 x the tolerance AND the **net clustered gross count** must be at least 3.
 
