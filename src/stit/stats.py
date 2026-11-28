@@ -81,3 +81,29 @@ def psi(base, cand, bins: int = 10, eps: float = 1e-4) -> float | None:
     pb = np.histogram(b, edges)[0] / len(b)
     pa, pb = np.clip(pa, eps, None), np.clip(pb, eps, None)
     return round(float(np.sum((pb - pa) * np.log(pb / pa))), 4)
+
+
+def binom_cdf(k: int, n: int, p: float) -> float:
+    """P(X <= k) for X ~ Binomial(n, p) (pure)."""
+    from math import comb
+    return sum(comb(n, i) * p ** i * (1 - p) ** (n - i) for i in range(k + 1))
+
+
+def clopper_pearson(k: int, n: int, conf: float = 0.95) -> tuple:
+    """Exact two-sided interval of a binomial proportion (pure, bisection; no scipy)."""
+    if n == 0:
+        return (None, None)
+    a = (1 - conf) / 2
+
+    def solve(f):
+        lo, hi = 0.0, 1.0
+        for _ in range(60):
+            mid = (lo + hi) / 2
+            if f(mid):
+                hi = mid
+            else:
+                lo = mid
+        return (lo + hi) / 2
+    lower = 0.0 if k == 0 else solve(lambda p: 1 - binom_cdf(k - 1, n, p) >= a)
+    upper = 1.0 if k == n else solve(lambda p: binom_cdf(k, n, p) <= a)
+    return (round(lower, 4), round(upper, 4))

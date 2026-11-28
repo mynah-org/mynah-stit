@@ -4,6 +4,8 @@ Levels, from least to most blocking:
 
 - ``INFO``         a measurement worth knowing (for example internal pauses); never affects the verdict.
 - ``PASS``         a check ran and met its threshold.
+- ``NOT_CALIBRATED`` a statistical row whose interval method is not calibrated: the interval and the verdict it
+                   would give are reported as information; neither a pass nor a block (exit code 0).
 - ``WARNING``      a statistical deviation; training may proceed, someone should read it.
 - ``HOLD``         a statistical deviation large enough that a person must decide before training or promotion.
 - ``NOT_MEASURED`` a required metric has no data; blocks like ``FAIL`` in gates (it is never a pass).
@@ -27,10 +29,11 @@ from dataclasses import asdict, dataclass, field
 from typing import Any
 
 INFO, PASS, WARNING, HOLD, NOT_MEASURED, FAIL = "INFO", "PASS", "WARNING", "HOLD", "NOT_MEASURED", "FAIL"
+NOT_CALIBRATED = "NOT_CALIBRATED"
 MEASURED, STATISTICAL, HYPOTHESIS = "MEASURED", "STATISTICAL", "HYPOTHESIS"
 EVIDENCE = {"integrity": MEASURED, "info": MEASURED, "statistical": STATISTICAL, "hypothesis": HYPOTHESIS}
-ORDER = {INFO: 0, PASS: 1, WARNING: 2, HOLD: 3, NOT_MEASURED: 4, FAIL: 5}
-EXIT_CODES = {PASS: 0, WARNING: 0, HOLD: 2, NOT_MEASURED: 1, FAIL: 1}
+ORDER = {INFO: 0, PASS: 1, NOT_CALIBRATED: 2, WARNING: 3, HOLD: 4, NOT_MEASURED: 5, FAIL: 6}
+EXIT_CODES = {PASS: 0, NOT_CALIBRATED: 0, WARNING: 0, HOLD: 2, NOT_MEASURED: 1, FAIL: 1}
 
 
 @dataclass

@@ -17,7 +17,7 @@ from pathlib import Path
 from . import __version__
 from .manifest import GroupRule
 from .report import KIND_TEXT, header, render, write_json
-from .verdict import EXIT_CODES
+from .verdict import EXIT_CODES, PASS, WARNING
 
 EPILOG = """exit codes: 0 PASS/WARNING, 1 FAIL/NOT_MEASURED, 2 HOLD, 3 usage error.
 Silence and speech boundaries are energy estimates, not listening checks.
@@ -177,6 +177,21 @@ def build_parser() -> argparse.ArgumentParser:
     _output(ph)
     _grouping(ph)
 
+    iv = _sub(sub, "inventory", "phonetic inventory discrepancy audit of IPA labels (INFO / INVESTIGATE only)")
+    iv.add_argument("manifest")
+    iv.add_argument("--reference", help="curated reference JSON {lang: {phonemes, tones, allophones, notation, "
+                    "unwritten, dialectal, complete, source}}")
+    iv.add_argument("--phoible", help="PHOIBLE-format CSV read in place (never copied); needs --iso")
+    iv.add_argument("--iso", help="our code -> ISO 639-3: JSON file or ha=hau,zu=zul")
+    iv.add_argument("--orthography", help="JSON {lang: {rules: [{g, expect, cite}]}}: documented expectations")
+    iv.add_argument("--tokmap", help="JSON {phone_pieces, trained, lang_pieces} made with the real tokenizer")
+    iv.add_argument("--exposure", help="JSON {path: weight | [weight per IPA word]} (e.g. expected supervised "
+                    "suffix draws after text dropout)")
+    iv.add_argument("--spelling-field", default="transcript_orig")
+    iv.add_argument("--min-utts", type=int, default=20)
+    _output(iv)
+    _grouping(iv)
+
     t = _sub(sub, "telemetry", "read a stit.telemetry/1 JSONL file")
     t.add_argument("file")
     t.add_argument("--expect-shares", help="intended consumed share per language: JSON file or en=0.5,sw=0.5")
@@ -274,13 +289,47 @@ def build_parser() -> argparse.ArgumentParser:
     un.add_argument("--missing-as", default="failed", choices=["failed", "unknown"])
     _output(un)
 
+    ob = _sub(sub, "observe-text", "RESEARCH: content observations (missing tail, prefix truncation, tail repeat) "
+              "from ASR rows {item, system, lang, condition, ref, hyp, failed?}")
+    ob.add_argument("rows", help="JSONL or JSON list of ASR rows")
+    ob.add_argument("--obs-out", required=True, help="observations JSONL (stit.observation/0) to write")
+    ob.add_argument("--asr", required=True, help="the recogniser that wrote the transcripts: NAME@VERSION[#WEIGHTS_SHA]"
+                    "[+NORMALISER@VERSION] (part of the evaluator identity)")
+    _output(ob)
+
+    st = _sub(sub, "selftest-text", "RESEARCH: fault-inject a text check on clean transcripts and write its "
+              "calibration cell (clean false positives + sensitivity at the operating strength)")
+    st.add_argument("rows", help="clean ASR rows (e.g. the real recordings' transcripts): {ref, hyp, lang?}")
+    st.add_argument("--measure", default="tail_missing", choices=["tail_missing", "tail_repeat"])
+    st.add_argument("--strengths", default="0.1,0.2,0.3,0.4,0.5", help="planted fault strengths")
+    st.add_argument("--operating", type=float, default=0.2, help="the strength the calibration cell declares")
+    st.add_argument("--max-fp", type=float, default=0.02)
+    st.add_argument("--min-rate", type=float, default=0.8)
+    st.add_argument("--data", default="", help="what the clean rows are (recorded in the cell)")
+    st.add_argument("--asr", required=True, help="the recogniser of the clean transcripts (format of observe-text)")
+    st.add_argument("--pooled", action="store_true", help="also write a pooled cell (marked with its languages)")
+    st.add_argument("--registry-out", required=True, help="calibration registry (stit.calibration/0) to write")
+    _output(st)
+
+    su = _sub(sub, "suite", "RESEARCH: run a declarative capability suite (stit.suite/0) on observations")
+    su.add_argument("suite_file", metavar="SUITE")
+    su.add_argument("--candidate", required=True, help="candidate observations JSONL")
+    su.add_argument("--baseline", help="baseline observations JSONL (paired comparison)")
+    su.add_argument("--attempted", help="attempted items JSONL {item, lang, condition}: the denominators")
+    su.add_argument("--registry", help="calibration registry JSON")
+    su.add_argument("--cand-system")
+    su.add_argument("--base-system")
+    _output(su)
+
     sub.add_parser("profiles", help="list the model profiles and the rules they encode")
     return ap
 
 
 def _inputs(a) -> list:
     keys = ("manifest", "valid", "a", "b", "spec", "candidate", "baseline", "reference", "pairs", "consumed",
-            "tokenizer", "file", "lock", "proposal", "records", "batches", "items", "attempted")
+            "phoible", "orthography", "tokmap", "exposure",
+            "tokenizer", "file", "lock", "proposal", "records", "batches", "items", "attempted", "rows",
+            "suite_file", "registry")
     out = [getattr(a, k) for k in keys if getattr(a, k, None)]
     for k in ("overlap", "partition_files", "runs"):
         out += list(getattr(a, k, None) or [])
@@ -448,6 +497,38 @@ def _run(a) -> int:
             from .verdict import overall
             rep["verdict"] = overall(rep["findings"])
         return _emit(rep, a)
+    if a.cmd == "inventory":
+        from . import manifest as mf
+        from .inventory import audit, load_phoible, merge_references, text_lines
+        KIND_TEXT.setdefault("inventory", text_lines)
+        rows, schema = mf.load(a.manifest, _rule(a))
+        expo = json.loads(Path(a.exposure).read_text()) if a.exposure else {}
+        seen, items = set(), []
+        for r in rows:
+            if r.key in seen:
+                continue
+            seen.add(r.key)
+            items.append({"lang": r.lang, "key": r.path, "ipa": r.transcript,
+                          "spelling": (r.extra or {}).get(a.spelling_field), "weight": expo.get(r.path, 1.0)})
+        refs = []
+        if a.phoible:
+            if not a.iso:
+                raise ValueError("--phoible needs --iso")
+            iso = json.loads(Path(a.iso).read_text()) if Path(a.iso).exists() else \
+                dict(x.split("=", 1) for x in a.iso.split(","))
+            refs.append(load_phoible(a.phoible, iso))
+        def _data(path):                            # "_meta" and other "_" keys are notes, not languages
+            return {k: v for k, v in json.loads(Path(path).read_text()).items() if not k.startswith("_")}
+        if a.reference:
+            refs.append(_data(a.reference))
+        rep = audit(items, merge_references(*refs) if refs else None,
+                    _data(a.orthography) if a.orthography else None,
+                    json.loads(Path(a.tokmap).read_text()) if a.tokmap else None, min_utts=a.min_utts)
+        rep["manifest"] = a.manifest
+        if schema:
+            rep["findings"] = [f.to_dict() for f in schema] + rep["findings"]
+        _emit(rep, a)
+        return 0
     if a.cmd == "telemetry":
         from .telemetry import read, summarize
         ev, bad = read(a.file)
@@ -511,6 +592,8 @@ def _run(a) -> int:
             raise ValueError("--names needs one distinct name per partition file")
         rep = check({n: load(p) for n, p in zip(names, a.partition_files)}, fields=tuple(a.fields.split(",")))
         return _emit(rep, a)
+    if a.cmd in ("observe-text", "selftest-text", "suite"):
+        return _research(a)
     if a.cmd == "universe":
         from .recurrence import load_run
         from .universe import load_attempted, report
@@ -518,6 +601,61 @@ def _run(a) -> int:
         rep["manifest"] = a.attempted
         return _emit(rep, a)
     return 3
+
+
+def _rows(path: str) -> list:
+    txt = Path(path).read_text(encoding="utf-8").strip()
+    return json.loads(txt) if txt.startswith("[") else [json.loads(x) for x in txt.splitlines() if x.strip()]
+
+
+def _research(a) -> int:
+    """The research-slice commands (docs/research/evaluation-slice.md)."""
+    import collections
+
+    from . import observation, selftest
+    from . import suite as S
+    from .calibration import load as load_reg
+    KIND_TEXT.setdefault("suite", S.text_lines)
+    KIND_TEXT.setdefault("observe", lambda rep, T: [f"{k}: {v}" for k, v in sorted(rep["counts"].items())])
+    KIND_TEXT.setdefault("selftest", lambda rep, T: [json.dumps(rep["result"], sort_keys=True),
+                                                     f"cell status: {rep['cell']['status']}"])
+    if a.cmd == "observe-text":
+        from .content import observe
+        obs = observe(_rows(a.rows), upstream=_upstream(a.asr))
+        observation.dump(obs, a.obs_out)
+        c = collections.Counter(f"{o['system']}|{o['measure']}|{o['status']}" for o in obs)
+        rep = {"tool": "stit", "kind": "observe", "counts": dict(c), "observations": len(obs),
+               "evaluators": observation.identities(obs), "verdict": PASS, "obs_out": a.obs_out}
+        return _emit(rep, a)
+    if a.cmd == "selftest-text":
+        rows = _rows(a.rows)
+        reg = selftest.cells_by_lang(rows, a.measure, a.operating, a.max_fp, a.min_rate, _floats(a.strengths),
+                                     upstream=_upstream(a.asr), data=a.data, pooled=a.pooled,
+                                     source=f"stit selftest-text {Path(a.rows).name}")
+        Path(a.registry_out).write_text(json.dumps(reg, indent=1, sort_keys=True, ensure_ascii=False) + "\n",
+                                        encoding="utf-8")
+        st = {c["scope"]["lang"]: c["status"] for c in reg["cells"]}
+        nv = sum(v == "validated" for v in st.values())
+        rep = {"tool": "stit", "kind": "selftest", "result": st, "cell": {"status": f"{nv} of {len(st)} validated"},
+               "verdict": PASS if all(v == "validated" for v in st.values()) else WARNING}
+        return _emit(rep, a)
+    reg = load_reg(a.registry) if a.registry else None
+    rep = S.evaluate(S.load(a.suite_file), observation.load(a.candidate),
+                     observation.load(a.baseline) if a.baseline else None,
+                     S.load_attempted(a.attempted) if a.attempted else None, reg, a.cand_system, a.base_system)
+    return _emit(rep, a)
+
+
+def _upstream(spec: str) -> list:
+    """NAME@VERSION[#SHA][+NAME@VERSION...] -> [{name, version, weights_sha256}] (pure)."""
+    out = []
+    for part in spec.split("+"):
+        name, _, rest = part.partition("@")
+        ver, _, sha = rest.partition("#")
+        if not name or not ver:
+            raise ValueError(f"--asr {spec!r}: each part needs NAME@VERSION")
+        out.append({"name": name, "version": ver, "weights_sha256": sha or None})
+    return out
 
 
 def _floats(s: str) -> list:
