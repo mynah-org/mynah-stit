@@ -64,5 +64,10 @@ target-version = "py39"
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "B"]
 
+# ctc_tail.py is byte-identical to the copy whose sha256 the frozen evaluation configs record; its three long
+# docstring lines are kept rather than reformatted, so the file still matches those records.
+[tool.ruff.lint.per-file-ignores]
+"src/stit/ctc_tail.py" = ["E501"]
+
 [tool.ruff.lint.isort]
 known-first-party = ["stit"]

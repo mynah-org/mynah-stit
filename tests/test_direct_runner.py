@@ -67,6 +67,8 @@ def brute_dtw_cost(a, b):
 
 
 def test_exact_dtw_is_a_valid_optimal_path():
+    pytest.importorskip("librosa")                # exact DTW: the runner's optional extras
+    pytest.importorskip("scipy")
     rng = np.random.default_rng(1)
     a, b = rng.standard_normal((23, 4)), rng.standard_normal((31, 4))
     i, j = dr.exact_dtw(a, b)
@@ -83,6 +85,8 @@ def feats(n=40, seed=0, voiced=True):
 
 
 def test_mcd_f0_formulas_and_reasons():
+    pytest.importorskip("librosa")                # exact DTW: the runner's optional extras
+    pytest.importorskip("scipy")
     P = feats()
     v = dr.mcd_f0_values(P, P, -20, 1e7)
     assert v["mcd"] == (0.0, "") and v["f0_rmse"] == (0.0, "") and np.isclose(v["f0_corr"][0], 1.0)
@@ -174,6 +178,8 @@ def fake_world(x, fs, p):
 
 
 def test_main_reuses_reference_features_across_runs(tmp_path, monkeypatch):
+    pytest.importorskip("librosa")                # exact DTW: the runner's optional extras
+    pytest.importorskip("scipy")
     import soundfile as sf
     monkeypatch.setattr(dr, "world_features", fake_world)
     rng = np.random.default_rng(0)
