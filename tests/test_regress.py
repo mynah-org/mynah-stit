@@ -1,0 +1,304 @@
+"""Generated-audio regression, recognition interface, scan, atlas, capability discovery and the permanent cases.
+Synthetic fixtures only (sine tones and silence written with soundfile)."""
+import json
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+import numpy as np
+import pytest
+import soundfile as sf
+
+from stit import acoustic, atlas, calibration, capabilities, genaudio, recognition, regress, scan
+from stit.cli import build_parser, main
+
+SR = 16000
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def tone(seconds, level_db=-20.0, lead=0.1, trail=0.1, gap=None, sr=SR, f=220.0):
+    """lead silence + tone (+ an internal gap) + trail silence, with a faint noise floor."""
+    rng = np.random.default_rng(1)
+    a = 10 ** (level_db / 20) * np.sqrt(2)
+    t = np.arange(int(seconds * sr)) / sr
+    x = a * np.sin(2 * np.pi * f * t)
+    if gap:
+        at, d = gap
+        x[int(at * sr):int((at + d) * sr)] = 0.0
+    x = np.concatenate([np.zeros(int(lead * sr)), x, np.zeros(int(trail * sr))])
+    return (x + 1e-4 * rng.standard_normal(len(x))).astype(np.float32)
+
+
+def write(p: Path, x, sr=SR):
+    p.parent.mkdir(parents=True, exist_ok=True)
+    sf.write(str(p), x, sr)
+    return p
+
+
+# --------------------------------------------------------------------------------------------- acoustic measures
+def test_acoustic_measures_timing_level_and_silence():
+    m = acoustic.measure(tone(1.0, -20, lead=0.3, trail=0.5, gap=(0.4, 0.4)), SR)
+    assert abs(m["lead_s_est"] - 0.3) <= 0.04 and abs(m["trail_s_est"] - 0.5) <= 0.04
+    assert abs(m["max_internal_pause_s_est"] - 0.4) <= 0.04
+    assert abs(m["active_level_dbfs"] - (-20)) < 1.0
+    assert m["snr_db_est"] > 40 and not m["silent"]
+    q = acoustic.measure(np.zeros(SR, np.float32), SR)
+    assert q["silent"] and q["active_s_est"] == 0.0
+    near = acoustic.measure(tone(1.0, -70), SR)                 # below the -60 dBFS silence floor
+    assert near["silent"]
+    clip = acoustic.measure(np.clip(tone(1.0, 0), -1, 1), SR)
+    assert clip["clip_frac"] > 0.001
+
+
+# --------------------------------------------------------------------------------------------- generation fixture
+def _gen(tmp_path, n=30, cand_empty=0.5, quiet_prompt=False, missing=0):
+    """A manifest with a good baseline and a candidate that loses part of its outputs."""
+    rows = []
+    write(tmp_path / "voices" / "v.wav", tone(4.0, -60 if quiet_prompt else -22, lead=0.05, trail=0.2))
+    for i in range(n):
+        for system in ("base", "cand"):
+            empty = system == "cand" and i < int(cand_empty * n)
+            x = np.zeros(int(0.8 * SR), np.float32) if empty else tone(0.5, -20, lead=0.1, trail=0.15)
+            rel = f"wav/{system}_{i}.wav"
+            if not (system == "cand" and i >= n - missing):
+                write(tmp_path / rel, x)
+            rows.append({"item": f"w{i}", "system": system, "seed": 11, "audio": rel, "lang": "sw",
+                         "ipa": "kitabu", "condition": "isolated", "kind": "word", "voice_prompt": "voices/v.wav",
+                         "hit_cap": False})
+    m = tmp_path / "gen.jsonl"
+    m.write_text("".join(json.dumps(r) + "\n" for r in rows))
+    return m
+
+
+def _by(rep, test, group=None):
+    return [r for r in rep["rows"] if r["test"] == test and (group is None or r["group"] == group)]
+
+
+def test_regress_empty_outputs_fail_with_matched_pairs(tmp_path, capsys):
+    m = _gen(tmp_path)
+    out = tmp_path / "rep.json"
+    code = main(["regress", str(m), "--candidate-system", "cand", "--baseline-system", "base", "--out", str(out),
+                 "--quiet"])
+    rep = json.loads(out.read_text())
+    e = _by(rep, "gen.empty", "sw")[0]
+    assert e["outcome"] == "FAIL" and e["rate"] == 0.5 and e["rate_ci95"][0] > 0.05
+    assert e["compare"]["units"] == 30 and e["paired_interval_calibration"] == "NOT_CALIBRATED"
+    assert rep["matching"]["matched"] == 30
+    # recogniser-based gates without recognition records: nothing measured them -> UNSUPPORTED, never PASS / FAIL
+    assert {r["outcome"] for r in _by(rep, "content.missing")} == {"UNSUPPORTED"}
+    assert _by(rep, "speaker.preservation")[0]["outcome"] == "UNSUPPORTED"
+    assert rep["sections"]["generation"] == "FAIL" and code == 1
+    # the same inputs with the candidate equal to the baseline pass the audio gates
+    rep2 = json.loads(_run_json(["regress", str(m), "--candidate-system", "base", "--baseline-system", "base"]))
+    assert _by(rep2, "gen.empty", "sw")[0]["outcome"] in ("PASS", "INCONCLUSIVE")
+    assert _by(rep2, "gen.empty", "sw")[0]["compare"]["verdict"] != "FAIL"
+
+
+def _run_json(argv):
+    import contextlib
+    import io
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        main(argv + ["--format", "json"])
+    return buf.getvalue()
+
+
+def test_regress_exploratory_reports_without_promoting(tmp_path):
+    m = _gen(tmp_path)
+    rep = json.loads(_run_json(["regress", str(m), "--candidate-system", "cand", "--baseline-system", "base",
+                                "--exploratory"]))
+    assert rep["verdict"] == "INFO" and rep["would_be"] == "FAIL" and rep["exploratory"]
+    assert main(["regress", str(m), "--candidate-system", "cand", "--baseline-system", "base", "--exploratory",
+                 "--quiet"]) == 0
+
+
+def test_missing_generated_audio_is_a_hard_integrity_failure(tmp_path):
+    m = _gen(tmp_path, cand_empty=0.0, missing=2)
+    rep = json.loads(_run_json(["regress", str(m), "--candidate-system", "cand", "--baseline-system", "base"]))
+    r = _by(rep, "integrity.audio_missing")[0]
+    assert r["outcome"] == "FAIL" and r["section"] == "integrity"
+    assert any(f["check"] == "integrity.audio_missing" and f["level"] == "FAIL" for f in rep["findings"])
+    assert rep["verdict"] == "FAIL"
+
+
+def test_case_quiet_voice_prompt_is_an_input_defect(tmp_path):
+    """case:quiet-voice-prompt: a near-silent prompt fails the prompt precondition gate."""
+    m = _gen(tmp_path, cand_empty=0.0, quiet_prompt=True)
+    rep = json.loads(_run_json(["regress", str(m), "--candidate-system", "cand", "--baseline-system", "base"]))
+    assert _by(rep, "prompt.near_silent")[0]["outcome"] == "FAIL"
+    assert rep["sections"]["preconditions"] == "FAIL"
+    good = _gen(tmp_path / "ok", cand_empty=0.0)
+    rep = json.loads(_run_json(["regress", str(good), "--candidate-system", "cand", "--baseline-system", "base"]))
+    assert _by(rep, "prompt.near_silent")[0]["outcome"] == "PASS"
+
+
+def test_case_cwd_relative_manifest(tmp_path, monkeypatch):
+    """case:cwd-relative-manifest: paths written relative to a working directory, not to the manifest."""
+    write(tmp_path / "data" / "a.wav", tone(0.5))
+    sub = tmp_path / "manifests"
+    sub.mkdir()
+    (sub / "m.jsonl").write_text(json.dumps({"path": "data/a.wav", "duration": 0.7, "transcript": "a"}) + "\n")
+    from stit import manifest as mf
+    monkeypatch.chdir(tmp_path)                             # the directory the author ran from: the file exists
+    _, fs = mf.load(str(sub / "m.jsonl"))
+    assert any(f.check == "integrity.path_cwd_only" and f.level == "FAIL" for f in fs)
+    monkeypatch.chdir(sub)                                  # from the manifest's own directory nothing resolves
+    _, fs = mf.load(str(sub / "m.jsonl"))
+    assert not any(f.check.startswith("integrity.path_") for f in fs)
+    # generation manifests use the same check
+    (sub / "g.jsonl").write_text(json.dumps({"item": "a", "system": "s", "audio": "data/a.wav"}) + "\n")
+    monkeypatch.chdir(tmp_path)
+    _, fs = genaudio.load(str(sub / "g.jsonl"))
+    assert any(f.check == "integrity.path_cwd_only" for f in fs)
+
+
+# --------------------------------------------------------------------------------------------- recognition
+REC = {"name": "test-ctc", "version": "1", "weights_sha256": "0" * 64}
+
+
+def test_recognition_window_leak_and_alignment():
+    assert recognition.window("ninasemakitabu", "kitabu") == (0.0, True)
+    d, first = recognition.window("pitabu", "kitabu")
+    assert first is False and 0 < d < 0.35
+    assert recognition.window("", "kitabu") == (1.0, False)
+    assert recognition.leak("habarikitabu", "kitabu", "habari yako") > 0.3
+    r = recognition.make("x", "s", REC, ["k", "i", "t", "a", "b"], [[0, .1], [.1, .2], [.2, .3], [.3, .4], [.4, .5]],
+                         [.9, .8, .7, .9, .9])
+    c = recognition.compare("kitabu", r)
+    assert c["counts"]["del"] == 1 and c["ops"][-1]["op"] == "del" and c["ops"][0]["time"] == [0, .1]
+    assert c["expected_g2p"] != c["observed_recognition"]          # two separate fields, never merged
+    with pytest.raises(ValueError):
+        recognition.make("x", "s", REC, ["k"], [[0, 1], [1, 2]])
+    assert recognition.unemittable(["a", "k", "ɬ", "tʃ"], ["ǃ", "ǀ", "ɬ", "k", "tʃ"]) == ["ǃ", "ǀ"]
+
+
+def _real_and_gen(tmp_path, n=25):
+    words = [f"ka{c}u" for c in "bdfglmnprstvz"] + [f"mi{c}o" for c in "bdfglmnprstv"]
+    real, gen, recs = [], [], []
+    for i, w in enumerate(words[:n]):
+        real.append({"item": f"r{i}", "system": "real", "audio": "x.wav", "lang": "sw", "ipa": w})
+        recs.append(recognition.make(f"r{i}", "real", REC, list(w)))
+        for system, hyp in (("base", w), ("cand", w if i % 2 else "")):
+            gen.append({"item": f"w{i}", "system": system, "seed": 1, "audio": "x.wav", "lang": "sw", "ipa": w,
+                        "condition": "isolated", "kind": "word", "key": f"w{i}#s1"})
+            recs.append(recognition.make(f"w{i}#s1", system, REC, list(hyp)))
+    for r in real:
+        r["key"] = r["item"]
+    return real, gen, recs
+
+
+def test_case_content_gate_needs_real_speech_calibration(tmp_path):
+    real, gen, recs = _real_and_gen(tmp_path)
+    reg = recognition.calibrate(real, recs, min_n=20)
+    cell = next(c for c in reg["cells"] if c["measure"] == "content_missing")
+    assert cell["status"] == "validated" and cell["tests"]["clean_fp"]["rate"] == 0.0
+    assert cell["tests"]["chance"]["gap"] >= 0.3
+    o = recognition.observe(gen, recs)
+    uni = genaudio.attempted(gen)
+    spec = {"schema": "stit.suite/0", "tests": [t for t in regress.default_spec()["tests"]
+                                                if t["id"] == "content.missing"]}
+    rep = regress.run(spec, o, uni, reg, "cand", "base")
+    r = _by(rep, "content.missing", "sw")[0]
+    assert r["outcome"] == "FAIL" and r["chance_rate"] > 0.5
+    # no cell for this language -> UNSUPPORTED, never a model result
+    rep = regress.run(spec, o, uni, calibration.registry([]), "cand", "base")
+    assert _by(rep, "content.missing", "sw")[0]["outcome"] == "UNSUPPORTED"
+    # a cell that was never tested -> INCONCLUSIVE
+    nt = calibration.registry([dict(cell, tests={}, status="not_tested")])
+    rep = regress.run(spec, o, uni, nt, "cand", "base")
+    assert _by(rep, "content.missing", "sw")[0]["outcome"] == "INCONCLUSIVE"
+
+
+def test_case_unemittable_phones_are_unsupported():
+    """case:unemittable-phones: a recogniser without click tokens can never judge clicks."""
+    ev = recognition.evaluator(REC)
+    reg = recognition.unsupported_cells(ev, "phone_emitted", "xh", ["a", "k", "ɬ"], ["ǃ", "ǀ", "ɬ"])
+    assert {c["scope"]["feature"]: c["status"] for c in reg["cells"]} == {"ǃ": "rejected", "ǀ": "rejected"}
+    ok, cell, why = calibration.lookup(reg, ev, "phone_emitted", ["representable"], lang="xh", feature="ǃ")
+    assert not ok and calibration.derive(cell) == "rejected"
+    # emitted in the vocabulary but never on real speech: rejected from the real-speech test
+    rows = [{"ref": "ɬala", "hyp": ["l", "a", "l", "a"]}] * 25
+    reg2 = recognition.emission_cells(ev, "xh", rows, ["ɬ"])
+    c = reg2["cells"][0]
+    assert c["status"] == "rejected" and c["tests"]["real_speech"]["recall"] == 0.0
+
+
+# --------------------------------------------------------------------------------------------- inventory case
+def test_case_tamil_geminate_orthography_rule():
+    """case:tamil-geminate-label: the uncorrected labels give a finding, the corrected ones do not."""
+    from stit.inventory import audit
+    rules = json.loads((ROOT / "cases" / "inventory" / "ta_orthography.json").read_text())
+    words = [("பற்றி", "pʌʈri", "pʌtri"), ("வெற்றி", "veʈri", "vetri"), ("குற்றம்", "kuʈrʌm", "kutrʌm"),
+             ("பள்ளி", "pʌɭɭi", "pʌɭɭi"), ("மழை", "mʌɻaɪ", "mʌɻaɪ"), ("கண்", "kʌɳ", "kʌɳ"), ("பட்டம்", "pʌʈʈʌm", "pʌʈʈʌm")]
+
+    def rows(fixed):
+        return [{"lang": "ta", "key": f"{i}", "spelling": " ".join(w[0] for w in words),
+                 "ipa": " ".join(w[2] if fixed else w[1] for w in words)} for i in range(30)]
+    bad = audit(rows(False), orthography={k: v for k, v in rules.items() if not k.startswith("_")})
+    good = audit(rows(True), orthography={k: v for k, v in rules.items() if not k.startswith("_")})
+    hits = [f for f in bad["findings"] if f["group"] == "ta" and "ற்ற" in f["message"]]
+    assert hits and hits[0]["triage"] == "INVESTIGATE"
+    excess = [f for f in bad["findings"] if f["check"] == "inventory.count_excess"]
+    assert excess and "ʈ/ɖ" in excess[0]["message"]                   # the retroflex count catches it too
+    assert not [f for f in good["findings"] if f["group"] == "ta"]
+    o = good["languages"]["ta"]["orthography"]
+    assert o["rules"]["ற்ற"]["miss_share"] == 0.0 and o["count_rules"]["ள"]["excess_words"] == 0
+
+
+# --------------------------------------------------------------------------------------------- scan, atlas
+def test_scan_is_cached_and_resumable(tmp_path):
+    rows = []
+    for i in range(6):
+        p = write(tmp_path / "a" / f"{i}.wav", tone(0.5, -20 - 10 * (i == 0)))
+        rows.append({"path": str(p), "duration": 0.7, "transcript": "x", "lang": "xh" if i % 2 else "zu"})
+    m = tmp_path / "m.jsonl"
+    m.write_text("".join(json.dumps(r) + "\n" for r in rows))
+    out = tmp_path / "scan"
+    s1 = scan.scan(str(m), str(out), workers=1, limit=3, log=lambda _: None)
+    assert s1["rows"] == 3
+    s2 = scan.scan(str(m), str(out), workers=2, log=lambda _: None)
+    assert s2["rows"] == 6 and s2["runtime"]["skipped_done"] == 3 and s2["runtime"]["measured_this_run"] == 3
+    with open(out / "records.jsonl", "a") as f:                # a torn line from an interrupted run is ignored
+        f.write('{"schema": "stit.scan/0", "pa')
+    s3 = scan.scan(str(m), str(out), workers=1, log=lambda _: None)
+    assert s3["runtime"]["measured_this_run"] == 0 and s3["rows"] == 6
+    assert set(s3["by_lang"]) == {"xh", "zu"} and s3["all"]["errors"] == 0
+
+
+def test_atlas_classes_single_language_and_thin_support():
+    rows = [{"lang": "xh", "ipa": "ǃala kʰaɬa"}] * 150 + [{"lang": "hi", "ipa": "ʈaːl kala"}] * 150 + \
+           [{"lang": "sw", "ipa": "kala"}] * 150
+    a = atlas.build(rows, lang_min=100, thin=200)
+    assert a["phones"]["k"]["n_langs_min"] == 2 and a["phones"]["k"]["initial_share"] == 1.0
+    assert "ǃ" in a["single_language"] and "ɬ" in a["thin_support"]
+    assert "click" in a["classes"] and "retroflex" in a["classes"] and "lateral_fricative" in a["classes"]
+    c = atlas.compare(a, {"phones": {"k": {"tokens": a["phones"]["k"]["tokens"]}, "x": {"tokens": 1}}})
+    assert c["identical_phones"] == 1 and c["only_b"] == ["x"]
+
+
+# --------------------------------------------------------------------------------------------- capability discovery
+def test_capabilities_cover_every_command_schema_and_runner():
+    names = {c["name"] for c in capabilities.CAPABILITIES}
+    sub = next(a for a in build_parser()._actions if a.__class__.__name__ == "_SubParsersAction")
+    assert set(sub.choices) - names == set(), "a CLI command without a capability entry"
+    src = " ".join(p.read_text(encoding="utf-8") for p in (ROOT / "src" / "stit").rglob("*.py"))
+    src += " ".join(p.read_text(encoding="utf-8") for p in (ROOT / "examples" / "runners").glob("*.py"))
+    schemas = set(re.findall(r"stit\.[a-z_]+/[0-9]+", src))
+    assert schemas - names == set(), "a schema without a capability entry"
+    runners = {f"examples/runners/{p.name}" for p in (ROOT / "examples" / "runners").glob("*.py")}
+    assert runners - names == set()
+    for c in capabilities.CAPABILITIES:
+        assert c["kind"] in capabilities.KINDS and c["status"] in (capabilities.STABLE, capabilities.DEVCAL,
+                                                                    capabilities.EXPERIMENTAL, capabilities.RESEARCH)
+    rep = json.loads(_run_json(["capabilities", "--search", "retroflex"]))
+    assert rep["count"] >= 1 and all("retroflex" in json.dumps(c, ensure_ascii=False).lower()
+                                     for c in rep["capabilities"])
+
+
+def test_runner_scripts_have_help():
+    for p in ("phone_recognizer_runner.py", "hidden_state_probe_runner.py"):
+        r = subprocess.run([sys.executable, str(ROOT / "examples" / "runners" / p), "--help"], capture_output=True,
+                           text=True, env={**os.environ, "PYTHONPATH": str(ROOT / "src")})
+        assert r.returncode == 0 and "usage" in r.stdout

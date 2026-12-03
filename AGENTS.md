@@ -9,7 +9,26 @@ stit (Speech Training Integrity Toolkit) checks speech training data and trainin
 - during training: consumed exposure per language from telemetry events;
 - after training: promotion gates over metric JSON from an evaluation harness.
 
-It does not train, run a model, run ASR or edit data.
+It does not train, run a model, run ASR or edit data. Model-based measurements (phone recognisers, speaker models,
+hidden-state probes, VERSA) run in external runners (`examples/runners/`) and reach stit as observations.
+
+## Discover and reuse first (mandatory)
+
+Before writing any diagnostic, evaluator, data check or analysis script for speech data or generated audio:
+
+1. Run `stit capabilities` (or `stit capabilities --format json`, `--search WORD`, `--kind runner`) and read the
+   entries that match. The list covers every command, module, external runner, schema, suite and regression case,
+   with its status, inputs, outputs, optional dependencies and the calibration it requires.
+2. If a capability measures what you need, use it. If it almost does, extend it (a new option, a new rule in an
+   existing rule file, a new observation measure, a new gate in a `stit.suite/0` spec) instead of writing a parallel
+   script. New model-dependent measurements are external runners that write `stit.observation/0` or
+   `stit.recognition/0`; the core stays numpy + soundfile + stdlib.
+3. Every newly found data defect, generation failure or evaluator weakness becomes a permanent case: a synthetic
+   regression test in `tests/`, a rule or fixture under `cases/`, a calibration cell (`stit.calibration/0`) with its
+   tests, and an entry `case:<name>` in `src/stit/capabilities.py` (docs/cases.md lists them with the command that
+   reproduces each on real data). A gate whose evaluator has no validated cell for the language / contrast reports
+   UNSUPPORTED or INCONCLUSIVE, never a model result.
+4. A new command, schema or runner must get a capability entry: `tests/test_regress.py` fails otherwise.
 
 ## How to run the tests
 
@@ -54,7 +73,14 @@ Tests use synthetic sine-tone fixtures only; they need no data, network or GPU.
   `ctc_tail`, `features` / `dsp_features` / `tokens`, `inventory`, `nuclei`, `prompt_quality`, `contrast`,
   `phonetics`. Stable commands must never import them. `ctc_tail.py`, `content.py`, `stats.py` and `phonetics.py`
   are recorded by sha256 in frozen evaluation configs: do not reformat them; a behaviour change is a new version.
-- `examples/runners/`: research runners for external evaluators (VERSA); not part of the package.
+- `src/stit/` generated-audio regression (experimental): `acoustic` (audio-only measures), `genaudio` (generation
+  manifests `stit.generation/0`, audio flags), `recognition` (runner interface `stit.recognition/0`, expected-vs-observed
+  phone alignment, content measures, real-speech calibration), `regress` (PASS / WARN / FAIL / INCONCLUSIVE /
+  UNSUPPORTED gates over the suite engine), `scan` (cached, resumable training-audio scan), `atlas` (phonetic exposure
+  atlas), `capabilities` (discovery). docs/regression.md, docs/cases.md.
+- `cases/`: rule files and fixtures of the permanent regression and calibration cases.
+- `examples/runners/`: runners for external evaluators (VERSA, direct MCD / F0 / speaker, phone recogniser,
+  hidden-state probe); not part of the package.
 - `src/stit/profiles/`: model training contracts (`pocket_tts_phonemic`, `pocket_eos_fix`, `pocket_eos_positives`).
   Model-specific rules go into an adapter here, never into the generic core.
 - `tests/`: pytest, synthetic fixtures in `conftest.py`.

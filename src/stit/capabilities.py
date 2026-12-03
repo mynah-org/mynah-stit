@@ -1,0 +1,267 @@
+"""Capability discovery: every command, module, runner, schema, suite and regression case of stit, as data (pure).
+
+Run ``stit capabilities`` (``--format json`` for agents) BEFORE writing a new diagnostic: if a capability already
+measures it, use or extend it; if a new defect, failure or evaluator weakness is found, turn it into a regression or
+calibration case (``kind: case``) rather than a disposable script. The test suite checks that every CLI command, every
+``stit.*`` schema identifier in the source and every runner script has an entry here, so the list cannot drift.
+
+Fields of an entry:
+    name          command name, module path, runner path, schema id, suite or case id
+    kind          command | module | runner | schema | suite | case
+    status        stable | development-calibrated | experimental | research (docs/capabilities.md)
+    measures      what it measures or checks, in one sentence
+    inputs        what it reads
+    outputs       what it writes / returns
+    optional_deps packages beyond numpy + soundfile ([] = core only)
+    calibration   the calibration it needs before its output may support a decision
+    invoke        how to run it
+"""
+from __future__ import annotations
+
+from . import __version__
+
+STABLE, DEVCAL, EXPERIMENTAL, RESEARCH = "stable", "development-calibrated", "experimental", "research"
+KINDS = ("command", "module", "runner", "schema", "suite", "case")
+NONE = "none (deterministic check or accounting)"
+
+
+def _c(name, kind, status, measures, inputs, outputs, calibration=NONE, invoke="", deps=(), module=None, docs=None):
+    return {"name": name, "kind": kind, "status": status, "measures": measures, "inputs": inputs, "outputs": outputs,
+            "optional_deps": list(deps), "calibration": calibration, "invoke": invoke or (f"stit {name} --help"
+                                                                                       if kind == "command" else ""),
+            "module": module, "docs": docs}
+
+
+CAPABILITIES = [
+    # ------------------------------------------------------------------ stable commands
+    _c("profile", "command", STABLE, "row integrity (audio, latents, alignments), duplicates, train / valid overlap, "
+       "per-language level and energy-estimated silence statistics", "JSONL training manifest", "stit.report/1 JSON",
+       module="stit.profile", docs="docs/architecture.md"),
+    _c("validate", "command", STABLE, "a model profile's training contract (Pocket TTS rules) plus EOS-target data "
+       "risk statistics", "training manifest", "stit.report/1 JSON", "statistical checks are development-calibrated "
+       "on one project's corpora", module="stit.profiles"),
+    _c("compare", "command", STABLE, "distribution shift between two profile reports (KS, PSI)", "two profile "
+       "reports", "report JSON", module="stit.compare"),
+    _c("gate", "command", STABLE, "promotion gate on metric JSON against thresholds / a baseline; with --overlap the "
+       "recurrence of per-item failures (hypergeometric, exact McNemar)", "gate spec + metric JSON, or per-item run "
+       "files", "report JSON", "the thresholds are the caller's", module="stit.gate"),
+    _c("ema-inertia", "command", STABLE, "parent weight left in an EMA milestone (decay^steps)", "decay, steps",
+       "report JSON", module="stit.recurrence"),
+    _c("phonemes", "command", STABLE, "phone inventory, coverage, exposure, non-IPA characters, collapsed contrasts, "
+       "tokenizer byte fallback of IPA labels", "IPA manifest, optional reference / consumed counts / tokenizer.json",
+       "report JSON", module="stit.phonemes"),
+    _c("telemetry", "command", STABLE, "consumed exposure per language and probe trends", "stit.telemetry/1 JSONL",
+       "report JSON", module="stit.telemetry"),
+    _c("lock", "command", STABLE, "sha256 lock of manifests and optionally referenced files", "manifests",
+       "stit.lock/1 JSON", module="stit.lock"),
+    _c("verify", "command", STABLE, "any byte change since a lock", "lock file", "report JSON", module="stit.lock"),
+    _c("export-worst", "command", STABLE, "worst rows per check and language, for listening", "manifest",
+       "worst.json (+ clips on the data host)", module="stit.export"),
+    _c("eos-fix", "command", DEVCAL, "proposed EOS target ends where the energy says speech stopped earlier "
+       "(read-only proposal)", "manifest", "proposal JSON", "energy estimate; v2 parameters set on one project",
+       module="stit.profiles.pocket_eos_fix"),
+    _c("supervision", "command", STABLE, "what survives each stage from manifest to loss, per language / corpus / "
+       "length", "JSONL stage records", "report JSON", module="stit.supervision"),
+    _c("eos-positives", "command", STABLE, "batch rows that received no EOS positive (Pocket TTS longest-row and crop "
+       "rules)", "JSONL batches / telemetry", "report JSON", module="stit.profiles.pocket_eos_positives"),
+    _c("eos-margin", "command", RESEARCH, "EOS margin at a verified speech end and first crossings, censoring explicit",
+       "JSONL per-step stop logits", "report JSON", "speech ends must be verified; margins NOT VERIFIED as predictors",
+       module="stit.eos_margin"),
+    _c("partitions", "command", STABLE, "shared text / clip between fit, calibration and final partitions",
+       "partition files", "report JSON", module="stit.partitions"),
+    _c("universe", "command", STABLE, "failure rates over the attempted items (missing results stay in the "
+       "denominator)", "attempted list + per-item runs", "report JSON", module="stit.universe"),
+    _c("profiles", "command", STABLE, "the registered model profiles and their rules", "-", "text"),
+    _c("capabilities", "command", EXPERIMENTAL, "this list: every capability with status, inputs, outputs, "
+       "dependencies and calibration", "-", "report JSON", invoke="stit capabilities --format json",
+       module="stit.capabilities", docs="docs/consolidation.md"),
+    # ------------------------------------------------------------------ experimental commands
+    _c("inventory", "command", EXPERIMENTAL, "reference-inventory and ORTHOGRAPHY-RULE audit of IPA labels "
+       "(dropped / substituted documented distinctions, unexpected phones, collapses, tokenizer facts) with exposure "
+       "weights", "IPA manifest (+ spelling field), curated reference / PHOIBLE CSV, orthography rules, exposure "
+       "weights", "stit.inventory/0 report (INFO findings with triage)", "categories are HYPOTHESIS unless cited",
+       invoke="stit inventory MANIFEST --orthography RULES.json --spelling-field text --field-map "
+       "path=audio,transcript=ipa,duration=duration", module="stit.inventory", docs="docs/cases.md"),
+    _c("observe-text", "command", EXPERIMENTAL, "content observations (missing tail, prefix truncation, tail repeat) "
+       "from ASR transcripts", "ASR rows {item, system, ref, hyp}", "stit.observation/0 JSONL",
+       "a calibration cell per language (selftest-text)", module="stit.content"),
+    _c("selftest-text", "command", EXPERIMENTAL, "fault-injected sensitivity and clean false positives of a text "
+       "check", "clean ASR rows", "stit.calibration/0 registry", module="stit.selftest"),
+    _c("suite", "command", EXPERIMENTAL, "a declarative capability suite over observations with denominators, "
+       "calibration lookup and paired comparison", "stit.suite/0 + observations + attempted + registry",
+       "report JSON", "every test's evaluator needs a validated cell (needs)", module="stit.suite"),
+    _c("observe-audio", "command", EXPERIMENTAL, "audio-only observations of generated audio: integrity, empty / "
+       "near-silent / quiet, clipping, lead / trail / internal silence, premature end, overlong, cap hits, voice "
+       "prompt level / SNR, output-minus-prompt level", "stit.generation/0 manifest", "stit.observation/0 JSONL",
+       "energy estimates; thresholds are engineering defaults", module="stit.genaudio", docs="docs/regression.md"),
+    _c("observe-recognition", "command", EXPERIMENTAL, "content observations from a phone recogniser: best-window "
+       "target match, first phone by position, extra material, PER, prompt leak, chance-level controls",
+       "generation manifest + stit.recognition/0", "stit.observation/0 JSONL", "per-language cells from "
+       "calibrate-recognition", module="stit.recognition", docs="docs/regression.md"),
+    _c("calibrate-recognition", "command", EXPERIMENTAL, "whether the recogniser's content measures may be used per "
+       "language: clean false-positive rate on real recordings and gap to the chance level",
+       "real recordings in the generation format + their recognition", "stit.calibration/0 registry",
+       module="stit.recognition"),
+    _c("regress", "command", EXPERIMENTAL, "baseline-vs-candidate regression gates for generated audio with matched "
+       "items / seeds, Clopper-Pearson and paired intervals; outcomes PASS / WARN / FAIL / INCONCLUSIVE / "
+       "UNSUPPORTED; hard integrity separate; --exploratory", "generation manifest, recognition records, extra "
+       "observations, gate spec, registry", "report JSON", "content / speaker gates need registry cells; the paired "
+       "interval method is NOT CALIBRATED", module="stit.regress", docs="docs/regression.md"),
+    _c("align-phones", "command", EXPERIMENTAL, "expected (G2P) vs observed (recognised) phones: substitutions, "
+       "omissions, insertions with times and confidences", "generation manifest + stit.recognition/0",
+       "report JSON", "the recogniser's calibration decides what the alignment may be used for",
+       module="stit.recognition"),
+    _c("contrast-validate", "command", EXPERIMENTAL, "whether an acoustic cue / hidden-state probe separates a "
+       "contrast on REAL speech: word-bootstrap AUC, permutation null, unseen words, unseen speaker groups",
+       "JSONL tokens {cls, value, word, corpus|speaker_group, context}", "stit.calibration/0 registry",
+       module="stit.contrast", docs="docs/cases.md"),
+    _c("scan", "command", EXPERIMENTAL, "cached, resumable acoustic-quality scan of training audio (level, active "
+       "level, SNR estimate, clipping, lead / trail / internal silence, speech share) with parallel CPU workers",
+       "training manifest", "JSONL shards + summary JSON", "energy estimates", module="stit.scan",
+       docs="docs/regression.md"),
+    _c("atlas", "command", EXPERIMENTAL, "phonetic exposure atlas: tokens, rows, languages and word-initial share "
+       "per phone and per phonetic class; single-language and thin-support phones", "IPA training manifest",
+       "atlas JSON", module="stit.atlas", docs="docs/cases.md"),
+    # ------------------------------------------------------------------ modules without a command of their own
+    _c("stit.paired", "module", EXPERIMENTAL, "one paired-comparison core (sign test, t interval, rule of three, "
+       "margin, minimum evidence)", "[(unit, cand, base)]", "verdict + interval", "NOT CALIBRATED on real "
+       "checkpoint pairs"),
+    _c("stit.calibration", "module", EXPERIMENTAL, "calibration registry: cells, derived status, lookup", "cells",
+       "registry"),
+    _c("stit.observation", "module", EXPERIMENTAL, "the observation schema", "-", "-"),
+    _c("stit.contrast", "module", RESEARCH, "cue validation on real speech and paired minimal-pair comparison",
+       "tokens", "registry / comparison", "validated cells per context"),
+    _c("stit.phonetics", "module", RESEARCH, "phonetic round-trip core: segmentation, alignment, per-feature "
+       "recogniser calibration on real speech (USABLE / UNRELIABLE / NOT_MEASURED: inventory cannot emit)",
+       "expected IPA + recognised phones", "cells / comparison", "real-speech recall and J per language x feature"),
+    _c("stit.ctc_tail", "module", DEVCAL, "CTC prefix-end posterior and edit scores (acoustic tail verifier)",
+       "recogniser log-posteriors", "observations", "frozen confirmation on read speech"),
+    _c("stit.content", "module", DEVCAL, "text tail error rate, prefix truncation, tail repeat", "ASR rows",
+       "observations", "selftest-text cells"),
+    _c("stit.gross", "module", DEVCAL, "gross content failure (CER >= .5) rows and per-language decision", "CER rows",
+       "rows", "per-language rows NOT CALIBRATED"),
+    _c("stit.tolerance", "module", EXPERIMENTAL, "engineering tolerance screen of CER / gross rates", "rows",
+       "warnings"),
+    _c("stit.robust", "module", RESEARCH, "skew-aware intervals (studied, worse than the t interval)", "values",
+       "intervals"),
+    _c("stit.selftest", "module", EXPERIMENTAL, "fault-injected self-tests of text checks", "clean rows", "cells"),
+    _c("stit.faults", "module", EXPERIMENTAL, "deterministic audio faults with provenance (cut, dropout, repeat, "
+       "silence, clipping, speed)", "audio array", "faulty audio + stit.fault/0 record"),
+    _c("stit.features", "module", EXPERIMENTAL, "content-keyed feature store with extractor identity and canary",
+       "audio", "stit.features/0 records"),
+    _c("stit.dsp_features", "module", EXPERIMENTAL, "numpy extractors (energy, band balance, LPC formants, energy "
+       "spans)", "audio", "feature arrays"),
+    _c("stit.tokens", "module", EXPERIMENTAL, "label-dependent token spans and pooling over feature tracks",
+       "feature records + spans", "stit.tokens/0"),
+    _c("stit.nuclei", "module", EXPERIMENTAL, "vowels, stress and tone units of an IPA word", "IPA", "stit.nuclei/0"),
+    _c("stit.prompt_quality", "module", EXPERIMENTAL, "voice-prompt peak / RMS / clipping / active speech / silence "
+       "ratio (no threshold)", "audio", "observations", "INFO / INVESTIGATE against a reference set"),
+    _c("stit.acoustic", "module", EXPERIMENTAL, "one audio-only measure set (level, active level, noise floor, SNR "
+       "estimate, clipping, lead / trail / internal silence, speech share)", "audio array", "measures dict",
+       "energy estimates, NOT VERIFIED against a VAD or listening"),
+    _c("stit.genaudio", "module", EXPERIMENTAL, "generation manifest loading, matched keys, audio flags",
+       "stit.generation/0", "observations"),
+    _c("stit.recognition", "module", EXPERIMENTAL, "recogniser runner interface, expected-vs-observed alignment, "
+       "content measures, real-speech calibration", "stit.recognition/0", "observations / cells"),
+    _c("stit.regress", "module", EXPERIMENTAL, "outcome mapping of suite rows to PASS / WARN / FAIL / INCONCLUSIVE / "
+       "UNSUPPORTED", "suite rows", "report"),
+    _c("stit.manifest", "module", STABLE, "manifest schema, grouping, field map, duplicates, split overlap, "
+       "working-directory-dependent paths (integrity.path_cwd_only / path_ambiguous)", "JSONL", "rows + findings"),
+    # ------------------------------------------------------------------ runners (outside the package)
+    _c("examples/runners/versa_runner.py", "runner", RESEARCH, "VERSA metrics on audio pairs with a licence "
+       "whitelist, cache and memory guard", "audio pairs", "stit.observation/0", "MOS predictors are proxies, never "
+       "gates", deps=("versa", "torch"), invoke="python examples/runners/versa_runner.py --help"),
+    _c("examples/runners/direct_runner.py", "runner", RESEARCH, "MCD / F0 with exact DTW and speaker similarity",
+       "audio pairs", "stit.observation/0", "speaker cells validated only for narrow English scopes",
+       deps=("librosa", "scipy", "torch"), invoke="python examples/runners/direct_runner.py --help"),
+    _c("examples/runners/phone_recognizer_runner.py", "runner", EXPERIMENTAL, "phone transcripts with CTC frame times "
+       "and confidences from a wav2vec2 CTC phone model", "generation manifest", "stit.recognition/0",
+       "calibrate-recognition per language; phones outside its vocabulary are UNSUPPORTED",
+       deps=("torch", "transformers", "scipy"), invoke="python examples/runners/phone_recognizer_runner.py --help"),
+    _c("examples/runners/hidden_state_probe_runner.py", "runner", EXPERIMENTAL, "a linear probe on a CTC model's "
+       "hidden states at forced-aligned phone positions (e.g. Tamil retroflex vs alveolar)", "manifest of real or "
+       "generated speech + probe weights", "contrast tokens JSONL (for contrast-validate) or scores",
+       "contrast-validate on real, speaker-disjoint speech", deps=("torch", "transformers", "scipy"),
+       invoke="python examples/runners/hidden_state_probe_runner.py --help"),
+    # ------------------------------------------------------------------ schemas
+    _c("stit.report/1", "schema", STABLE, "every command's report (header with versions, parameters, input sha256)",
+       "-", "-"),
+    _c("stit.lock/1", "schema", STABLE, "manifest / asset lock", "-", "-"),
+    _c("stit.telemetry/1", "schema", STABLE, "training telemetry events", "-", "-"),
+    _c("stit.hard_cases/1", "schema", STABLE, "recurring hard-case suite from gate --overlap", "-", "-"),
+    _c("stit.cache/2", "schema", STABLE, "per-file measurement cache (path, mtime, size, parameters)", "-", "-"),
+    _c("stit.observation/0", "schema", EXPERIMENTAL, "one evaluator measurement of one item (MEASURED / ABSTAINED / "
+       "ERROR, evaluator identity, scope)", "-", "-"),
+    _c("stit.calibration/0", "schema", EXPERIMENTAL, "calibration cells per evaluator identity x measure x scope with "
+       "tests; status derived from the tests", "-", "-"),
+    _c("stit.suite/0", "schema", EXPERIMENTAL, "declarative suite of tests over observations (also the gate spec of "
+       "`regress`)", "-", "-"),
+    _c("stit.inventory/0", "schema", EXPERIMENTAL, "inventory audit report", "-", "-"),
+    _c("stit.fault/0", "schema", EXPERIMENTAL, "a planted audio fault's provenance", "-", "-"),
+    _c("stit.features/0", "schema", EXPERIMENTAL, "content-keyed feature record", "-", "-"),
+    _c("stit.tokens/0", "schema", EXPERIMENTAL, "token span over feature tracks", "-", "-"),
+    _c("stit.nuclei/0", "schema", EXPERIMENTAL, "syllable nuclei of an IPA word", "-", "-"),
+    _c("stit.generation/0", "schema", EXPERIMENTAL, "generation manifest row (item, system, seed, settings, audio, "
+       "requested text / IPA, language, voice prompt, cap, precomputed observations)", "-", "-",
+       docs="docs/regression.md"),
+    _c("stit.recognition/0", "schema", EXPERIMENTAL, "recogniser output per file (phones, times, confidences, "
+       "recogniser identity)", "-", "-", docs="docs/regression.md"),
+    _c("stit.scan/0", "schema", EXPERIMENTAL, "one scanned file's acoustic measures keyed by audio sha256 + "
+       "evaluator identity", "-", "-"),
+    _c("stit.atlas/0", "schema", EXPERIMENTAL, "phonetic exposure atlas", "-", "-"),
+    _c("stit.feature_cache/1", "schema", RESEARCH, "direct runner feature cache", "-", "-"),
+    _c("stit.versa_cache/1", "schema", RESEARCH, "VERSA runner result cache", "-", "-"),
+    _c("stit.versa_whitelist/1", "schema", RESEARCH, "VERSA metric licence whitelist", "-", "-"),
+    # ------------------------------------------------------------------ suites and cases
+    _c("regress default gates", "suite", EXPERIMENTAL, "integrity, prompt preconditions, generation (empty, silence, "
+       "timing, cap, clipping), content (missing, first phone by position, extra material, prompt leak), speaker, "
+       "normal-sentence and existing-language preservation", "-", "-", "content / speaker need cells",
+       invoke="python -c 'import json, stit.regress as r; print(json.dumps(r.default_spec(), indent=1))'"),
+    _c("examples/experimental/suite_tail.json", "suite", EXPERIMENTAL, "tail checks on ASR observations", "-", "-"),
+    _c("case:tamil-geminate-label", "case", EXPERIMENTAL, "ORTHOGRAPHY RULE: the alveolar geminate letter pair "
+       "written as retroflex ʈ + r by the G2P; retroflex letters ள ழ ண ட", "Tamil IPA manifest with spelling",
+       "inventory findings", invoke="see docs/cases.md", docs="docs/cases.md"),
+    _c("case:tamil-retroflex-probe", "case", EXPERIMENTAL, "hidden-state probe cells ʈ/t, ɖ/d, ɻ/r, ɭ/l, ɳ/n on real "
+       "speaker-disjoint speech", "probe tokens", "calibration cells", invoke="see docs/cases.md",
+       docs="docs/cases.md"),
+    _c("case:unemittable-phones", "case", EXPERIMENTAL, "clicks ǃ ǀ and ɬ cannot be judged with the espeak-vocabulary "
+       "wav2vec2 phone recogniser (UNSUPPORTED)", "recogniser vocabulary / real-speech recognition",
+       "calibration cells", invoke="see docs/cases.md", docs="docs/cases.md"),
+    _c("case:quiet-voice-prompt", "case", EXPERIMENTAL, "a near-silent voice prompt is an input defect caught by the "
+       "prompt gates (output level tracks prompt level)", "generation manifest", "regress rows",
+       invoke="pytest tests/test_regress.py -k prompt", docs="docs/cases.md"),
+    _c("case:cwd-relative-manifest", "case", STABLE, "relative audio paths that only resolve from one working "
+       "directory", "manifest", "integrity FAIL", invoke="pytest tests/test_regress.py -k cwd", docs="docs/cases.md"),
+]
+
+
+def select(kind: str | None = None, status: str | None = None, query: str | None = None) -> list:
+    """Entries filtered by kind, status and a case-insensitive text query over every field (pure)."""
+    q = (query or "").lower()
+    out = []
+    for c in CAPABILITIES:
+        if kind and c["kind"] != kind:
+            continue
+        if status and c["status"] != status:
+            continue
+        if q and q not in " ".join(str(v) for v in c.values()).lower():
+            continue
+        out.append(c)
+    return out
+
+
+def report(kind: str | None = None, status: str | None = None, query: str | None = None) -> dict:
+    items = select(kind, status, query)
+    return {"tool": "stit", "version": __version__, "kind": "capabilities", "filter": {"kind": kind, "status": status,
+            "search": query}, "capabilities": items, "count": len(items),
+            "rule": "use or extend an existing capability before writing a new diagnostic; turn every new data "
+                    "defect, generation failure or evaluator weakness into a regression or calibration case",
+            "findings": [], "verdict": "PASS"}
+
+
+def text_lines(rep: dict, T) -> list:
+    rows = [{"kind": c["kind"], "name": c["name"], "status": c["status"],
+             "measures": c["measures"][:70] + ("..." if len(c["measures"]) > 70 else "")}
+            for c in rep["capabilities"]]
+    return [rep["rule"], f"{rep['count']} entries (use --format json for every field)"] + \
+        T(rows, ["kind", "name", "status", "measures"])

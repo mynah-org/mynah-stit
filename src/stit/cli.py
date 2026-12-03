@@ -28,9 +28,11 @@ NOT_PARAMS = {"cmd", "out", "format", "quiet", "workers", "cache", "out_dir", "f
 
 def _rule(a) -> GroupRule:
     m = dict(x.split("=", 1) for x in (a.lang_map or []))
+    fm = dict(x.split("=", 1) for x in (getattr(a, "field_map", None) or "").split(",") if "=" in x)
     return GroupRule(lang_field=tuple(a.lang_field.split(",")) if a.lang_field else (),
                      corpus_field=tuple(a.corpus_field.split(",")) if a.corpus_field else (),
-                     lang_regex=tuple(a.lang_regex or ()), corpus_regex=tuple(a.corpus_regex or ()), lang_map=m)
+                     lang_regex=tuple(a.lang_regex or ()), corpus_regex=tuple(a.corpus_regex or ()), lang_map=m,
+                     field_map=fm)
 
 
 def _shares(s: str | None) -> dict | None:
@@ -48,6 +50,8 @@ def _grouping(p: argparse.ArgumentParser) -> None:
     g.add_argument("--lang-regex", action="append", help="regex on the path, group 1 = language (repeatable)")
     g.add_argument("--corpus-regex", action="append", help="regex on the path, group 1 = corpus (repeatable)")
     g.add_argument("--lang-map", action="append", help="rename a language: FROM=TO (repeatable)")
+    g.add_argument("--field-map", help="read standard fields from other names: path=audio,transcript=ipa "
+                   "(only where the standard field is absent)")
 
 
 def _output(p: argparse.ArgumentParser, out_help: str = "write the JSON report here") -> None:
@@ -322,6 +326,102 @@ def build_parser() -> argparse.ArgumentParser:
     su.add_argument("--base-system")
     _output(su)
 
+    oa = _sub(sub, "observe-audio", "EXPERIMENTAL: audio-only observations of generated audio (level, silence, "
+              "timing, cap, voice prompt) from a generation manifest (stit.generation/0)")
+    oa.add_argument("manifest", help="generation manifest JSONL {item, system, seed, audio, ipa, lang, ...}")
+    oa.add_argument("--obs-out", required=True, help="observations JSONL (stit.observation/0) to write")
+    oa.add_argument("--root", help="resolve relative paths against this directory (default: the manifest's)")
+    oa.add_argument("--config", help="JSON of threshold overrides (stit.genaudio.CFG)")
+    _output(oa)
+
+    orc = _sub(sub, "observe-recognition", "EXPERIMENTAL: content observations (window match, first phone, extra "
+               "material, PER, prompt leak, chance controls) from recognition records (stit.recognition/0)")
+    orc.add_argument("manifest", help="generation manifest JSONL")
+    orc.add_argument("--recognition", required=True, action="append", help="stit.recognition/0 JSONL (repeatable)")
+    orc.add_argument("--obs-out", required=True)
+    orc.add_argument("--root")
+    _output(orc)
+
+    cr = _sub(sub, "calibrate-recognition", "EXPERIMENTAL: calibration cells of the content measures from REAL "
+              "recordings: clean false-positive rate and chance-level gap per language")
+    cr.add_argument("manifest", help="manifest of real recordings in the generation format (system 'real')")
+    cr.add_argument("--recognition", required=True, action="append")
+    cr.add_argument("--registry-out", required=True)
+    cr.add_argument("--max-fp", type=float, default=0.1)
+    cr.add_argument("--min-chance-gap", type=float, default=0.3)
+    cr.add_argument("--min-n", type=int, default=20)
+    cr.add_argument("--root")
+    cr.add_argument("--data", default="", help="what the real recordings are (recorded in the cells)")
+    _output(cr)
+
+    rg = _sub(sub, "regress", "EXPERIMENTAL: baseline-vs-candidate regression gates for generated audio "
+              "(PASS / WARN / FAIL / INCONCLUSIVE / UNSUPPORTED per gate, matched items and seeds)")
+    rg.add_argument("manifest", help="generation manifest JSONL holding both systems")
+    rg.add_argument("--candidate-system", required=True)
+    rg.add_argument("--baseline-system", help="paired comparison against this system on matched keys")
+    rg.add_argument("--spec", help="gate spec (stit.suite/0); default: stit.regress.default_spec()")
+    rg.add_argument("--existing-langs", help="comma list: add the existing-language preservation gate")
+    rg.add_argument("--recognition", action="append", help="stit.recognition/0 JSONL (repeatable)")
+    rg.add_argument("--observations", action="append", help="extra observations JSONL from external runners")
+    rg.add_argument("--registry", action="append", help="calibration registry JSON (repeatable, merged)")
+    rg.add_argument("--config", help="JSON of stit.genaudio threshold overrides")
+    rg.add_argument("--root")
+    rg.add_argument("--obs-out", help="also write every observation used here")
+    rg.add_argument("--exploratory", action="store_true", help="report every outcome, promote nothing (exit 0)")
+    _output(rg)
+
+    ap_ = _sub(sub, "align-phones", "EXPERIMENTAL: expected (G2P) vs observed (recognised) phones per generation: "
+               "substitutions, omissions, insertions with times and confidences")
+    ap_.add_argument("manifest")
+    ap_.add_argument("--recognition", required=True, action="append")
+    ap_.add_argument("--root")
+    _output(ap_)
+
+    cv = _sub(sub, "contrast-validate", "EXPERIMENTAL: validate an acoustic cue / probe score on REAL speech "
+              "(word bootstrap AUC, permutation null, unseen word, unseen speaker group) -> calibration cells")
+    cv.add_argument("tokens", help="JSONL tokens {cls: marked|plain, value, word, corpus|speaker_group, context}")
+    cv.add_argument("--evaluator", required=True, help="cue name (the evaluator is contrast_cue:<name>)")
+    cv.add_argument("--measure", required=True)
+    cv.add_argument("--lang", required=True)
+    cv.add_argument("--feature", required=True, help="the contrast, e.g. retroflex:ɭ|l")
+    cv.add_argument("--config-sha256")
+    cv.add_argument("--weights-sha256")
+    cv.add_argument("--min-auc-low", type=float, default=0.75)
+    cv.add_argument("--min-bacc", type=float, default=0.7)
+    cv.add_argument("--min-tokens", type=int, default=20)
+    cv.add_argument("--source", default="")
+    cv.add_argument("--registry-out", required=True)
+    _output(cv)
+
+    sc = _sub(sub, "scan", "EXPERIMENTAL: cached, resumable acoustic-quality scan of training audio (level, active "
+              "level, SNR estimate, clipping, silences, speech share) with parallel CPU workers")
+    sc.add_argument("manifest")
+    sc.add_argument("--out-dir", required=True, help="records.jsonl / progress.json / summary.json go here "
+                    "(resumes when it exists)")
+    sc.add_argument("--workers", type=int, default=1)
+    sc.add_argument("--limit", type=int, help="read only the first N manifest lines")
+    sc.add_argument("--progress-every", type=int, default=2000)
+    sc.add_argument("--summary-only", action="store_true", help="rebuild summary.json from records.jsonl")
+    _output(sc)
+    _grouping(sc)
+
+    at = _sub(sub, "atlas", "EXPERIMENTAL: phonetic exposure atlas (per phone and per class: tokens, languages, "
+              "word-initial share; single-language and thin-support phones)")
+    at.add_argument("manifest")
+    at.add_argument("--weights", help="JSON {path: weight} (e.g. expected supervised draws per row)")
+    at.add_argument("--lang-min", type=int, default=100, help="tokens for a language to count as support")
+    at.add_argument("--thin", type=int, default=200)
+    at.add_argument("--reference", help="another atlas / exposure JSON with a phones table: report the agreement")
+    _output(at)
+    _grouping(at)
+
+    ca = _sub(sub, "capabilities", "list every diagnostic, runner, schema, suite and case with its status, inputs, "
+              "outputs, optional dependencies and required calibration (use this before writing a new check)")
+    ca.add_argument("--kind", help="command | module | runner | schema | suite | case")
+    ca.add_argument("--status", help="stable | development-calibrated | experimental | research")
+    ca.add_argument("--search", help="case-insensitive text to find in any field")
+    _output(ca)
+
     sub.add_parser("profiles", help="list the model profiles and the rules they encode")
     return ap
 
@@ -330,9 +430,11 @@ def _inputs(a) -> list:
     keys = ("manifest", "valid", "a", "b", "spec", "candidate", "baseline", "reference", "pairs", "consumed",
             "phoible", "orthography", "tokmap", "exposure",
             "tokenizer", "file", "lock", "proposal", "records", "batches", "items", "attempted", "rows",
-            "suite_file", "registry")
+            "suite_file", "tokens")
     out = [getattr(a, k) for k in keys if getattr(a, k, None)]
-    for k in ("overlap", "partition_files", "runs"):
+    reg = getattr(a, "registry", None)
+    out += reg if isinstance(reg, list) else [reg] if reg else []
+    for k in ("overlap", "partition_files", "runs", "recognition", "observations"):
         out += list(getattr(a, k, None) or [])
     s = getattr(a, "expect_shares", None)
     if s and Path(s).exists():
@@ -406,6 +508,8 @@ def _emit(rep: dict, a, profile=None) -> int:
     write_json(rep, getattr(a, "out", None))
     if not getattr(a, "quiet", False):
         print(render(rep, getattr(a, "format", "text")))
+    if rep["verdict"] == "INFO":                  # an information-only report (scan, atlas, exploratory runs)
+        return 0
     return EXIT_CODES.get(rep["verdict"], 1)
 
 
@@ -595,6 +699,49 @@ def _run(a) -> int:
         return _emit(rep, a)
     if a.cmd in ("observe-text", "selftest-text", "suite"):
         return _research(a)
+    if a.cmd in ("observe-audio", "observe-recognition", "calibrate-recognition", "regress", "align-phones",
+                 "contrast-validate"):
+        return _genaudio(a)
+    if a.cmd == "scan":
+        from . import scan as SC
+        if a.summary_only:
+            rep = SC.summarize(SC.load_records(a.out_dir))
+        else:
+            rep = SC.scan(a.manifest, a.out_dir, a.workers, _rule(a), a.limit, progress_every=a.progress_every,
+                          log=lambda m: print(m, file=sys.stderr, flush=True))
+        rep.update(tool="stit", kind="scan", verdict="INFO", manifest=a.manifest)
+        KIND_TEXT.setdefault("scan", lambda rep, T: T([{"lang": k, "rows": v["rows"], "errors": v["errors"],
+                                                        "hours": v["hours"],
+                                                        "active_p50": v["dist"]["active_level_dbfs"].get("p50"),
+                                                        "snr_p50": v["dist"]["snr_db_est"].get("p50"),
+                                                        "near_silent": v["flags"]["near_silent"]["n"],
+                                                        "clipped": v["flags"]["clipped"]["n"],
+                                                        "low_snr": v["flags"]["low_snr"]["n"]}
+                                                       for k, v in rep["by_lang"].items()],
+                                                      ["lang", "rows", "errors", "hours", "active_p50", "snr_p50",
+                                                       "near_silent", "clipped", "low_snr"]))
+        return _emit(rep, a)
+    if a.cmd == "atlas":
+        from . import atlas as AT
+        from . import manifest as mf
+        rows, _ = mf.load(a.manifest, _rule(a))
+        seen, items = set(), []
+        for r in rows:
+            if r.key in seen:
+                continue
+            seen.add(r.key)
+            items.append({"lang": r.lang, "ipa": r.transcript, "key": r.path, "seconds": r.duration})
+        rep = AT.build(items, AT.read_json(a.weights) if a.weights else None, a.lang_min, a.thin)
+        if a.reference:
+            rep["comparison"] = AT.compare(rep, AT.read_json(a.reference))
+        rep["manifest"] = a.manifest
+        KIND_TEXT.setdefault("atlas", AT.text_lines)
+        return _emit(rep, a)
+    if a.cmd == "capabilities":
+        from . import capabilities
+        KIND_TEXT.setdefault("capabilities", capabilities.text_lines)
+        rep = capabilities.report(kind=a.kind, status=a.status, query=a.search)
+        return _emit(rep, a)
     if a.cmd == "universe":
         from .recurrence import load_run
         from .universe import load_attempted, report
@@ -645,6 +792,119 @@ def _research(a) -> int:
                      observation.load(a.baseline) if a.baseline else None,
                      S.load_attempted(a.attempted) if a.attempted else None, reg, a.cand_system, a.base_system)
     return _emit(rep, a)
+
+
+def _genaudio(a) -> int:
+    """Generated-audio observations, recognition comparison and regression gates (experimental)."""
+    import collections
+
+    from . import calibration, genaudio, observation, recognition, regress
+    if a.cmd == "contrast-validate":
+        from . import contrast
+        toks = _rows(a.tokens)
+        for t in toks:
+            if "corpus" not in t and "speaker_group" in t:
+                t["corpus"] = t["speaker_group"]
+        ev = contrast.evaluator(a.evaluator, a.config_sha256, a.weights_sha256)
+        reg = contrast.validate(toks, ev, a.measure, a.lang, a.feature, min_tokens=a.min_tokens,
+                                min_auc_low=a.min_auc_low, min_bacc=a.min_bacc, source=a.source)
+        Path(a.registry_out).write_text(json.dumps(reg, indent=1, sort_keys=True, ensure_ascii=False) + "\n",
+                                        encoding="utf-8")
+        KIND_TEXT.setdefault("contrast_validate", lambda rep, T: T(rep["cells"], ["context", "status", "auc",
+                                                                                  "ci95", "null_p99", "unseen_word",
+                                                                                  "unseen_group"]))
+        cells = [{"context": c["scope"]["condition"] or "*", "status": c["status"],
+                  "auc": (c["tests"].get("real_speech") or {}).get("auc"),
+                  "ci95": (c["tests"].get("real_speech") or {}).get("ci95"),
+                  "null_p99": (c["tests"].get("wrong_label") or {}).get("p99"),
+                  "unseen_word": (c["tests"].get("unseen_word") or {}).get("worse"),
+                  "unseen_group": (c["tests"].get("unseen_corpus") or {}).get("worse")} for c in reg["cells"]]
+        rep = {"tool": "stit", "kind": "contrast_validate", "cells": cells, "registry_out": a.registry_out,
+               "verdict": PASS if any(c["status"] == "validated" for c in cells) else WARNING}
+        return _emit(rep, a)
+    cfg = json.loads(Path(a.config).read_text()) if getattr(a, "config", None) else None
+    rows, fs = genaudio.load(a.manifest, a.root)
+    recs = [x for p in (getattr(a, "recognition", None) or []) for x in recognition.load(p)]
+    if a.cmd == "align-phones":
+        by = {(r["system"], r["item"]): r for r in recs}
+        items = []
+        for r in rows:
+            x = by.get((r["system"], r["key"]))
+            if x is None or x.get("status", "MEASURED") != "MEASURED":
+                continue
+            c = recognition.compare(r.get("target_ipa") or r.get("ipa") or "", x)
+            items.append({"key": r["key"], "system": r["system"], "lang": r.get("lang"), **c})
+        KIND_TEXT.setdefault("align_phones", lambda rep, T: T(
+            [{"key": i["key"], "system": i["system"], **i["counts"]} for i in rep["items"][:60]],
+            ["key", "system", "n", "sub", "del", "ins", "per"]))
+        rep = {"tool": "stit", "kind": "align_phones", "items": items, "findings": [f.to_dict() for f in fs],
+               "verdict": PASS, "note": "expected_g2p is what the system was told; observed_recognition is what "
+                                        "the recogniser emitted; neither is ground truth"}
+        return _emit(rep, a)
+    if a.cmd == "observe-recognition":
+        o = recognition.observe(rows, recs)
+        observation.dump(o, a.obs_out)
+        c = collections.Counter(f"{x['system']}|{x['measure']}|{x['status']}" for x in o)
+        rep = {"tool": "stit", "kind": "observe", "counts": dict(c), "observations": len(o),
+               "evaluators": observation.identities(o), "verdict": PASS, "obs_out": a.obs_out,
+               "findings": [f.to_dict() for f in fs]}
+        KIND_TEXT.setdefault("observe", lambda rep, T: [f"{k}: {v}" for k, v in sorted(rep["counts"].items())])
+        return _emit(rep, a)
+    if a.cmd == "calibrate-recognition":
+        reg = recognition.calibrate(rows, recs, max_fp=a.max_fp, min_chance_gap=a.min_chance_gap, min_n=a.min_n,
+                                    source=f"stit calibrate-recognition {Path(a.manifest).name} {a.data}".strip())
+        Path(a.registry_out).write_text(json.dumps(reg, indent=1, sort_keys=True, ensure_ascii=False) + "\n",
+                                        encoding="utf-8")
+        cells = [{"lang": c["scope"]["lang"], "measure": c["measure"], "status": c["status"],
+                  "clean_fp": (c["tests"].get("clean_fp") or {}).get("rate"),
+                  "chance_gap": (c["tests"].get("chance") or {}).get("gap"), "n": (c["tests"].get("clean_fp") or
+                                                                                  {}).get("n")}
+                 for c in reg["cells"]]
+        KIND_TEXT.setdefault("calibrate_recognition", lambda rep, T: T(rep["cells"], ["lang", "measure", "status",
+                                                                                      "n", "clean_fp",
+                                                                                      "chance_gap"]))
+        rep = {"tool": "stit", "kind": "calibrate_recognition", "cells": cells, "registry_out": a.registry_out,
+               "verdict": PASS}
+        return _emit(rep, a)
+    o, per_row = genaudio.observe(rows, cfg)
+    fs += genaudio.integrity_findings(rows, per_row)
+    if a.cmd == "observe-audio":
+        observation.dump(o, a.obs_out)
+        c = collections.Counter(f"{x['system']}|{x['measure']}|{x['status']}" for x in o
+                                if isinstance(x["value"], bool) or x["status"] != "MEASURED")
+        from .verdict import overall
+        rep = {"tool": "stit", "kind": "observe", "counts": dict(c), "observations": len(o),
+               "evaluators": observation.identities(o), "obs_out": a.obs_out, "findings": [f.to_dict() for f in fs]}
+        rep["verdict"] = overall(rep["findings"])
+        KIND_TEXT.setdefault("observe", lambda rep, T: [f"{k}: {v}" for k, v in sorted(rep["counts"].items())])
+        return _emit(rep, a)
+    o += recognition.observe(rows, recs)
+    for p in getattr(a, "observations", None) or []:
+        o += observation.load(p)
+    if a.obs_out:
+        observation.dump(o, a.obs_out)
+    spec = S_load(a.spec) if a.spec else regress.default_spec(a.existing_langs.split(",") if a.existing_langs
+                                                                else None)
+    reg = calibration.merge(*[calibration.load(p) for p in a.registry]) if a.registry else None
+    systems = [a.candidate_system] + ([a.baseline_system] if a.baseline_system else [])
+    unknown = sorted({s for s in systems} - {r["system"] for r in rows})
+    if unknown:
+        raise ValueError(f"no generation of system(s) {unknown} in {a.manifest}")
+    rows_s = [r for r in rows if r["system"] in systems]
+    uni = genaudio.attempted(rows_s)
+    rep = regress.run(spec, [x for x in o if x["system"] in systems], uni, reg, a.candidate_system,
+                      a.baseline_system, a.exploratory, genaudio.matching(rows_s, systems))
+    rep["findings"] = [f.to_dict() for f in fs]
+    if not a.exploratory and any(f.level == "FAIL" for f in fs):
+        rep["verdict"] = "FAIL"
+    KIND_TEXT.setdefault("regress", regress.text_lines)
+    rep["manifest"] = a.manifest
+    return _emit(rep, a)
+
+
+def S_load(path: str) -> dict:
+    from .suite import load
+    return load(path)
 
 
 def _upstream(spec: str) -> list:
