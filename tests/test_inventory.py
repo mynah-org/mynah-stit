@@ -46,6 +46,9 @@ def test_keys_and_realisation():
     assert I.spelling_words("Ire-iren, ruwa.") == ["ireiren", "ruwa"]
     assert I.spelling_words("’yan 'kasa' su’") == ["'yan", "kasa", "su"]
     assert I.spelling_words("Ọ́mọ náà lọ̀.") == ["ọ́mọ", "náà", "lọ̀"]
+    # Indic vowel signs and the virama are combining marks outside the Latin blocks: they stay in the word
+    assert I.spelling_words("கற்றல் பள்ளி, மழை.") == ["கற்றல்", "பள்ளி", "மழை"]
+    assert I.spelling_words("नमस्ते दुनिया") == ["नमस्ते", "दुनिया"]
 
 
 def _by(rep, check, lang=None):

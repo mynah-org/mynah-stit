@@ -64,8 +64,15 @@ SUPPORT_MIN = 0.5
 MIN_TOKENS = 20
 MISS_SHARE = 0.5
 CONTEXT_GAP = 0.30
-# word characters, apostrophes and combining marks (Yoruba ọ́ is ọ + U+0301 even in NFC; \w alone splits it)
+# word characters, apostrophes and combining marks (Yoruba ọ́ is ọ + U+0301 even in NFC; \w alone splits it).
+# The ranges cover the Latin combining blocks; ``_word_chars`` also keeps every other mark (categories Mn / Mc / Me),
+# so the vowel signs and the virama of Indic scripts (Tamil கற்றல்) stay inside their word.
 WORD_SPLIT = re.compile("[^\\w'’ʼ\u0300-\u036f\u1ab0-\u1aff\u1dc0-\u1dff\u20d0-\u20ff]+", re.UNICODE)
+
+
+def _word_chars(t: str) -> str:
+    """Every character that is not a word character, an apostrophe or a combining mark becomes a space (pure)."""
+    return "".join(c if c.isalnum() or c in "_'’ʼ" or unicodedata.category(c).startswith("M") else " " for c in t)
 
 
 # ------------------------------------------------------------------------------------------------ keys and segments
@@ -102,7 +109,7 @@ def spelling_words(text: str) -> list:
     """Spelling -> words: NFC, lower case, hyphens joined, punctuation split, apostrophes kept inside words (pure)."""
     t = unicodedata.normalize("NFC", text).lower().replace("-", "")
     out = []
-    for w in WORD_SPLIT.sub(" ", t).split():
+    for w in _word_chars(t).split():
         q = w.replace("’", "'").replace("ʼ", "'")
         if q.startswith("'") and q.endswith("'"):
             q = q.strip("'")                      # a quoted word; a leading apostrophe alone is a letter ('yan)
