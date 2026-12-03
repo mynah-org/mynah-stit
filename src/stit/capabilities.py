@@ -83,6 +83,11 @@ CAPABILITIES = [
        "phones it deletes; --vs-contract lists where it disagrees with stit.ipa-seg/1", "segmenter + atlas / "
        "manifests", "report JSON", module="stit.segcheck",
        invoke="stit segmenter-check --segmenter pkg.mod:fn --atlas atlas.json", docs="docs/cases.md"),
+    _c("rescore-recognition", "command", EXPERIMENTAL, "recompute phone error rates of an existing evaluation from "
+       "raw recogniser tokens under stit.ipa-seg/1: old vs new per condition and language, model-minus-reference "
+       "differences, exact rate per marked phone; recogniser-blind marks UNSUPPORTED", "results.json + per.json + "
+       "stit.recognition/0 + recogniser vocabulary", "new report JSON (the original is never touched)",
+       module="stit.rescore", docs="docs/regression.md"),
     _c("capabilities", "command", EXPERIMENTAL, "this list: every capability with status, inputs, outputs, "
        "dependencies and calibration", "-", "report JSON", invoke="stit capabilities --format json",
        module="stit.capabilities", docs="docs/consolidation.md"),
@@ -194,6 +199,8 @@ CAPABILITIES = [
        "strip_marks:...) only when named and recorded", "IPA text", "segments + contract header"),
     _c("stit.ipa-seg/1", "schema", EXPERIMENTAL, "segmentation contract id recorded in every phone-comparing report",
        "-", "-", module="stit.segmentation"),
+    _c("stit.rescore", "module", EXPERIMENTAL, "rescoring under the segmentation contract", "evaluation outputs",
+       "report"),
     _c("stit.segcheck", "module", EXPERIMENTAL, "segmenter contract check; refuses calibrating a contrast the "
        "segmenter cannot see (contrast-validate --segmenter --pair)", "segmenter + inventory", "report"),
     _c("stit.asrtext", "module", EXPERIMENTAL, "orthographic ASR records, text measures, calibration and "

@@ -515,6 +515,16 @@ def build_parser() -> argparse.ArgumentParser:
     _output(sg)
     _grouping(sg)
 
+    rs = _sub(sub, "rescore-recognition", "EXPERIMENTAL: recompute phone error rates of an existing evaluation "
+              "(results.json + per.json) from raw recogniser tokens under stit.ipa-seg/1; recogniser-blind marks are "
+              "UNSUPPORTED; writes a new report")
+    rs.add_argument("results", help="the evaluation's results.json (records, references)")
+    rs.add_argument("--per", help="the original scorer's per.json (old numbers)")
+    rs.add_argument("--recognition", required=True, action="append", help="stit.recognition/0 with raw tokens")
+    rs.add_argument("--vocab", required=True, help="the recogniser's output inventory, one token per line")
+    rs.add_argument("--reference-condition", help="report model-minus-this differences (e.g. teacher)")
+    _output(rs)
+
     ca = _sub(sub, "capabilities", "list every diagnostic, runner, schema, suite and case with its status, inputs, "
               "outputs, optional dependencies and required calibration (use this before writing a new check)")
     ca.add_argument("--kind", help="command | module | runner | schema | suite | case")
@@ -530,7 +540,8 @@ def _inputs(a) -> list:
     keys = ("manifest", "valid", "a", "b", "spec", "candidate", "baseline", "reference", "pairs", "consumed",
             "phoible", "orthography", "tokmap", "exposure",
             "tokenizer", "file", "lock", "proposal", "records", "batches", "items", "attempted", "rows",
-            "suite_file", "tokens", "plan", "readouts", "evidence", "inventory_reference")
+            "suite_file", "tokens", "plan", "readouts", "evidence", "inventory_reference", "results", "per",
+            "vocab")
     flt = getattr(a, "filter", None)
     keys = keys + (("filter",) if flt and Path(flt).exists() else ())
     out = []
@@ -882,6 +893,17 @@ def _run(a) -> int:
             from .segmentation import CONTRACT
             rep["vs_contract"] = {"contract": CONTRACT, **SG.contract_diff(seg, sorted(inv))}
         KIND_TEXT.setdefault("segmenter_check", SG.text_lines)
+        return _emit(rep, a)
+    if a.cmd == "rescore-recognition":
+        from . import recognition as RC
+        from . import rescore as RS
+        recs = [x for p in a.recognition for x in RC.load(p)]
+        vocab = [x.strip() for x in Path(a.vocab).read_text(encoding="utf-8").splitlines() if x.strip()]
+        rep = RS.rescore(json.loads(Path(a.results).read_text(encoding="utf-8")),
+                         json.loads(Path(a.per).read_text(encoding="utf-8")) if a.per else None, recs, vocab,
+                         a.reference_condition)
+        rep["manifest"] = a.results
+        KIND_TEXT.setdefault("rescore", RS.text_lines)
         return _emit(rep, a)
     if a.cmd == "capabilities":
         from . import capabilities

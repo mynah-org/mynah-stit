@@ -662,3 +662,26 @@ def test_recognition_comparison_uses_the_contract():
     c2 = recognition.compare("at͡ʃak", rec)                         # aspiration is no longer forgiven
     assert c2["counts"]["sub"] == 1
     assert recognition.window(["k", "a"], "kʰa")[0] > 0                   # nor in the window match
+
+
+def test_rescore_stops_forgiving_marked_phones():
+    from stit import rescore
+    results = {"records": [{"condition": "teacher@heldout", "filename": "f1", "seed": 1, "language": "hi",
+                            "ipa": "kʰaːnaː"},
+                           {"condition": "enc@heldout", "filename": "f1", "seed": 1, "language": "hi",
+                            "ipa": "kʰaːnaː"}],
+               "references": [{"filename": "f1", "language": "hi", "ipa": "kʰaːnaː"}]}
+    per = {"items": [{"condition": "teacher@heldout", "filename": "f1", "seed": 1, "edits": 0, "ref_len": 6},
+                     {"condition": "enc@heldout", "filename": "f1", "seed": 1, "edits": 0, "ref_len": 6}],
+           "real_speech_floor": {"hi": {"per": 0.0}}}
+    recs = [recognition.make("teacher@heldout|f1|1", "gen", REC, ["kʰ", "aː", "n", "aː"]),
+            recognition.make("enc@heldout|f1|1", "gen", REC, ["k", "aː", "n", "aː"]),      # aspiration lost
+            recognition.make("ref|f1", "real", REC, ["kʰ", "aː", "n", "aː"])]
+    rep = rescore.rescore(results, per, recs, ["kʰ", "k", "aː", "n"], "teacher")
+    rows = {(r["condition"], r["language"]): r for r in rep["rows"]}
+    assert rows[("enc@heldout", "hi")]["per_old"] == 0.0 and rows[("enc@heldout", "hi")]["per_new"] > 0
+    assert rows[("teacher@heldout", "hi")]["per_new"] == 0.0
+    assert rep["differences"][0]["diff_new"] > rep["differences"][0]["diff_old"]
+    blind = rescore.rescore({"records": [], "references": [{"filename": "g", "language": "xh", "ipa": "ǃʰa"}]},
+                            None, [recognition.make("ref|g", "real", REC, ["a"])], ["a", "k"], None)
+    assert "ʰ" in blind["recogniser_blind_marks"] and blind["rows"][0]["unsupported_positions"] == 1
