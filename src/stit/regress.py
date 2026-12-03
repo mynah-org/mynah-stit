@@ -302,7 +302,9 @@ def run(spec: dict, obs: list, attempted: dict, reg: dict | None, cand: str, bas
 
 
 def text_lines(rep: dict, T) -> list:
-    out = [f"candidate {rep['candidate']} vs baseline {rep['baseline']}"
+    cmp_ = rep.get("comparison") or {}
+    out = [f"candidate {rep['candidate']} vs baseline {rep['baseline']} ({cmp_.get('type', 'same backbone')})"
+           + (f"; filter: {cmp_['filter_items']} items" if cmp_.get("filter_items") else "")
            + ("  (EXPLORATORY: nothing is promoted)" if rep["exploratory"] else "")]
     m = rep.get("matching") or {}
     if m:

@@ -87,7 +87,21 @@ def evaluator(cfg: dict | None = None, acoustic_cfg: dict | None = None) -> dict
 
 
 # --------------------------------------------------------------------------------------------- manifest
-def load(path: str, root: str | None = None) -> tuple:
+def item_filter(spec: str | None):
+    """The set of item ids a ``--filter`` selects: a file (one id per line, or a JSON list) or a comma list; None =
+    every item. Selecting at scoring time keeps a training plan, its hash and its adapter contract untouched."""
+    if not spec:
+        return None
+    p = Path(spec)
+    if p.exists():
+        txt = p.read_text(encoding="utf-8").strip()
+        ids = json.loads(txt) if txt.startswith("[") else [x.strip() for x in txt.splitlines()]
+    else:
+        ids = spec.split(",")
+    return {str(x) for x in ids if str(x).strip()}
+
+
+def load(path: str, root: str | None = None, only: set | None = None) -> tuple:
     """(rows, findings) of a generation manifest. Relative paths resolve against ``root`` when given, else the
     manifest's directory; paths that only resolve from the working directory are integrity FAILs. Each row gets
     ``key``, ``audio_resolved`` and ``prompt_resolved`` (reads the manifest and file metadata)."""
@@ -106,6 +120,8 @@ def load(path: str, root: str | None = None) -> tuple:
         if miss:
             fs.append(Finding("schema.required", FAIL, f"line {n}: missing {', '.join(miss)}",
                               "every generation row needs item, system and audio", examples=[n]))
+            continue
+        if only is not None and str(r["item"]) not in only:
             continue
         r = dict(r, line=n, key=key(r))
         k = (r["system"], r["key"])

@@ -588,3 +588,21 @@ def test_atlas_three_coverage_levels_and_label_value_suspect():
     sus = [f for f in b["findings"] if f["check"] == "atlas.label_value_suspect"]
     assert [f["group"] for f in sus] == ["ko"] and b["phones"]["q"]["label_value_suspect"]
     assert atlas.text_lines(b, lambda rows, cols: [])[0].startswith("coverage levels with evidence")
+
+
+def test_filter_at_scoring_time_and_declared_cross_backbone(tmp_path):
+    """case:filter-not-derived-plan and case:declared-cross-backbone."""
+    m = _gen(tmp_path, n=12, cand_empty=0.5)
+    (tmp_path / "ids.txt").write_text("w0\nw1\nw2\nw3\n")
+    rep = json.loads(_run_json(["regress", str(m), "--candidate-system", "cand", "--baseline-system", "base",
+                                "--filter", str(tmp_path / "ids.txt")]))
+    assert rep["matching"]["keys"] == 4 and rep["comparison"]["filter_items"] == 4
+    assert any(i["path"].endswith("ids.txt") for i in rep["header"]["inputs"])          # the filter is recorded
+    rows = [json.loads(x) for x in m.read_text().splitlines()]
+    for r in rows:
+        r["settings"] = {"base_model_sha256": "a" * 64 if r["system"] == "base" else "b" * 64}
+    m.write_text("".join(json.dumps(r) + "\n" for r in rows))
+    assert main(["regress", str(m), "--candidate-system", "cand", "--baseline-system", "base", "--quiet"]) == 3
+    rep = json.loads(_run_json(["regress", str(m), "--candidate-system", "cand", "--baseline-system", "base",
+                                "--cross-backbone"]))
+    assert rep["comparison"]["type"] == "cross-backbone (declared)"

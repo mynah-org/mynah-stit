@@ -332,6 +332,8 @@ def build_parser() -> argparse.ArgumentParser:
     oa.add_argument("--obs-out", required=True, help="observations JSONL (stit.observation/0) to write")
     oa.add_argument("--root", help="resolve relative paths against this directory (default: the manifest's)")
     oa.add_argument("--config", help="JSON of threshold overrides (stit.genaudio.CFG)")
+    oa.add_argument("--filter", help="score only these item ids (file: one per line or a JSON list; or a "
+                      "comma list); recorded in the report header")
     _output(oa)
 
     orc = _sub(sub, "observe-recognition", "EXPERIMENTAL: content observations (window match, first phone, extra "
@@ -340,6 +342,8 @@ def build_parser() -> argparse.ArgumentParser:
     orc.add_argument("--recognition", required=True, action="append", help="stit.recognition/0 JSONL (repeatable)")
     orc.add_argument("--obs-out", required=True)
     orc.add_argument("--root")
+    orc.add_argument("--filter", help="score only these item ids (file: one per line or a JSON list; or a "
+                      "comma list); recorded in the report header")
     _output(orc)
 
     cr = _sub(sub, "calibrate-recognition", "EXPERIMENTAL: calibration cells of the content measures from REAL "
@@ -372,6 +376,10 @@ def build_parser() -> argparse.ArgumentParser:
     rg.add_argument("--root")
     rg.add_argument("--obs-out", help="also write every observation used here")
     rg.add_argument("--exploratory", action="store_true", help="report every outcome, promote nothing (exit 0)")
+    rg.add_argument("--cross-backbone", action="store_true", help="declare that candidate and baseline come from "
+                    "different base models (required when their settings.base_model_sha256 differ)")
+    rg.add_argument("--filter", help="score only these item ids (file: one per line or a JSON list; or a "
+                      "comma list); recorded in the report header")
     _output(rg)
 
     oas = _sub(sub, "observe-asr", "EXPERIMENTAL: orthographic ASR observations (WER, CER, gross, empty, inserted "
@@ -381,6 +389,8 @@ def build_parser() -> argparse.ArgumentParser:
     oas.add_argument("--obs-out", required=True)
     oas.add_argument("--text-field", default="text")
     oas.add_argument("--root")
+    oas.add_argument("--filter", help="score only these item ids (file: one per line or a JSON list; or a "
+                      "comma list); recorded in the report header")
     _output(oas)
 
     cas = _sub(sub, "calibrate-asr", "EXPERIMENTAL: per-language cells of the ASR content flags from REAL recordings "
@@ -420,6 +430,8 @@ def build_parser() -> argparse.ArgumentParser:
     ap_.add_argument("manifest")
     ap_.add_argument("--recognition", required=True, action="append")
     ap_.add_argument("--root")
+    ap_.add_argument("--filter", help="score only these item ids (file: one per line or a JSON list; or a "
+                      "comma list); recorded in the report header")
     _output(ap_)
 
     cv = _sub(sub, "contrast-validate", "EXPERIMENTAL: validate an acoustic cue / probe score on REAL speech "
@@ -517,6 +529,8 @@ def _inputs(a) -> list:
             "phoible", "orthography", "tokmap", "exposure",
             "tokenizer", "file", "lock", "proposal", "records", "batches", "items", "attempted", "rows",
             "suite_file", "tokens", "plan", "readouts", "evidence", "inventory_reference")
+    flt = getattr(a, "filter", None)
+    keys = keys + (("filter",) if flt and Path(flt).exists() else ())
     out = []
     for k in keys + ("atlas",):
         v = getattr(a, k, None)
@@ -953,7 +967,10 @@ def _genaudio(a) -> int:
                "verdict": PASS if any(c["status"] == "validated" for c in cells) else WARNING}
         return _emit(rep, a)
     cfg = json.loads(Path(a.config).read_text()) if getattr(a, "config", None) else None
-    rows, fs = genaudio.load(a.manifest, a.root)
+    only = genaudio.item_filter(getattr(a, "filter", None))
+    rows, fs = genaudio.load(a.manifest, a.root, only)
+    if only is not None and not rows:
+        raise ValueError(f"--filter selected no item of {a.manifest}")
     recs = [x for p in (getattr(a, "recognition", None) or []) for x in recognition.load(p)]
     if a.cmd == "align-phones":
         by = {(r["system"], r["item"]): r for r in recs}
@@ -1032,9 +1049,20 @@ def _genaudio(a) -> int:
     if unknown:
         raise ValueError(f"no generation of system(s) {unknown} in {a.manifest}")
     rows_s = [r for r in rows if r["system"] in systems]
+    bases = {sy: sorted({str((r.get("settings") or {}).get("base_model_sha256")) for r in rows_s
+                         if r["system"] == sy and (r.get("settings") or {}).get("base_model_sha256")})
+             for sy in systems}
+    cross = len(systems) == 2 and bases[systems[0]] and bases[systems[1]] and bases[systems[0]] != bases[systems[1]]
+    if cross and not a.cross_backbone:
+        raise ValueError(f"candidate and baseline come from different base models ({bases}): a cross-backbone "
+                         "comparison must be declared with --cross-backbone, never obtained by dropping the check")
     uni = genaudio.attempted(rows_s)
     rep = regress.run(spec, [x for x in o if x["system"] in systems], uni, reg, a.candidate_system,
                       a.baseline_system, a.exploratory, genaudio.matching(rows_s, systems))
+    rep["comparison"] = {"type": "cross-backbone (declared)" if a.cross_backbone else "same backbone"
+                         if any(bases.values()) else "base model not recorded", "base_models": bases,
+                         "filter": sorted(only)[:50] if only is not None else None,
+                         "filter_items": len(only) if only is not None else None}
     rep["findings"] = [f.to_dict() for f in fs]
     if not a.exploratory and any(f.level == "FAIL" for f in fs):
         rep["verdict"] = "FAIL"
@@ -1048,7 +1076,7 @@ def _asr(a) -> int:
     import collections
 
     from . import asrtext, genaudio, observation
-    rows, fs = genaudio.load(a.manifest, a.root)
+    rows, fs = genaudio.load(a.manifest, a.root, genaudio.item_filter(getattr(a, "filter", None)))
     recs = [x for p in a.asr for x in asrtext.load(p)]
     if a.cmd == "observe-asr":
         o = asrtext.observe(rows, recs, ref_field=a.text_field)

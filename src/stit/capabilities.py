@@ -293,6 +293,12 @@ CAPABILITIES = [
        "generative (c) coverage; a symbol concentrated in a language whose reference lacks it is flagged",
        "manifest + reference inventory + evidence", "atlas coverage fields",
        invoke="pytest tests/test_regress.py -k coverage_levels", docs="docs/cases.md"),
+    _c("case:declared-cross-backbone", "case", EXPERIMENTAL, "a comparison across base models is refused unless "
+       "declared (--cross-backbone) and is then reported as such", "generation manifest settings", "regress",
+       invoke="pytest tests/test_regress.py -k cross_backbone", docs="docs/cases.md"),
+    _c("case:filter-not-derived-plan", "case", EXPERIMENTAL, "subsets are selected at scoring time (--filter, "
+       "recorded in the header), never by deriving a new plan", "item ids", "regress / observe-*",
+       invoke="pytest tests/test_regress.py -k filter", docs="docs/cases.md"),
     _c("case:cwd-relative-manifest", "case", STABLE, "relative audio paths that only resolve from one working "
        "directory", "manifest", "integrity FAIL", invoke="pytest tests/test_regress.py -k cwd", docs="docs/cases.md"),
 ]

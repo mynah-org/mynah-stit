@@ -17,6 +17,8 @@ no data), a rule or fixture under `cases/` where one is needed, a calibration ce
 | `case:advertised-is-not-validated` | calibration | `tests/test_regress.py::test_asr_calibration_with_planted_faults_and_gates` | an ASR gate in a language without a cell is UNSUPPORTED, whatever languages the model advertises |
 | `case:segmenter-drops-modifier` | evaluator contract | `tests/test_regress.py::test_case_segmenter_drops_contrastive_modifier` | a segmenter that maps two labelled phones to one segment (e.g. tˤ → t) FAILS `segmenter-check` with the lost marks and token counts; `contrast-validate --segmenter --pair` and the probe runner refuse such a pair |
 | `case:label-is-not-a-sound` | label audit / coverage | `tests/test_regress.py::test_atlas_three_coverage_levels_and_label_value_suspect` | label exposure never implies acoustic or generative coverage; a symbol concentrated in a language whose reference inventory lacks it is `label_value_suspect`, its acoustic level `not_verified` |
+| `case:declared-cross-backbone` | comparison contract | `tests/test_regress.py::test_filter_at_scoring_time_and_declared_cross_backbone` | candidate and baseline with different recorded base models (`settings.base_model_sha256`) are refused (exit 3) unless `--cross-backbone` declares the comparison, which the report then names |
+| `case:filter-not-derived-plan` | evaluation accounting | same test | a subset is selected at scoring time (`--filter` item ids, recorded in the report header), never by deriving a new plan whose hash breaks the adapter contract |
 | `case:cwd-relative-manifest` | integrity | `tests/test_regress.py::test_case_cwd_relative_manifest` | relative paths that exist only from the working directory: `integrity.path_cwd_only` FAIL; from the manifest's directory: nothing |
 
 Two further cases are covered by the generated-audio tests: missing generated audio is a hard integrity FAIL that
@@ -113,3 +115,12 @@ labels use `q`, a uvular stop, for a velar). Counting the symbol says only that 
 Before any global correction: find which spellings produce it, check what the training audio contains with a
 calibrated evaluator (level b), and record the result as evidence for the atlas. `stit atlas --inventory-reference
 REF.json` flags such symbols (`label_value_suspect`); nothing in stit rewrites a label.
+
+## case:declared-cross-backbone and case:filter-not-derived-plan
+
+An evaluation driver refused to compare an encoder with a model directory whose base-model hash differed from the one
+the encoder recorded. The guard was right. An intended cross-backbone test must be declared and reported as one
+(`stit regress --cross-backbone`), never obtained by weakening the guard. Likewise, deriving an evaluation plan from a
+training plan to score a subset changed the plan's hash and invalidated the adapter contract: select the subset at
+scoring time instead (`--filter` on `regress`, `observe-audio`, `observe-recognition`, `observe-asr`,
+`align-phones`); the filter file is hashed into the report header.
