@@ -313,6 +313,10 @@ CAPABILITIES = [
     _c("case:filter-not-derived-plan", "case", EXPERIMENTAL, "subsets are selected at scoring time (--filter, "
        "recorded in the header), never by deriving a new plan", "item ids", "regress / observe-*",
        invoke="pytest tests/test_regress.py -k filter", docs="docs/cases.md"),
+    _c("case:lossy-scorer-vs-blind-recogniser", "case", EXPERIMENTAL, "a mark-stripping scorer forgives marked "
+       "phones; a recogniser that cannot emit a mark cannot measure it: rescoring separates the two",
+       "evaluation outputs + raw recogniser tokens", "rescore report", invoke="pytest tests/test_regress.py -k rescore",
+       docs="docs/cases.md"),
     _c("case:cwd-relative-manifest", "case", STABLE, "relative audio paths that only resolve from one working "
        "directory", "manifest", "integrity FAIL", invoke="pytest tests/test_regress.py -k cwd", docs="docs/cases.md"),
 ]

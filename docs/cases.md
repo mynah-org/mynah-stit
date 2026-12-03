@@ -19,6 +19,7 @@ no data), a rule or fixture under `cases/` where one is needed, a calibration ce
 | `case:label-is-not-a-sound` | label audit / coverage | `tests/test_regress.py::test_atlas_three_coverage_levels_and_label_value_suspect` | label exposure never implies acoustic or generative coverage; a symbol concentrated in a language whose reference inventory lacks it is `label_value_suspect`, its acoustic level `not_verified` |
 | `case:declared-cross-backbone` | comparison contract | `tests/test_regress.py::test_filter_at_scoring_time_and_declared_cross_backbone` | candidate and baseline with different recorded base models (`settings.base_model_sha256`) are refused (exit 3) unless `--cross-backbone` declares the comparison, which the report then names |
 | `case:filter-not-derived-plan` | evaluation accounting | same test | a subset is selected at scoring time (`--filter` item ids, recorded in the report header), never by deriving a new plan whose hash breaks the adapter contract |
+| `case:lossy-scorer-vs-blind-recogniser` | evaluation contract | `tests/test_regress.py::test_rescore_stops_forgiving_marked_phones` | a scorer that strips marks forgives marked phones; rescoring under `stit.ipa-seg/1` stops forgiving them, and marks / bases the recogniser cannot emit become UNSUPPORTED, never recovered |
 | `case:cwd-relative-manifest` | integrity | `tests/test_regress.py::test_case_cwd_relative_manifest` | relative paths that exist only from the working directory: `integrity.path_cwd_only` FAIL; from the manifest's directory: nothing |
 
 Two further cases are covered by the generated-audio tests: missing generated audio is a hard integrity FAIL that
@@ -124,3 +125,14 @@ the encoder recorded. The guard was right. An intended cross-backbone test must 
 training plan to score a subset changed the plan's hash and invalidated the adapter contract: select the subset at
 scoring time instead (`--filter` on `regress`, `observe-audio`, `observe-recognition`, `observe-asr`,
 `align-phones`); the filter file is hashed into the report header.
+
+## case:lossy-scorer-vs-blind-recogniser
+
+Two different failures look alike in a phone error rate. A LOSSY SCORER reduces reference and transcript to base
+letters, so an aspirated, palatalised or ejective target that came out plain is counted correct. A BLIND RECOGNISER
+cannot emit a mark (or a base, such as a click) at all, so no scorer can measure it with that recogniser. `stit
+rescore-recognition` separates them: it rescores raw recogniser tokens under the segmentation contract (the scorer
+is no longer lossy) and declares the recogniser-blind marks and bases, whose positions are counted UNSUPPORTED.
+Item selection has the same trap: an evaluation that picks its target by a base-letter index can point at a marked
+variant (a palatalised or ejective k counted as k, the release of an affricate counted as a fricative); the
+contract segment at the target index must be checked before a target or control group is trusted.
