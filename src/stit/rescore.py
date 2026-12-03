@@ -24,6 +24,7 @@ import collections
 from . import __version__
 from . import phonetics as P
 from . import segmentation as SEG
+from .phonemes import SUPRA
 from .recognition import RECOGNISER_EQ, hyp_segments
 
 
@@ -43,9 +44,10 @@ def rescore(results: dict, per: dict | None, records: list, vocab: list, referen
     rec = {(r["item"]): r for r in records if r.get("status", "MEASURED") == "MEASURED"}
     label_segs = [s for x in results.get("records", []) + results.get("references", [])
                   for s in SEG.segments(x["ipa"])]
-    blind = SEG.recogniser_blind_marks(vocab, label_segs)
+    blind = "".join(c for c in SEG.recogniser_blind_marks(vocab, label_segs) if c not in SUPRA)
     from .recognition import unemittable
-    blind_bases = sorted({s for s in unemittable(vocab, sorted({x[:1] for x in label_segs if x}))})
+    blind_bases = sorted({s for s in unemittable(vocab, sorted({x[:1] for x in label_segs if x and x not in SUPRA
+                                                                and x[:1] not in SEG.PREFIX_MARKS}))})
     eq = list(RECOGNISER_EQ) + ([f"strip_marks:{blind}"] if blind else [])
     old = {(i["condition"], i["filename"], i["seed"]): i for i in (per or {}).get("items", [])}
     groups = collections.defaultdict(lambda: {"new": [], "old_edits": 0, "old_len": 0, "unsupported": 0, "n": 0})
