@@ -21,6 +21,13 @@ All notable changes to this project are documented here. The format follows
 - Manifests: `--field-map`; `integrity.path_cwd_only` / `integrity.path_ambiguous` (relative paths that depend on the
   working directory are hard failures).
 - Suites: `fail_if` turns a numeric observation into a failure flag.
+- `stit preflight`: a training-job preflight that fails on hard integrity violations and reports labels, exposure
+  and the calibration state of the job's evaluator readouts.
+- Calibration: `config_fixed_before_heldout` test (`contrast-validate --config-selected-on`), prompt-leak cells from
+  a planted echo (`calibrate-recognition --leak-positive`, `stit.faults.prepend_echo`), similarity cells from real
+  pairs (`calibration.pair_cell`).
+- `regress`: effect gates (`expect: improvement`) refuse a "no effect" conclusion without a usable cell.
+- Runner: `examples/runners/vad_runner.py` (Silero VAD, ONNX); demo `examples/make_generated.py`.
 
 ### Fixed
 - `stit.inventory` split Indic spelling words at combining marks outside the Latin blocks (Tamil words never paired

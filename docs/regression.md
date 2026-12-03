@@ -90,3 +90,27 @@ Per phone and per phonetic class (manner and the contrast features of `stit.phon
 word-initial share, tokens per language, languages with at least `--lang-min` tokens; single-language phones and
 thin-support phones. Every manifest row counts (repetition is exposure) unless `--unique`. `--reference` compares the
 phone table with another atlas. It counts labels, not acoustics: audit the labels (`stit inventory`) first.
+
+## 8. Training-job preflight (`stit preflight`)
+
+```bash
+stit preflight train.jsonl --valid eval.jsonl --plan plan.json --field-map path=audio,transcript=ipa \
+    --orthography cases/inventory/ta_orthography.json --readouts readouts.json --registry registry.json
+```
+
+Exit 1 (the job must not start) on a hard integrity violation: schema, missing or unreadable audio, latents without
+audio, working-directory-dependent paths, conflicting duplicates, train / eval text or clip overlap reported by
+`profile`, speakers shared between train and eval (`--speaker-disjoint`, default every language), a plan whose
+`status` is not PASS. Identical repeated rows are INFO (a weighted manifest repeats rows on purpose). Reported without
+blocking: the label audit where rules exist, the exposure of the training labels, and every declared evaluator
+readout with its calibration state; a readout without a usable cell is `INCONCLUSIVE_IN_ADVANCE`.
+
+## 9. Calibration helpers for the remaining gates
+
+- Prompt leak: `stit calibrate-recognition REAL.jsonl --leak-positive ECHO.jsonl --recognition REC.jsonl ...` where
+  ECHO holds the same real recordings with an unrelated voice prompt planted before them
+  (`stit.faults.prepend_echo`); cells `prompt_leak_flag` with `clean_fp` and `sensitivity` per language.
+- Speaker similarity: `stit.calibration.pair_cell` from scores of same-speaker and different-speaker pairs of real
+  recordings (AUC bar, equal error rate, the threshold for the gate's `fail_if`).
+- Energy estimates: `examples/runners/vad_runner.py` (Silero VAD, ONNX) gives VAD boundaries on the same files for a
+  cross-check; it is a second instrument, not ground truth.
