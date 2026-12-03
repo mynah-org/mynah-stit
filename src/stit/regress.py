@@ -231,8 +231,11 @@ def run(spec: dict, obs: list, attempted: dict, reg: dict | None, cand: str, bas
             cond = r["group"] if by == "condition" else t.get("condition")
             cal = _cal_outcome(reg, mine, t, langs, cond) if r.get("attempted") else None
             if r.get("attempted") and not anyone:
-                cal = (UNSUPPORTED, f"nothing measured {t['measure']} (no runner, or no input such as a voice "
-                                    "prompt or a recognition record): the gate cannot be evaluated")
+                others = sorted({o["evaluator"]["name"] for o in sel if o["measure"] == t["measure"]})
+                cal = (UNSUPPORTED, f"no {t['measure']} observation from evaluator {t.get('evaluator')}"
+                       + (f" (observations from {others} exist; name one of them in the gate to use it, with its own "
+                          "calibration)" if others else " (no runner, or no input such as a voice prompt or a "
+                                                         "recognition record)") + ": the gate cannot be evaluated")
             outcome(r, t, cal)
             if t.get("chance"):
                 ch = [o for o in sel if o["measure"] == t["chance"] and o["system"] == cand and o["item"] in items
