@@ -185,6 +185,7 @@ One JSON object per line:
 | `observe-asr`, `calibrate-asr`, `asr-cascade`, `asr-consistency` | EXPERIMENTAL: orthographic ASR measures (WER / CER, endings, inserted material, prompt leak), their per-language calibration with planted faults, a two-model cascade, manifest transcript consistency (`stit.asr/0`) | text-level checks of generated or training audio |
 | `contrast-validate` | EXPERIMENTAL: validates an acoustic cue or probe score on real speech as calibration cells | evaluator validity |
 | `scan`, `atlas` | EXPERIMENTAL: cached, resumable acoustic-quality scan of training audio; phonetic exposure atlas with three coverage levels kept apart (label / acoustic in the training audio / generative) | training-data audits |
+| `training-contract` | EXPERIMENTAL: prompt-target relation of every row of a voice-prompted TTS manifest (overlapping / continuation / same or different speaker / unknown), continuation boundaries, transcript heuristics, speaker identity, relation classes per role and language; docs/case-study-replay-prompt-contract.md | before training or adapting a voice-prompted backbone |
 | `preflight` | EXPERIMENTAL: a training-job preflight: hard integrity fails the job; labels, exposure and the calibration state of the job's readouts are reported | queued training jobs |
 | `capabilities` | lists every capability with status, inputs, outputs and required calibration | before writing a new check |
 | `observe-text`, `selftest-text`, `suite` | EXPERIMENTAL: content observations from ASR transcripts, evaluator self-tests by fault injection, declarative suites with calibration lookups (`stit.observation/0`, `stit.calibration/0`, `stit.suite/0`) | evaluation research |
@@ -299,6 +300,8 @@ The numbers match the source project's reference tools exactly on real manifests
   (the missing EOS positive, its fix and a matched A/B with two replicas and two controls).
 - [docs/case-study-eos-recovery.md](docs/case-study-eos-recovery.md): case study 1, capability recovery (two negative results,
   one checkpoint-level correction) and the accounting checks it produced.
+- [docs/case-study-replay-prompt-contract.md](docs/case-study-replay-prompt-contract.md): case study 3, replay rows
+  that broke the prompt-target contract of a backbone adaptation, and the two gates it produced (root cause PROBABLE).
 - [docs/inventory.md](docs/inventory.md): which source tools were extracted, adapted or left out.
 - [docs/validation.md](docs/validation.md): tests, parity checks and real-data runs.
 - [docs/regression.md](docs/regression.md), [docs/cases.md](docs/cases.md),

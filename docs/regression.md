@@ -173,3 +173,38 @@ Equivalences are a separate layer, applied only when named, and recorded with th
 comparison declares `ascii_g`, `untie`, `ignore_stress`, `ignore_tone` by default; the marks a recogniser cannot emit
 (`segmentation.recogniser_blind_marks`) are declared with `strip_marks:` and their cells are UNSUPPORTED, never
 "recovered". `stit segmenter-check --vs-contract` reports where another segmenter disagrees with the contract.
+
+## 12. Backbone adaptation readouts (`stit regress --adaptation backbone`)
+
+A candidate that changed backbone weights (an adapter or LoRA on the backbone, a fine-tune) must measure five
+dimensions before it can pass: `content_preservation` (per language, with a computed paired interval against the
+immutable baseline; default gates `preservation.existing_languages`, `preservation.sentences`),
+`contrast_preservation` (a gate declaring `"dimension": "contrast_preservation"`), `completeness` (`content.missing`,
+`asr.missing_tail`), `prompt_leakage` (`content.prompt_leak`, `asr.prompt_leak`) and `speaker_similarity`
+(`speaker.preservation`). Each becomes a row `adaptation.<dimension>` in section `adaptation`: PASS when a
+confirmatory row of that dimension was measured (its own outcome decides in its own section), else INCONCLUSIVE with
+"NOT MEASURED". Language rows an evaluator has no usable cell for become `role: exploratory`: reported, never
+deciding, never enough to measure a dimension. The mode is set by `--adaptation backbone|table|none` or by
+`settings.adaptation` in the candidate's rows; a declared backbone adaptation cannot be switched off (exit 3).
+Voice similarity and cap rate alone never pass ([case-study-replay-prompt-contract.md](case-study-replay-prompt-contract.md)).
+
+## 13. Prompt-target training contract (`stit training-contract`)
+
+```bash
+stit training-contract train.jsonl [--policy backbone|evaluation] [--allow CLASS] \
+    [--fields target=filename,prompt=prompt_audio,speaker=speaker,language=language,transcript=ipa,role=role] \
+    [--manifest-only] [--rows-out rows.jsonl] [--config cfg.json] --out contract.json
+```
+
+Classes per row: `overlapping`, `continuation`, `independent_same_speaker`, `different_speaker`,
+`reversed_segments`, `no_prompt`, `unknown`. Default field names: target `filename|audio|audio_path|path`, prompt
+`prompt_audio|prompt_path|prompt`, `speaker`, `prompt_speaker`, `language|lang`, transcript `ipa|text|transcript`,
+`prompt_ipa|prompt_text`, `prompt_start`, `prompt_end`, `prompt_duration`, `target_start|start`, `target_end`,
+`duration`, `self_prompt`, `role`, `id`. Same recording = same resolved path, same file, or (with audio) same sha256.
+Interval rules: without any interval, a same-recording row is `overlapping`; a missing target start with a duration
+means start 0 (stit convention); a missing prompt or target interval otherwise gives `unknown`. A different
+recording's speaker comes from `prompt_speaker` or from the row whose target is that recording. Policy `backbone`:
+overlapping and different_speaker FAIL, reversed WARNING, no_prompt INFO, unknown NOT_MEASURED; `evaluation`: a
+different speaker is INFO. Thresholds (`CFG`: gap 1.0 s, prompt 2-10 s, target ≥ 0.5 s, rate factor 1.6 over at
+least 8 rows per language) are engineering defaults, not calibrated. Manifest-only mode lists every check it did not
+measure (a WARNING, never a silent pass).

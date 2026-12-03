@@ -20,6 +20,9 @@ no data), a rule or fixture under `cases/` where one is needed, a calibration ce
 | `case:declared-cross-backbone` | comparison contract | `tests/test_regress.py::test_filter_at_scoring_time_and_declared_cross_backbone` | candidate and baseline with different recorded base models (`settings.base_model_sha256`) are refused (exit 3) unless `--cross-backbone` declares the comparison, which the report then names |
 | `case:filter-not-derived-plan` | evaluation accounting | same test | a subset is selected at scoring time (`--filter` item ids, recorded in the report header), never by deriving a new plan whose hash breaks the adapter contract |
 | `case:lossy-scorer-vs-blind-recogniser` | evaluation contract | `tests/test_regress.py::test_rescore_stops_forgiving_marked_phones` | a scorer that strips marks forgives marked phones; rescoring under `stit.ipa-seg/1` stops forgiving them, and marks / bases the recogniser cannot emit become UNSUPPORTED, never recovered |
+| `case:replay-self-prompt` | TRAINING CONTRACT (data defect) | `tests/test_training_contract.py::test_case_replay_self_prompt_and_rebuilt_rows` | replay rows whose prompt is the target recording are `overlapping`: FAIL under `--policy backbone`; the same rows rebuilt as prompt = start, target = rest are `continuation` |
+| `case:mixed-relation-in-role` | TRAINING CONTRACT (composition) | `tests/test_training_contract.py::test_case_mixed_relation_classes_inside_one_role` | a role whose languages are built with different relation classes is `composition.mixed_relation_in_role`, naming the languages of each class (FAIL when a class fails, else WARNING) |
+| `case:adapter-readout-without-preservation` | regression gate (readout contract) | `tests/test_training_contract.py::test_case_adapter_readout_without_preservation_is_inconclusive` | a backbone-adaptation readout with voice similarity and cap rate only is INCONCLUSIVE (NOT MEASURED dimensions), never PASS; uncalibrated languages are exploratory |
 | `case:cwd-relative-manifest` | integrity | `tests/test_regress.py::test_case_cwd_relative_manifest` | relative paths that exist only from the working directory: `integrity.path_cwd_only` FAIL; from the manifest's directory: nothing |
 
 Two further cases are covered by the generated-audio tests: missing generated audio is a hard integrity FAIL that
@@ -136,3 +139,32 @@ is no longer lossy) and declares the recogniser-blind marks and bases, whose pos
 Item selection has the same trap: an evaluation that picks its target by a base-letter index can point at a marked
 variant (a palatalised or ejective k counted as k, the release of an affricate counted as a fricative); the
 contract segment at the target index must be checked before a target or control group is trusted.
+
+## case:replay-self-prompt and case:mixed-relation-in-role
+
+An adapter on a frozen multilingual backbone was trained with replay rows of the existing languages; in 16 of 23
+languages those rows used the same recording as voice prompt and as target (`self_prompt`), while the backbone's
+contract is prompt = start of a recording, target = the rest (or an independent recording of the speaker). Only those
+16 languages degraded (root cause PROBABLE; [case-study-replay-prompt-contract.md](case-study-replay-prompt-contract.md)).
+
+```bash
+stit training-contract $DATA/adapt_train.jsonl --policy backbone --rows-out $OUT/contract_rows.jsonl \
+    --fields target=filename,prompt=prompt_audio,language=language,transcript=ipa,role=role --out $OUT/contract.json
+```
+
+Fixtures: `cases/training_contract/replay_mixed_self_prompt.jsonl` (the defect: three languages self-prompted, two
+built as continuations) and `cases/training_contract/replay_rebuilt_continuation.jsonl` (the same rows rebuilt).
+Placeholder paths only: run them with `--manifest-only`.
+
+## case:adapter-readout-without-preservation
+
+The same adaptation was first read out with voice similarity and the frame-cap rate only, which looked healthy; the
+paired per-language phone error against the immutable baseline showed the damage. `stit regress --adaptation
+backbone` (or `settings.adaptation: "backbone"` in the candidate's generation rows) requires content preservation
+(paired, per language), contrast preservation, completeness, prompt leakage and speaker similarity; a missing one is
+an INCONCLUSIVE `adaptation.*` row. The defective readout's gate set is `cases/adaptation/voice_only_readout.suite.json`.
+
+```bash
+stit regress $OUT/gen.jsonl --candidate-system adapted --baseline-system base --adaptation backbone \
+    --existing-langs $LANGS --recognition $OUT/rec.jsonl --observations $OUT/speaker.jsonl --registry $OUT/reg.json
+```

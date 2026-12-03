@@ -6,6 +6,13 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added (experimental)
+- `stit training-contract` (`stit.training_contract`): prompt-target relation class of every row of a voice-prompted
+  TTS manifest, continuation boundaries, transcript heuristics, speaker identity, relation classes per role and
+  language; manifest-only mode. `stit regress --adaptation backbone` (or `settings.adaptation`): a backbone-adaptation
+  readout must measure content preservation (paired, per language), contrast preservation, completeness, prompt
+  leakage and speaker similarity, else INCONCLUSIVE; uncalibrated languages are exploratory. Cases
+  `case:replay-self-prompt`, `case:mixed-relation-in-role`, `case:adapter-readout-without-preservation`;
+  docs/case-study-replay-prompt-contract.md.
 - `stit capabilities`: discovery of every command, module, runner, schema, suite and regression case (status,
   inputs, outputs, optional dependencies, required calibration); a test keeps it complete.
 - Generated-audio regression: `stit observe-audio`, `stit observe-recognition`, `stit calibrate-recognition`,
