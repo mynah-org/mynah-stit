@@ -91,6 +91,20 @@ word-initial share, tokens per language, languages with at least `--lang-min` to
 thin-support phones. Every manifest row counts (repetition is exposure) unless `--unique`. `--reference` compares the
 phone table with another atlas. It counts labels, not acoustics: audit the labels (`stit inventory`) first.
 
+### Three levels of phonetic coverage
+
+The atlas never merges these into one number; every phone and class carries all three (`coverage`):
+
+| level | meaning | evidence | default |
+|---|---|---|---|
+| (a) `label` | the symbol occurs in the training labels | counted from the manifest | `present` |
+| (b) `acoustic` | the TRAINING recordings behind those labels contain the sound | a calibrated probe / recogniser cell applied to the training audio, with n (`--evidence`, `--registry`) | `not_verified` |
+| (c) `generative` | the model produces the sound when asked | a calibrated evaluator on generated audio, per language / context | `not_measured` |
+
+A positive (b) / (c) status is kept only when its cited cell is validated in the registry. The text report says
+"ONLY LEVEL (a) IS KNOWN" when no evidence was given. With `--inventory-reference`, a symbol concentrated in one
+language whose reference inventory does not list it is flagged `label_value_suspect`.
+
 ## 8. Training-job preflight (`stit preflight`)
 
 ```bash

@@ -16,6 +16,7 @@ no data), a rule or fixture under `cases/` where one is needed, a calibration ce
 | `case:asr-text-is-not-phones` | evaluator separation | `tests/test_regress.py::test_asr_text_measures_and_family_separation` | an orthographic ASR record carrying phones / IPA is refused; ASR observations never produce phone-family measures |
 | `case:advertised-is-not-validated` | calibration | `tests/test_regress.py::test_asr_calibration_with_planted_faults_and_gates` | an ASR gate in a language without a cell is UNSUPPORTED, whatever languages the model advertises |
 | `case:segmenter-drops-modifier` | evaluator contract | `tests/test_regress.py::test_case_segmenter_drops_contrastive_modifier` | a segmenter that maps two labelled phones to one segment (e.g. tˤ → t) FAILS `segmenter-check` with the lost marks and token counts; `contrast-validate --segmenter --pair` and the probe runner refuse such a pair |
+| `case:label-is-not-a-sound` | label audit / coverage | `tests/test_regress.py::test_atlas_three_coverage_levels_and_label_value_suspect` | label exposure never implies acoustic or generative coverage; a symbol concentrated in a language whose reference inventory lacks it is `label_value_suspect`, its acoustic level `not_verified` |
 | `case:cwd-relative-manifest` | integrity | `tests/test_regress.py::test_case_cwd_relative_manifest` | relative paths that exist only from the working directory: `integrity.path_cwd_only` FAIL; from the manifest's directory: nothing |
 
 Two further cases are covered by the generated-audio tests: missing generated audio is a hard integrity FAIL that
@@ -104,3 +105,11 @@ ejectives, breathy voice and syllabicity, while some symbols vanish entirely. `s
 pkg.mod:fn --atlas atlas.json --manifest labels.jsonl` (or `--segmenter-cmd`) runs any segmenter over the label
 inventory and fails on every collapse and deletion. Contrast calibration refuses a pair the configured segmenter
 cannot tell apart, so a merge can never be calibrated as if it were a contrast.
+
+## case:label-is-not-a-sound
+
+A front end can use an IPA symbol for something other than the sound the symbol names (for example a language whose
+labels use `q`, a uvular stop, for a velar). Counting the symbol says only that the LABEL occurs (coverage level a).
+Before any global correction: find which spellings produce it, check what the training audio contains with a
+calibrated evaluator (level b), and record the result as evidence for the atlas. `stit atlas --inventory-reference
+REF.json` flags such symbols (`label_value_suspect`); nothing in stit rewrites a label.

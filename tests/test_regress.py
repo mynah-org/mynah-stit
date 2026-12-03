@@ -559,3 +559,32 @@ def test_segmenter_check_cli_with_command(tmp_path):
     assert main(["segmenter-check", "--segmenter-cmd", cmd, "--manifest", str(m), "--out", str(out), "--quiet"]) == 1
     rep = json.loads(out.read_text())
     assert rep["collapses"][0]["phones"] == ["t", "tˤ"]
+
+
+# --------------------------------------------------------------------------------------------- coverage levels
+def test_atlas_three_coverage_levels_and_label_value_suspect():
+    """case:label-is-not-a-sound: label exposure alone never implies acoustic or generative coverage."""
+    rows = [{"lang": "ko", "ipa": "t͡ɕoɾiqɛsoqto hɐqi"}] * 200 + [{"lang": "sw", "ipa": "kitabu"}] * 200
+    a = atlas.build(rows)
+    q = a["phones"]["q"]["coverage"]
+    assert q["label"]["status"] == "present" and q["acoustic"]["status"] == "not_verified"
+    assert q["generative"]["status"] == "not_measured" and a["coverage_levels"]["known"] == ["label"]
+    lines = atlas.text_lines(a, lambda rows, cols: [])
+    assert lines[0].startswith("ONLY LEVEL (a) IS KNOWN")
+    ev = {"name": "probe", "version": "1"}
+    reg = calibration.registry([calibration.cell(ev, "score", {"real_speech": {"pass": True}}, lang="sw",
+                                                 feature="k")])
+    cite = {"evaluator": ev, "measure": "score", "scope": {"lang": "sw", "feature": "k"}}
+    evidence = [{"level": "acoustic", "phone": "k", "lang": "sw", "status": "verified", "n": 250, "cell": cite},
+                {"level": "acoustic", "phone": "q", "lang": "ko", "status": "verified", "n": 9,
+                 "cell": dict(cite, scope={"lang": "ko", "feature": "q"})},          # no such cell: downgraded
+                {"level": "generative", "phone": "k", "lang": "sw", "status": "shown", "n": 40, "cell": cite}]
+    b = atlas.build(rows, evidence=evidence, registry=reg,
+                    reference={"ko": {"phonemes": ["k", "ɡ", "t", "ɾ", "s", "h", "t͡ɕ", "kʰ", "k͈", "i", "ɛ", "o", "ɐ"]}})
+    k = b["phones"]["k"]["coverage"]
+    assert k["acoustic"]["status"] == "verified" and k["generative"]["status"] == "shown"
+    qa = b["phones"]["q"]["coverage"]["acoustic"]
+    assert qa["status"] == "not_verified" and qa["by_lang"]["ko"]["reason"]
+    sus = [f for f in b["findings"] if f["check"] == "atlas.label_value_suspect"]
+    assert [f["group"] for f in sus] == ["ko"] and b["phones"]["q"]["label_value_suspect"]
+    assert atlas.text_lines(b, lambda rows, cols: [])[0].startswith("coverage levels with evidence")

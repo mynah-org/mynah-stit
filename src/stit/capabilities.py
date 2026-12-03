@@ -144,8 +144,9 @@ CAPABILITIES = [
        "level, SNR estimate, clipping, lead / trail / internal silence, speech share) with parallel CPU workers",
        "training manifest", "JSONL shards + summary JSON", "energy estimates", module="stit.scan",
        docs="docs/regression.md"),
-    _c("atlas", "command", EXPERIMENTAL, "phonetic exposure atlas: tokens, rows, languages and word-initial share "
-       "per phone and per phonetic class; single-language and thin-support phones", "IPA training manifest",
+    _c("atlas", "command", EXPERIMENTAL, "phonetic exposure atlas: tokens, languages and word-initial share per phone "
+       "and class; THREE coverage levels kept apart (label / acoustic in the training audio / generative), symbols "
+       "suspect against a reference inventory", "IPA training manifest",
        "atlas JSON", module="stit.atlas", docs="docs/cases.md"),
     # ------------------------------------------------------------------ modules without a command of their own
     _c("stit.paired", "module", EXPERIMENTAL, "one paired-comparison core (sign test, t interval, rule of three, "
@@ -288,6 +289,10 @@ CAPABILITIES = [
     _c("case:segmenter-drops-modifier", "case", EXPERIMENTAL, "a segmenter that maps two labelled phones to one "
        "segment (tˤ -> t) FAILS segmenter-check; calibration refuses such a pair", "segmenter + labels",
        "report / rejected cells", invoke="pytest tests/test_regress.py -k segmenter", docs="docs/cases.md"),
+    _c("case:label-is-not-a-sound", "case", EXPERIMENTAL, "label exposure (a) never implies acoustic (b) or "
+       "generative (c) coverage; a symbol concentrated in a language whose reference lacks it is flagged",
+       "manifest + reference inventory + evidence", "atlas coverage fields",
+       invoke="pytest tests/test_regress.py -k coverage_levels", docs="docs/cases.md"),
     _c("case:cwd-relative-manifest", "case", STABLE, "relative audio paths that only resolve from one working "
        "directory", "manifest", "integrity FAIL", invoke="pytest tests/test_regress.py -k cwd", docs="docs/cases.md"),
 ]

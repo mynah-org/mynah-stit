@@ -12,6 +12,23 @@ every phonetic class (manner and the contrast features of ``stit.phonetics.FEATU
 It counts LABELS (what the manifest says the audio contains), not acoustics: a phone the G2P writes for a sound the
 speakers do not make is still counted, which is why label audits (``stit inventory``) come first. Weighted exposure
 needs a weight per row from the caller (``weights``: {path: weight}); without it every row weighs 1.
+
+Three levels of phonetic coverage, never merged into one number (``coverage`` of every phone and class):
+
+    label       (a) symbolic label exposure: the symbol occurs in the training labels (counted here)
+    acoustic    (b) verified acoustic exposure: independent evidence that the TRAINING recordings behind those labels
+                contain the sound (a calibrated probe or recogniser cell applied to the training audio, with n);
+                default ``not_verified`` - absence of evidence is never "present"
+    generative  (c) controllable generative capability: the model produces the sound when asked, measured on
+                generated audio by a calibrated evaluator, per language / context; default ``not_measured``
+
+Evidence for (b) and (c) comes from the caller as rows ``{"level": "acoustic" | "generative", "phone" | "class",
+"lang", "status", "n", "cell": {"evaluator": {...}, "measure", "scope": {...}}, "source"}``. A positive status
+(``verified`` / ``shown``) is kept only when the cited cell is in the given calibration registry and validated;
+otherwise it is downgraded to ``not_verified`` / ``not_measured`` with the reason. With a reference inventory
+(``reference``: the curated / PHOIBLE format of ``stit.inventory``), a phone concentrated in one language whose
+reference does not list it is flagged ``label_value_suspect`` (INVESTIGATE): the symbol may not mean the sound its
+IPA value says (a label is not a sound), and its acoustic level stays ``not_verified`` until evidence exists.
 """
 from __future__ import annotations
 
@@ -23,6 +40,7 @@ from pathlib import Path
 from . import __version__
 from .inventory import label_phones
 from .phonetics import FEATURES, canon
+from .verdict import INFO
 
 SCHEMA = "stit.atlas/0"
 MANNER = {"plosive": set("pbtdʈɖcɟkɡgqɢʔ"), "implosive": set("ɓɗʄɠʛ"), "click": set("ǀǃǁǂʘ"),
@@ -42,8 +60,62 @@ def classes(phone: str) -> list:
     return sorted(set(out)) or ["other"]
 
 
+POSITIVE = {"acoustic": "verified", "generative": "shown"}
+DEFAULT = {"acoustic": "not_verified", "generative": "not_measured"}
+STATUSES = {"acoustic": ("verified", "not_verified", "contradicted", "inconclusive"),
+            "generative": ("shown", "not_shown", "inconclusive", "not_measured")}
+
+
+def _cell_ok(ev: dict, reg: dict | None) -> tuple:
+    """(usable, reason) of the cell an evidence row cites (pure)."""
+    from . import calibration as C
+    c = ev.get("cell") or {}
+    if not c or reg is None:
+        return False, "no calibration registry / cited cell"
+    sc = c.get("scope") or {}
+    ok, cell, why = C.lookup(reg, c.get("evaluator") or {}, c.get("measure"), c.get("needs") or ["real_speech"],
+                             lang=sc.get("lang"), feature=sc.get("feature"), condition=sc.get("condition"))
+    return ok, why
+
+
+def coverage(phones: dict, classes_: dict, evidence: list | None, reg: dict | None) -> list:
+    """Attach the three levels to the phone and class tables in place; returns findings about evidence (pure)."""
+    fs = []
+    for table in (phones, classes_):
+        for v in table.values():
+            v["coverage"] = {"label": {"status": "present", "tokens": v["tokens"], "n_langs_min": v["n_langs_min"]},
+                             "acoustic": {"status": DEFAULT["acoustic"], "by_lang": {}},
+                             "generative": {"status": DEFAULT["generative"], "by_lang": {}}}
+    for e in evidence or []:
+        lvl = e.get("level")
+        if lvl not in POSITIVE:
+            raise ValueError(f"evidence level must be acoustic or generative, not {lvl!r}")
+        st = e.get("status")
+        if st not in STATUSES[lvl]:
+            raise ValueError(f"{lvl} status must be one of {STATUSES[lvl]}, not {st!r}")
+        tgt = phones.get(e.get("phone")) if e.get("phone") else classes_.get(e.get("class"))
+        if tgt is None:
+            fs.append({"check": "atlas.evidence_unknown_target", "level": INFO, "kind": "info",
+                       "message": f"evidence for {e.get('phone') or e.get('class')} which has no label token",
+                       "evidence": "MEASURED"})
+            continue
+        why = ""
+        if st in (POSITIVE[lvl], "contradicted", "not_shown"):
+            ok, why = _cell_ok(e, reg)
+            if not ok:
+                st = DEFAULT[lvl] if st == POSITIVE[lvl] else "inconclusive"
+        entry = {"status": st, "n": e.get("n"), "cell": e.get("cell"), "source": e.get("source"),
+                 "reason": why if why and st != e.get("status") else ""}
+        cov = tgt["coverage"][lvl]
+        cov["by_lang"][e.get("lang") or "*"] = entry
+        order = list(STATUSES[lvl])
+        cov["status"] = min((x["status"] for x in cov["by_lang"].values()), key=order.index)
+    return fs
+
+
 def build(rows, weights: dict | None = None, lang_min: int = 100, thin: int = 200, single_share: float = 0.95,
-          expect_classes=None) -> dict:
+          expect_classes=None, evidence: list | None = None, registry: dict | None = None,
+          reference: dict | None = None, suspect_share: float = 0.9) -> dict:
     """The atlas (pure). ``rows``: iterable of {"lang", "ipa", "key"?, "seconds"?}."""
     P = collections.defaultdict(lambda: {"tokens": 0, "utts": 0, "initial": 0, "exposure": 0.0,
                                          "langs": collections.Counter()})
@@ -84,6 +156,27 @@ def build(rows, weights: dict | None = None, lang_min: int = 100, thin: int = 20
     cls = {c: {"tokens": v["tokens"], "exposure": round(v["exposure"], 2), "phones": sorted(v["phones"]),
                "n_langs": len(v["langs"]), "n_langs_min": sum(x >= lang_min for x in v["langs"].values()),
                "langs": dict(v["langs"].most_common())} for c, v in sorted(C.items())}
+    fs = coverage(phones, cls, evidence, registry)
+    if reference:
+        from .inventory import coarse_key, merge_references
+        ref = merge_references(reference) if not all("sources" in v for v in reference.values()) else reference
+        for p, v in phones.items():
+            top = v["top_lang"]
+            e = ref.get(top)
+            if not e or v["top_share"] < suspect_share:
+                continue
+            known = {coarse_key(x) for x in list(e["phonemes"]) + list(e.get("allophones") or {})
+                     + list(e.get("notation") or {})}
+            if coarse_key(p) not in known:
+                v["label_value_suspect"] = True
+                fs.append({"check": "atlas.label_value_suspect", "level": INFO, "kind": "info",
+                           "triage": "INVESTIGATE", "group": top, "value": v["tokens"], "evidence": "MEASURED",
+                           "message": f"{p}: {v['top_share']:.0%} of its {v['tokens']} tokens are {top}, whose "
+                                      f"reference "
+                                      f"inventory does not list it: the symbol may not mean the sound its IPA value "
+                                      f"says (acoustic level {v['coverage']['acoustic']['status']})",
+                           "action": "find which spellings produce it and check the training audio with a "
+                                     "calibrated evaluator before any correction"})
     single = sorted(p for p, v in phones.items() if v["top_share"] >= single_share)
     thin_ = sorted(p for p, v in phones.items() if v["tokens"] < thin or v["n_langs_min"] < 2)
     return {"tool": "stit", "version": __version__, "schema": SCHEMA, "kind": "atlas",
@@ -91,7 +184,13 @@ def build(rows, weights: dict | None = None, lang_min: int = 100, thin: int = 20
             "languages": {k: {**v, "hours": round(v["seconds"] / 3600, 2)} for k, v in sorted(L.items())},
             "phones": phones, "classes": cls, "single_language": single, "thin_support": thin_,
             "absent_classes": sorted(set(expect_classes or ()) - set(cls)),
-            "note": "label counts (what the manifest says), not acoustic realisation", "findings": [],
+            "coverage_levels": {
+                "label": "symbolic label exposure (counted here)",
+                "acoustic": "verified acoustic exposure in the training audio (evidence + calibration cell)",
+                "generative": "controllable generative capability on generated audio (evidence + calibration cell)",
+                "known": sorted({lvl for v in phones.values() for lvl in ("acoustic", "generative")
+                                 if v["coverage"][lvl]["by_lang"]} | {"label"})},
+            "note": "label counts (what the manifest says), not acoustic realisation", "findings": fs,
             "verdict": "INFO"}
 
 
@@ -139,11 +238,17 @@ def compare(a: dict, b: dict) -> dict:
 
 def text_lines(rep: dict, T) -> list:
     rows = [{"phone": p, "tokens": v["tokens"], "n_langs_min": v["n_langs_min"], "top": v["top_lang"],
-             "top_share": v["top_share"], "classes": ",".join(v["classes"])}
+             "top_share": v["top_share"], "acoustic": (v.get("coverage") or {}).get("acoustic", {}).get("status"),
+             "generative": (v.get("coverage") or {}).get("generative", {}).get("status"),
+             "classes": ",".join(v["classes"])}
             for p, v in list(rep["phones"].items())[:40]]
-    out = [f"{len(rep['phones'])} phones, {len(rep['languages'])} languages; single-language: "
+    known = (rep.get("coverage_levels") or {}).get("known", ["label"])
+    head = ("ONLY LEVEL (a) IS KNOWN: these are symbolic label counts; acoustic exposure in the training audio is "
+            "not_verified and generative capability is not_measured" if known == ["label"] else
+            f"coverage levels with evidence: {', '.join(known)} (per phone: label / acoustic / generative)")
+    out = [head, f"{len(rep['phones'])} phones, {len(rep['languages'])} languages; single-language: "
            f"{' '.join(rep['single_language'][:40])}", f"thin support: {' '.join(rep['thin_support'][:60])}"]
-    out += T(rows, ["phone", "tokens", "n_langs_min", "top", "top_share", "classes"])
+    out += T(rows, ["phone", "tokens", "n_langs_min", "top", "top_share", "acoustic", "generative", "classes"])
     out += T([{"class": c, "tokens": v["tokens"], "n_langs_min": v["n_langs_min"], "phones": len(v["phones"])}
               for c, v in rep["classes"].items()], ["class", "tokens", "n_langs_min", "phones"])
     if rep.get("comparison"):
