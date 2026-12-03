@@ -273,6 +273,12 @@ CAPABILITIES = [
        "below-bar probe was reversed by validated probes: an effect gate refuses a 'no effect' conclusion without "
        "a usable cell", "observations + registry", "regress rows (conclusion refused)",
        invoke="pytest tests/test_regress.py -k no_effect", docs="docs/cases.md"),
+    _c("case:asr-text-is-not-phones", "case", EXPERIMENTAL, "orthographic ASR output (or its G2P) is never an "
+       "acoustic phone observation: such records are refused", "stit.asr/0", "validation error",
+       invoke="pytest tests/test_regress.py -k family_separation", docs="docs/cases.md"),
+    _c("case:advertised-is-not-validated", "case", EXPERIMENTAL, "a language the ASR advertises but no calibration "
+       "cell validates gives UNSUPPORTED gates", "stit.asr/0 + registry", "regress rows",
+       invoke="pytest tests/test_regress.py -k planted_faults", docs="docs/cases.md"),
     _c("case:cwd-relative-manifest", "case", STABLE, "relative audio paths that only resolve from one working "
        "directory", "manifest", "integrity FAIL", invoke="pytest tests/test_regress.py -k cwd", docs="docs/cases.md"),
 ]

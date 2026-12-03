@@ -13,6 +13,8 @@ no data), a rule or fixture under `cases/` where one is needed, a calibration ce
 | `case:quiet-voice-prompt` | regression fixture (input defect) | `tests/test_regress.py::test_case_quiet_voice_prompt_is_an_input_defect` | a near-silent voice prompt FAILs `prompt.near_silent` (preconditions), separately from the model's gates |
 | `case:heldout-config-selection` | calibration (evaluator validity) | `tests/test_regress.py::test_case_heldout_config_selection_is_rejected` | a configuration (e.g. a probe layer) chosen on the held-out set gives a failed `config_fixed_before_heldout` test: every such cell is rejected |
 | `case:no-effect-from-uncalibrated` | regression gate | `tests/test_regress.py::test_case_no_effect_from_uncalibrated_evaluator_is_refused` | an effect gate (`expect: improvement`) without a usable cell is UNSUPPORTED with `conclusion: refused`; only a calibrated evaluator can give `no_effect` |
+| `case:asr-text-is-not-phones` | evaluator separation | `tests/test_regress.py::test_asr_text_measures_and_family_separation` | an orthographic ASR record carrying phones / IPA is refused; ASR observations never produce phone-family measures |
+| `case:advertised-is-not-validated` | calibration | `tests/test_regress.py::test_asr_calibration_with_planted_faults_and_gates` | an ASR gate in a language without a cell is UNSUPPORTED, whatever languages the model advertises |
 | `case:cwd-relative-manifest` | integrity | `tests/test_regress.py::test_case_cwd_relative_manifest` | relative paths that exist only from the working directory: `integrity.path_cwd_only` FAIL; from the manifest's directory: nothing |
 
 Two further cases are covered by the generated-audio tests: missing generated audio is a hard integrity FAIL that

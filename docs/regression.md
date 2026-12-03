@@ -114,3 +114,31 @@ readout with its calibration state; a readout without a usable cell is `INCONCLU
   recordings (AUC bar, equal error rate, the threshold for the gate's `fail_if`).
 - Energy estimates: `examples/runners/vad_runner.py` (Silero VAD, ONNX) gives VAD boundaries on the same files for a
   cross-check; it is a second instrument, not ground truth.
+
+## 10. Orthographic ASR backend (optional)
+
+Two evaluator families, never mixed: ORTHOGRAPHIC ASR (`stit.asr/0`, `stit.asrtext`, measures `asr_*` and the
+`text_content` tail measures with the ASR as upstream) and ACOUSTIC PHONE RECOGNITION (`stit.recognition/0`,
+`stit.recognition`). An ASR transcript converted to IPA is not an acoustic observation: `stit.asr/0` records that
+carry phones or IPA are refused.
+
+```bash
+python examples/runners/omni_asr_runner.py --manifest gen.jsonl --weights $W --tokens $T --code-dir $CODE \
+    --name omni-ctc-v2-1b --out asr_1b.jsonl --cache asr_cache.jsonl            # CPU; --device cuda optional
+stit observe-asr gen.jsonl --asr asr_1b.jsonl --obs-out obs_asr.jsonl
+stit calibrate-asr real_and_faults.jsonl --asr asr_1b.jsonl --registry-out asr_registry.json
+stit asr-cascade gen.jsonl --asr asr_1b.jsonl --select-out uncertain.jsonl     # then run the 3B on uncertain.jsonl
+stit asr-cascade gen.jsonl --asr asr_1b.jsonl --second asr_3b.jsonl            # how often the 3B changes a flag
+stit asr-consistency train.jsonl --asr asr_1b.jsonl --text-field text          # manifest audio / text mismatches
+stit regress gen.jsonl --candidate-system cand --baseline-system base --asr asr_1b.jsonl --registry asr_registry.json
+```
+
+Calibration (`calibrate-asr`): per language, real recordings of the requested text give the clean false-positive
+rate of every flag; the same recordings with planted faults (`stit.faults`: `cut_tail`, a repeated tail through
+`repeat_segment`, `prepend_echo`) give the sensitivity of the flag that fault targets. A language without such cells is
+`not_tested` and its `content_asr` gates are UNSUPPORTED, whatever languages the model advertises. Word times are CTC
+spikes: they are not exposed as an alignment measure until a timing calibration exists.
+
+Cascade: the small model screens everything; an item is uncertain when its mean CTC confidence is under 0.85, its
+transcript has fewer than 5 characters, or its CER is within 0.1 of the gross threshold. `asr-cascade --second`
+reports, separately for uncertain and certain items, how often the large model changes a flag.

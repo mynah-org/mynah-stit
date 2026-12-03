@@ -27,6 +27,8 @@ All notable changes to this project are documented here. The format follows
   a planted echo (`calibrate-recognition --leak-positive`, `stit.faults.prepend_echo`), similarity cells from real
   pairs (`calibration.pair_cell`).
 - `regress`: effect gates (`expect: improvement`) refuse a "no effect" conclusion without a usable cell.
+- Optional orthographic ASR backend: `stit.asr/0`, `stit.asrtext`, `observe-asr`, `calibrate-asr`, `asr-cascade`,
+  `asr-consistency`, `regress --asr` (section `content_asr`), runner `examples/runners/omni_asr_runner.py`.
 - Runner: `examples/runners/vad_runner.py` (Silero VAD, ONNX); demo `examples/make_generated.py`.
 
 ### Fixed
