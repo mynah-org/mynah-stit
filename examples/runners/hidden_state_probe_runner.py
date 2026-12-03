@@ -84,6 +84,7 @@ def main() -> int:
             else:
                 kept.append((want, avoid))
         pairs = kept
+    for want, avoid in pairs:
         cell = cal["pairs"].get(f"{want}|{avoid}") or {}
         aucs = {k: v["heldout"] for k, v in (cell.get("auc") or {}).items() if k != "band"}
         L = a.layer if a.layer is not None else (int(max(aucs, key=aucs.get)[1:]) if aucs else None)
