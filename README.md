@@ -11,9 +11,21 @@ It exists because of real failures in multilingual TTS fine-tuning:
 
 See [docs/failure-modes.md](docs/failure-modes.md).
 
+## Install
+
+stit is **not on PyPI**. Install it from GitHub (Python 3.9 or later):
+
+```bash
+pip install "git+https://github.com/mynah-org/mynah-stit@main"     # runtime: numpy + soundfile only
+```
+
+The version number stays 0.1.0 until the next tagged release; `main` carries the unreleased additions listed in
+[CHANGELOG.md](CHANGELOG.md). Model-based runners (`examples/runners/`) are not installed with the package and need
+their own environment (torch, transformers, VERSA ...).
+
 ## Quickstart
 
-stit is not on PyPI yet. From a clone (Python 3.9 or later):
+From a clone:
 
 ```bash
 git clone https://github.com/mynah-org/mynah-stit && cd mynah-stit
@@ -87,6 +99,32 @@ stit partitions demo/accounting/fit.jsonl demo/accounting/final.jsonl --names fi
 stit eos-margin demo/accounting/margin.jsonl             # WARNING: margins, one empty generation kept in the counts
 ```
 
+**6. Experimental: generated-audio regression** (a baseline and a candidate on matched items and seeds):
+
+```bash
+python examples/make_generated.py demo_gen      # 2 systems x 40 items; the candidate loses 10 outputs, quiet prompt
+stit regress demo_gen/gen.jsonl --candidate-system cand --baseline-system base --recognition demo_gen/rec.jsonl
+# FAIL: gen.empty (10 of 40, interval above max_rate; paired worsening) and prompt.near_silent (an input defect);
+# UNSUPPORTED: every recogniser-based content gate, because no calibration cell exists for the demo recogniser
+stit capabilities --search prompt               # what already exists before you write a new check
+```
+
+## Discover before you write a check
+
+`stit capabilities` (`--format json`, `--search WORD`, `--kind command|module|runner|schema|suite|case`) lists every
+command, module, external runner, schema, suite and regression case with its status, inputs, outputs, optional
+dependencies and the calibration it needs. Use or extend what exists; turn every new data defect, generation failure
+or evaluator weakness into a regression or calibration case ([docs/cases.md](docs/cases.md)).
+
+## What is implemented, calibrated, experimental or unsupported
+
+| state | capabilities | basis |
+|---|---|---|
+| **Implemented and tested (deterministic)** | row integrity, Pocket TTS trainer rules, lock / verify, supervision accounting, EOS positives, attempted universes, disjoint partitions, promotion gate, working-directory-dependent paths, generated-audio integrity (missing / unreadable / NaN outputs), capability discovery | synthetic tests; real-artifact runs with controls for the stable commands (docs/validation.md) |
+| **Calibrated (only where a cell exists)** | text tail error rate and CTC tail verifier: one read-speech confirmation (docs/research/); acoustic-contrast / hidden-state-probe cells, recogniser content measures and speaker gates: only for the language, contrast and evaluator identity a registry cell validates. **The repository ships no registry**: every calibration is computed by the user on real speech (`contrast-validate`, `calibrate-recognition`, `selftest-text`) | the registry decides at run time; no cell = UNSUPPORTED |
+| **Experimental / research (`/0` schemas)** | `regress`, `observe-audio`, `observe-recognition`, `align-phones`, `scan`, `atlas`, `inventory` (orthography and count rules), suites, tolerances, prompt level, feature layer, runners in `examples/runners/` | unit tests; thresholds are engineering defaults, not calibrated harm thresholds |
+| **Not calibrated / unsupported** | energy-based speech / silence boundaries and SNR (`_est`: estimates, NOT VERIFIED against a VAD or listening); prompt-leak metric (no calibration exists); speaker-preservation gate (no cell: UNSUPPORTED); recogniser content measures without a per-language cell (UNSUPPORTED / INCONCLUSIVE); the paired interval method (NOT CALIBRATED on real checkpoint pairs); phones a recogniser cannot emit (e.g. clicks for an espeak-vocabulary phone recogniser: UNSUPPORTED) | reported as such, never as a pass or a model failure |
+
 ## What it can and cannot tell you
 
 [docs/capabilities.md](docs/capabilities.md) classifies every capability (stable, development-calibrated,
@@ -142,6 +180,10 @@ One JSON object per line:
 | `eos-margin` | stop-logit margin at a verified speech end and first-crossing time, per language and length; stopped (censored) and capped peaks kept apart | EOS diagnostics |
 | `profiles` | lists the model profiles and the rules they encode | |
 | `inventory` | EXPERIMENTAL: phonetic inventory discrepancy audit of IPA labels against curated references or a PHOIBLE-format CSV you provide (nothing bundled); INFO / INVESTIGATE only | G2P / label audits |
+| `regress`, `observe-audio`, `observe-recognition`, `calibrate-recognition`, `align-phones` | EXPERIMENTAL: generated-audio regression gates (PASS / WARN / FAIL / INCONCLUSIVE / UNSUPPORTED) over a generation manifest (`stit.generation/0`) and recogniser output (`stit.recognition/0`); docs/regression.md | release checks of a TTS candidate |
+| `contrast-validate` | EXPERIMENTAL: validates an acoustic cue or probe score on real speech as calibration cells | evaluator validity |
+| `scan`, `atlas` | EXPERIMENTAL: cached, resumable acoustic-quality scan of training audio; phonetic exposure atlas | training-data audits |
+| `capabilities` | lists every capability with status, inputs, outputs and required calibration | before writing a new check |
 | `observe-text`, `selftest-text`, `suite` | EXPERIMENTAL: content observations from ASR transcripts, evaluator self-tests by fault injection, declarative suites with calibration lookups (`stit.observation/0`, `stit.calibration/0`, `stit.suite/0`) | evaluation research |
 
 Every report command takes `--out FILE` (JSON, the source of truth), `--format text|json|md` (what is printed on
@@ -181,6 +223,19 @@ from stit.telemetry import event, roc_auc                 # for a trainer-side s
 line = event(step, "exposure", {"by_lang": counts})
 ```
 
+Generated-audio regression from Python (experimental):
+
+```python
+from stit import capabilities, genaudio, recognition, regress
+
+rows, findings = genaudio.load("demo_gen/gen.jsonl")          # integrity findings (paths, duplicates)
+obs, _ = genaudio.observe(rows)                                # audio-only observations
+obs += recognition.observe(rows, recognition.load("demo_gen/rec.jsonl"))
+rep = regress.run(regress.default_spec(), obs, genaudio.attempted(rows), None, "cand", "base")
+print(rep["sections"])        # {'integrity': 'PASS', 'preconditions': 'FAIL', 'generation': 'FAIL', 'content': 'UNSUPPORTED', ...}
+print(len(capabilities.select(kind="runner")), "runners")
+```
+
 ## What the Pocket TTS profile checks
 
 - **Trainer rules (FAIL when violated).** These were read in the upstream loader
@@ -206,7 +261,8 @@ The numbers match the source project's reference tools exactly on real manifests
 ## What stit does not do
 
 - It does not run your trainer's loader, a model or ASR. The optional runners in `examples/runners/` call
-  external evaluators (VERSA) in their own environment; they are research examples, not part of the package.
+  external evaluators (VERSA, a CTC phone recogniser, a hidden-state probe) in their own environment; they are
+  research examples, not part of the package.
 - It does not edit data: `eos-fix` writes a proposal; applying it is your decision, with your own tool.
 - Its silence and speech boundaries are energy estimates, not listening checks.
 - Dataset statistics do not predict which checkpoint fails, and neither does a teacher-forced EOS probe: gate on
@@ -242,6 +298,9 @@ The numbers match the source project's reference tools exactly on real manifests
   one checkpoint-level correction) and the accounting checks it produced.
 - [docs/inventory.md](docs/inventory.md): which source tools were extracted, adapted or left out.
 - [docs/validation.md](docs/validation.md): tests, parity checks and real-data runs.
+- [docs/regression.md](docs/regression.md), [docs/cases.md](docs/cases.md),
+  [docs/oss-components.md](docs/oss-components.md), [docs/consolidation.md](docs/consolidation.md): generated-audio
+  regression, permanent cases, the open-source component survey, how the development lines were consolidated.
 - [docs/research/](docs/research/): the experimental evaluation slice, the CTC tail verifier and the phonetic
   round-trip design, with their measurements and negative results.
 - [docs/PROVENANCE.md](docs/PROVENANCE.md), [NOTICE.md](NOTICE.md): licences and attribution.

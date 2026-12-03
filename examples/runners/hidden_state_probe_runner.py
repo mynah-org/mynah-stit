@@ -9,7 +9,7 @@ What it does per utterance (real speech for calibration, generated speech for sc
 2. a CTC Viterbi alignment (``stit.ctc_tail.viterbi_states``) of those tokens gives each phone its frames; the centre
    frame +- 1 (60 ms) of the hidden layer the probe was fitted on is averaged;
 3. the probe (``probe_<marked>_<plain>_L<layer>.npz`` with standardisation ``mu``, ``sd``, direction ``w`` and bias
-   ``b``, as written by the campaign's linear-discriminant calibration) gives a score; higher = the marked member.
+   ``b``, as written by a linear-discriminant calibration) gives a score; higher = the marked member.
 
 The alignment uses the EXPECTED phones, so a token's position comes from the labels: on generated speech that is the
 requested phone, on real speech the transcript's. The recogniser decides only timing here, never the class.

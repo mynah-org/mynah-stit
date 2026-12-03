@@ -22,7 +22,7 @@ system was told), `text`, `target_ipa` (the span whose realisation is checked, e
 
 | source | measures (boolean = the failure; numeric for reports) | evidence |
 |---|---|---|
-| `stit.acoustic` + `stit.genaudio` (numpy) | integrity (missing, unreadable, NaN / inf), `empty`, `near_silent`, `very_quiet`, `clipped`, `long_lead`, `long_trail`, `internal_pause`, `premature_end`, `overlong` (per requested phone), `cap_hit`; prompt: `prompt_missing`, `prompt_near_silent`, `prompt_level_out_of_range`, `prompt_snr_low`, `prompt_clipped`, `output_minus_prompt_db` | energy estimates (`_est`), thresholds from the campaign scripts they port; not calibrated harm thresholds |
+| `stit.acoustic` + `stit.genaudio` (numpy) | integrity (missing, unreadable, NaN / inf), `empty`, `near_silent`, `very_quiet`, `clipped`, `long_lead`, `long_trail`, `internal_pause`, `premature_end`, `overlong` (per requested phone), `cap_hit`; prompt: `prompt_missing`, `prompt_near_silent`, `prompt_level_out_of_range`, `prompt_snr_low`, `prompt_clipped`, `output_minus_prompt_db` | energy estimates (`_est`), thresholds from earlier project scripts; not calibrated harm thresholds |
 | `stit.recognition` over `stit.recognition/0` records | `content_dist` / `content_missing` (best-window match of the target), `first_phone_bad` (by `condition` = position), `extra_material`, `per` / `gross_content`, `prompt_leak` / `prompt_leak_flag`, and the chance-level controls `*@chance` | a recogniser's output: usable only with a validated calibration cell per language |
 | external runners (any) | e.g. `speaker_sim`, probe scores, VERSA metrics, as `stit.observation/0` | as calibrated by the registry |
 

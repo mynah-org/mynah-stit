@@ -25,8 +25,8 @@ Rules that keep the evidence honest:
 - A phone the recogniser's inventory cannot emit (clicks, ɬ for the espeak-vocabulary wav2vec2 model) can never be
   checked with it (``stit.phonetics.representable``).
 
-Content measures (evaluator ``phone_content`` v1, upstream = the recogniser identity), ported from the campaign's
-``onset.window``, ``short_diag.classify`` and ``leak.score``:
+Content measures (evaluator ``phone_content`` v1, upstream = the recogniser identity), ported from earlier project
+scripts:
 
     content_dist      best-window normalised edit distance of the target (``target_ipa`` or ``ipa``) inside the
                       transcript (numeric); content_missing = content_dist > 0.35
@@ -54,7 +54,7 @@ SCHEMA = "stit.recognition/0"
 NAME, VERSION = "phone_content", "1"
 CFG = {"missing_dist": 0.35, "extra_ratio": 1.6, "extra_max_phones": 12, "gross_per": 0.5, "leak_flag": 0.2,
        "chance": True}
-# the onset study's normalisation: marks and modifiers dropped, rhotics / open a / g unified
+# normalisation for window matching: marks and modifiers dropped, rhotics / open a / g unified
 WINDOW_MAP = str.maketrans({"ɾ": "r", "ɹ": "r", "ɑ": "a", "ä": "a", "ɡ": "g", "ʁ": "r"})
 DROP = set("ˈˌː͡ʼ’ʰʲʷ˥˦˧˨˩ⁿᵐᵑ.̃ ̩̯")
 
@@ -151,7 +151,7 @@ def compare(expected_ipa: str, record: dict, equiv: dict | None = None) -> dict:
 
 
 def norm_window(s) -> str:
-    """The onset study's normalisation of a phone string (pure)."""
+    """The window-matching normalisation of a phone string (pure)."""
     if isinstance(s, (list, tuple)):
         s = "".join(s)
     return "".join(c for c in unicodedata.normalize("NFD", s) if c not in DROP and not unicodedata.combining(c)
@@ -160,7 +160,7 @@ def norm_window(s) -> str:
 
 def window(hyp, target) -> tuple:
     """(normalised edit distance of the best-matching window of ``hyp`` for ``target``, the window starts with the
-    target's first symbol) (pure; ``onset.window``). (1.0, False) when either side is empty."""
+    target's first symbol) (pure). (1.0, False) when either side is empty."""
     h, t = norm_window(hyp), norm_window(target)
     n, m = len(h), len(t)
     if not m or not n:
@@ -189,7 +189,7 @@ def _grams(s: str, n: int = 3) -> set:
 
 def leak(hyp, ref_ipa: str, prompt_hyp) -> float:
     """Share of the transcript's phone 3-grams that occur in the prompt's transcript and not in the requested text
-    (pure; ``leak.score``)."""
+    (pure)."""
     h = _leak_norm("".join(hyp) if isinstance(hyp, (list, tuple)) else hyp)
     p = _leak_norm("".join(prompt_hyp) if isinstance(prompt_hyp, (list, tuple)) else prompt_hyp)
     gh = [h[i:i + 3] for i in range(len(h) - 2)]

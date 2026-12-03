@@ -120,7 +120,7 @@ def stream(manifest: str, rule=None, unique: bool = False):
 
 
 def compare(a: dict, b: dict) -> dict:
-    """Token-count agreement of two atlases' phone tables (``stit.atlas/0`` or the campaign's exposure JSON with a
+    """Token-count agreement of two atlases' phone tables (``stit.atlas/0`` or any exposure JSON with a
     ``phones`` {phone: {tokens, langs}} table) (pure)."""
     pa, pb = a["phones"], b["phones"]
     keys = sorted(set(pa) | set(pb))

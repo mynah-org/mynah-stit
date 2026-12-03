@@ -27,8 +27,8 @@ What this module measures (evaluator ``genaudio`` v1, over ``stit.acoustic`` v1 
                 prompt_snr_low (< 25 dB) / prompt_clipped, and output_minus_prompt_db (numeric)
     numeric     active_s_est, sec_per_phone, active_level_dbfs, snr_db_est, lead / trail / pause seconds
 
-Thresholds are those of the campaign scripts they port (``short_diag.classify``, ``vb_metrics.GATES``,
-``audio_audit.measure``) and are configurable (``CFG``); they were set on one project's short-utterance material and
+Thresholds are those of the earlier project scripts this module replaces and are configurable (``CFG``); they were
+set on one project's short-utterance material and
 are not calibrated harm thresholds. Every flag is a boolean observation (True = the failure the gate is about), so
 the suite engine (``stit.suite``) can count it over the attempted items with matched seeds. Recogniser-, speaker- and
 SSL-based measures are not computed here: they arrive as observations from external runners (``stit.recognition``
@@ -59,7 +59,7 @@ PROMPT_FLAGS = ("prompt_missing", "prompt_near_silent", "prompt_level_out_of_ran
 NUMERIC = ("active_s_est", "sec_per_phone", "active_level_dbfs", "snr_db_est", "lead_s_est", "trail_s_est",
            "max_internal_pause_s_est", "duration_s", "output_minus_prompt_db")
 INTEGRITY = ("audio_missing", "audio_unreadable", "audio_nonfinite")
-# characters that do not count as a phone (the campaign's short_diag.DROP): stress, length, tie bars, modifiers, tone
+# characters that do not count as a phone: stress, length, tie bars, modifiers, tone
 DROP = set("ˈˌː͡ʼ’ʰʲʷ˥˦˧˨˩ⁿᵐᵑ.̃ ̩̯")
 
 
@@ -177,7 +177,7 @@ def flags(m: dict | None, row: dict, prompt: dict | None, cfg: dict | None = Non
 
 
 def prompt_flags(p: dict | None, has_prompt: bool, cfg: dict | None = None) -> dict:
-    """Voice-prompt checks (vb_metrics gates): True = the prompt has the problem (pure)."""
+    """Voice-prompt checks: True = the prompt has the problem (pure)."""
     c = config(cfg)
     if not has_prompt:
         return {f: None for f in PROMPT_FLAGS}

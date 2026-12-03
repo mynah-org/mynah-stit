@@ -12,6 +12,13 @@ stit (Speech Training Integrity Toolkit) checks speech training data and trainin
 It does not train, run a model, run ASR or edit data. Model-based measurements (phone recognisers, speaker models,
 hidden-state probes, VERSA) run in external runners (`examples/runners/`) and reach stit as observations.
 
+## Repository, install and versioning
+
+- Canonical repository: https://github.com/mynah-org/mynah-stit (branch `main`). Not on PyPI.
+- Install: `pip install "git+https://github.com/mynah-org/mynah-stit@main"`; for development, a clone with
+  `pip install -e ".[dev]"`.
+- The package version changes only with a tagged release (CHANGELOG.md); unreleased work stays under `[Unreleased]`.
+
 ## Discover and reuse first (mandatory)
 
 Before writing any diagnostic, evaluator, data check or analysis script for speech data or generated audio:
@@ -23,7 +30,7 @@ Before writing any diagnostic, evaluator, data check or analysis script for spee
    existing rule file, a new observation measure, a new gate in a `stit.suite/0` spec) instead of writing a parallel
    script. New model-dependent measurements are external runners that write `stit.observation/0` or
    `stit.recognition/0`; the core stays numpy + soundfile + stdlib.
-3. Every newly found data defect, generation failure or evaluator weakness becomes a permanent case: a synthetic
+3. Every newly found data defect, generation failure or evaluator limitation becomes a permanent case: a synthetic
    regression test in `tests/`, a rule or fixture under `cases/`, a calibration cell (`stit.calibration/0`) with its
    tests, and an entry `case:<name>` in `src/stit/capabilities.py` (docs/cases.md lists them with the command that
    reproduces each on real data). A gate whose evaluator has no validated cell for the language / contrast reports

@@ -1,8 +1,8 @@
 """Audio-only acoustic quality measures of one clip (numpy only; EXPERIMENTAL, evaluator ``acoustic`` v1).
 
 One definition shared by the generated-audio regression (``stit.genaudio``) and the training-audio scan
-(``stit.scan``). It ports the campaign scripts that measured timing and level on generated speech and voice
-references (``short_diag.timing``, ``vb_metrics.measure``, ``audio_audit.measure``) into one tested function:
+(``stit.scan``). It replaces several earlier ad-hoc project scripts that measured timing and level on generated speech
+and voice references with one tested function:
 
 - 20 ms frames; a frame is ACTIVE when its RMS level is within ``rel_floor_db`` (35 dB) of the loudest frame AND
   above ``abs_floor_dbfs`` (-55 dBFS). The absolute floor is what separates a near-silent clip (nothing above
