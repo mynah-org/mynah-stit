@@ -411,3 +411,13 @@ def test_vad_segments_hysteresis_and_minimums():
     pr = [0.1] * 10 + [0.9] * 20 + [0.4] * 2 + [0.9] * 10 + [0.1] * 2 + [0.9] * 3 + [0.1] * 10
     segs = m.segments(pr)              # 0.4 stays speech (hysteresis); a 64 ms gap is filled, so one segment
     assert len(segs) == 1 and abs(segs[0][0] - 0.32) < 1e-9 and abs(segs[0][1] - 47 * 0.032) < 1e-9
+
+
+def test_speaker_similarity_pair_cell():
+    ev = {"name": "spk", "version": "1"}
+    same, diff = [0.8 + 0.001 * i for i in range(40)], [0.3 + 0.002 * i for i in range(40)]
+    c = calibration.pair_cell(ev, "speaker_sim", same, diff, lang="en")
+    assert c["status"] == "validated" and 0.3 < c["threshold"] <= 0.8
+    weak = calibration.pair_cell(ev, "speaker_sim", [0.5] * 40, [0.5] * 40, lang="en")
+    assert weak["status"] == "rejected"
+    assert calibration.pair_cell(ev, "speaker_sim", [0.9] * 5, [0.1] * 5)["status"] == "not_tested"

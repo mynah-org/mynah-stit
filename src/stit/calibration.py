@@ -177,3 +177,28 @@ def from_phonetics(cal: dict, evaluator: dict, source: str = "", date: str = "")
             c["reason"] = v["reason"]
         cells.append(c)
     return registry(cells)
+
+
+def pair_cell(evaluator: dict, measure: str, same: list, different: list, lang="*", min_auc: float = 0.9,
+              min_pairs: int = 30, source: str = "", date: str = "") -> dict:
+    """A cell for a similarity measure (e.g. speaker similarity) from REAL recording pairs (pure): ``same`` = scores of
+    pairs of one speaker, ``different`` = pairs of two speakers of the same language. Test ``real_speech``: AUC of
+    same over different >= ``min_auc``; the cell also records the equal-error threshold, the value a ``fail_if`` gate
+    should use. Fewer than ``min_pairs`` of either kind -> not_tested."""
+    tests, thr = {}, None
+    if len(same) >= min_pairs and len(different) >= min_pairs:
+        auc = sum((a > b) + 0.5 * (a == b) for a in same for b in different) / (len(same) * len(different))
+        best = None
+        for t in sorted(set(same) | set(different)):
+            frr = sum(a < t for a in same) / len(same)
+            far = sum(b >= t for b in different) / len(different)
+            if best is None or abs(frr - far) < best[0]:
+                best = (abs(frr - far), t, (frr + far) / 2)
+        thr = best[1]
+        tests["real_speech"] = {"same_pairs": len(same), "different_pairs": len(different), "auc": round(auc, 4),
+                                "eer": round(best[2], 4), "min_auc": min_auc, "pass": auc >= min_auc}
+    c = cell(evaluator, measure, tests, lang=lang, source=source, date=date)
+    c["threshold"] = thr
+    if not tests:
+        c["reason"] = f"{len(same)} same / {len(different)} different pairs (< {min_pairs})"
+    return c
