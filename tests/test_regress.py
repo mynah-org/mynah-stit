@@ -5,6 +5,7 @@ import os
 import re
 import subprocess
 import sys
+import unicodedata
 from pathlib import Path
 
 import numpy as np
@@ -606,3 +607,58 @@ def test_filter_at_scoring_time_and_declared_cross_backbone(tmp_path):
     rep = json.loads(_run_json(["regress", str(m), "--candidate-system", "cand", "--baseline-system", "base",
                                 "--cross-backbone"]))
     assert rep["comparison"]["type"] == "cross-backbone (declared)"
+
+
+# --------------------------------------------------------------------------------------------- segmentation contract
+MARKED = ["tʰ", "bʱ", "kʼ", "tʲ", "kʷ", "lˠ", "tˤ", "ã", "n̩", "r̝", "r̝̊", "t̪", "ç", "ä", "ǃʰ", "ǃʱ", "ᵑǃ", "ᶢǃ", "tː",
+          "aˑ", "t͡ʃ", "k͡p", "ⁿd", "ɫ", "ɲ̊", "ə̃", "e̞", "ɛ̰", "ɔ̤", "dˤː", "ŋ̩", "t͡sʼ", "ᵑǃʰ"]
+
+
+def test_contract_keeps_every_mark_and_round_trips():
+    from stit import segmentation as SEG
+    for m in MARKED:
+        segs = SEG.segment_word(f"a{m}a")
+        assert segs == ["a", unicodedata.normalize("NFC", m), "a"], (m, segs)
+        assert "".join(segs) == unicodedata.normalize("NFC", f"a{m}a")
+    assert SEG.segment_word("ˈa˥tʰa˩") == ["ˈ", "a", "˥", "tʰ", "a", "˩"]        # stress and tone: own items
+    assert SEG.segment_word(unicodedata.normalize("NFD", "ça")) == ["ç", "a"]    # NFD input, NFC segments
+    assert SEG.segments("aⁿda ᵑǃa") == ["a", "ⁿd", "a", "ᵑǃ", "a"]
+
+
+def test_contract_equivalences_are_explicit_and_recorded():
+    from stit import segmentation as SEG
+    assert SEG.segments("ˈɡaːt͡ʃ˥") == ["ˈ", "ɡ", "aː", "t͡ʃ", "˥"]
+    assert SEG.segments("ˈgaːt͡ʃ˥", ["ascii_g", "ignore_length", "untie", "ignore_tone", "ignore_stress"]) == \
+        ["ɡ", "a", "tʃ"]
+    assert SEG.segments("bʱa", ["strip_marks:ʱ"]) == ["b", "a"]
+    assert SEG.contract_header(["untie"]) == {"segmentation": "stit.ipa-seg/1", "equivalences": ["untie"]}
+    with pytest.raises(ValueError):
+        SEG.segments("a", ["forgive_everything"])
+    assert SEG.recogniser_blind_marks(["kʰ", "a", "tʲ"], ["kʰ", "bʱ", "tʲ", "kʼ"]) == "ʱʼ"
+
+
+def test_contract_keeps_the_collapsed_real_inventories_distinct():
+    """The groups a base-letter scorer merged in real label inventories stay distinct; deleted symbols stay present."""
+    from stit import segcheck
+    from stit import segmentation as SEG
+    d = json.loads((ROOT / "tests" / "data" / "collapsed_inventory.json").read_text(encoding="utf-8"))
+    for group in d["collapsed_groups"]:
+        nfc = {unicodedata.normalize("NFC", p) for p in group}
+        assert len({tuple(SEG.segment_word(f"a{p}a")) for p in nfc}) == len(nfc), group
+    for p in d["deleted"]:
+        assert unicodedata.normalize("NFC", p) in "".join(SEG.segment_word(f"a{p}a"))
+    inv = {unicodedata.normalize("NFC", p): 1 for g in d["collapsed_groups"] for p in g}
+    rep = segcheck.check(lambda s: SEG.segment_word(s), inv, "contract")
+    assert rep["verdict"] == "PASS"
+    diff = segcheck.contract_diff(_base_only, sorted(inv))
+    assert diff["by_kind"].get("drops") and diff["agree"] < len(inv)
+    assert segcheck.contract_diff(SEG.segment_word, sorted(inv))["disagreements"] == []
+
+
+def test_recognition_comparison_uses_the_contract():
+    rec = recognition.make("x", "s", REC, ["a", "tʃ", "a", "kʰ"])
+    c = recognition.compare("at͡ʃakʰ", rec)
+    assert c["counts"]["per"] == 0.0 and c["segmentation"] == "stit.ipa-seg/1" and "untie" in c["equivalences"]
+    c2 = recognition.compare("at͡ʃak", rec)                         # aspiration is no longer forgiven
+    assert c2["counts"]["sub"] == 1
+    assert recognition.window(["k", "a"], "kʰa")[0] > 0                   # nor in the window match

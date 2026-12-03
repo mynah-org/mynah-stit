@@ -43,20 +43,17 @@ from __future__ import annotations
 
 import hashlib
 import json
-import re
 import unicodedata
 from pathlib import Path
 
 from . import observation as obs
 from . import phonetics as P
+from . import segmentation as SEG
 
 SCHEMA = "stit.recognition/0"
-NAME, VERSION = "phone_content", "1"
+NAME, VERSION = "phone_content", "2"
 CFG = {"missing_dist": 0.35, "extra_ratio": 1.6, "extra_max_phones": 12, "gross_per": 0.5, "leak_flag": 0.2,
        "chance": True}
-# normalisation for window matching: marks and modifiers dropped, rhotics / open a / g unified
-WINDOW_MAP = str.maketrans({"ɾ": "r", "ɹ": "r", "ɑ": "a", "ä": "a", "ɡ": "g", "ʁ": "r"})
-DROP = set("ˈˌː͡ʼ’ʰʲʷ˥˦˧˨˩ⁿᵐᵑ.̃ ̩̯")
 
 
 def validate(r: dict) -> list:
@@ -119,49 +116,64 @@ def recogniser_id(rec: dict) -> dict:
 
 
 # --------------------------------------------------------------------------------------------- comparison (pure)
-def compare(expected_ipa: str, record: dict, equiv: dict | None = None) -> dict:
-    """Expected (G2P) phones vs observed (recognised) phones of one file: the alignment as operations with positions,
-    times and confidences where the recogniser gave them, and the error counts. The two sides stay separate fields."""
-    exp = P.segment(expected_ipa or "", equiv=equiv)
-    phones = record.get("phones") or []
-    seen = P.segment(list(phones), equiv=equiv) if phones else []
-    # segment() may merge identical neighbours into a long phone; times / confidences then follow the first one
+# The single segmentation contract (stit.segmentation, stit.ipa-seg/1) with the equivalences a phone recogniser
+# comparison declares by default: the recogniser writes affricates without tie bars, never stress or tone letters,
+# and ASCII g. Marks the recogniser cannot emit are declared on top (``strip_marks:...``) by the caller.
+RECOGNISER_EQ = ("ascii_g", "untie", "ignore_stress", "ignore_tone")
+
+
+def ref_segments(ipa: str, equivalences=RECOGNISER_EQ) -> list:
+    return SEG.segments(ipa or "", equivalences)
+
+
+def hyp_segments(hyp, equivalences=RECOGNISER_EQ) -> tuple:
+    """(segments, index of the recogniser token each came from) (pure). A token list keeps one segment per token (the
+    recogniser's own unit); a string is segmented by the contract."""
+    if isinstance(hyp, (list, tuple)):
+        out, src = [], []
+        for k, t in enumerate(hyp):
+            a = SEG.apply([unicodedata.normalize("NFC", t)], equivalences)
+            if a:
+                out.append(a[0])
+                src.append(k)
+        return out, src
+    segs = SEG.segments(hyp or "", equivalences)
+    return segs, list(range(len(segs)))
+
+
+def compare(expected_ipa: str, record: dict, equivalences=RECOGNISER_EQ) -> dict:
+    """Expected (G2P) phones vs observed (recognised) phones of one file under the segmentation contract: the
+    alignment as operations with positions, times and confidences where the recogniser gave them, and the error
+    counts. The two sides stay separate fields; the declared equivalences are recorded."""
+    exp = ref_segments(expected_ipa, equivalences)
+    seen, src = hyp_segments(record.get("phones") or [], equivalences)
     times, conf = record.get("times"), record.get("confidence")
-    idx_map, j = [], 0
-    for p in seen:
-        idx_map.append(j)
-        j += 2 if p.endswith("ː") and j + 1 < len(phones) and P.canon(phones[j]) == p[:-1] else 1
     ops, i, j = [], 0, 0
-    for e, o in P.align(exp, seen):
+    pairs = P.align(exp, seen)
+    for e, o in pairs:
         op = {"op": "equal" if e == o else "sub" if e is not None and o is not None else "del" if o is None
               else "ins", "expected_g2p": e, "observed_recognition": o,
               "expected_index": i if e is not None else None, "observed_index": j if o is not None else None}
         if o is not None:
-            src = idx_map[j] if j < len(idx_map) else None
-            if times is not None and src is not None:
-                op["time"] = times[src]
-            if conf is not None and src is not None:
-                op["confidence"] = conf[src]
+            k = src[j]
+            if times is not None:
+                op["time"] = times[k]
+            if conf is not None:
+                op["confidence"] = conf[k]
         ops.append(op)
         i += e is not None
         j += o is not None
-    return {"expected_g2p": exp, "observed_recognition": seen, "ops": ops,
-            "counts": P.error_rates(P.align(exp, seen)), "recogniser": recogniser_id(record.get("recogniser") or {}),
+    return {"expected_g2p": exp, "observed_recognition": seen, "ops": ops, "counts": P.error_rates(pairs),
+            "recogniser": recogniser_id(record.get("recogniser") or {}), **SEG.contract_header(equivalences),
             "note": "expected_g2p is what the system was told (a frontend output), not ground truth"}
 
 
-def norm_window(s) -> str:
-    """The window-matching normalisation of a phone string (pure)."""
-    if isinstance(s, (list, tuple)):
-        s = "".join(s)
-    return "".join(c for c in unicodedata.normalize("NFD", s) if c not in DROP and not unicodedata.combining(c)
-                   and not c.isspace()).translate(WINDOW_MAP)
-
-
-def window(hyp, target) -> tuple:
-    """(normalised edit distance of the best-matching window of ``hyp`` for ``target``, the window starts with the
-    target's first symbol) (pure). (1.0, False) when either side is empty."""
-    h, t = norm_window(hyp), norm_window(target)
+def window(hyp, target, equivalences=RECOGNISER_EQ) -> tuple:
+    """(edit distance of the best-matching window of ``hyp`` for ``target`` over contract segments, divided by the
+    target's length; the window starts with the target's first segment) (pure). (1.0, False) when either is empty."""
+    h = hyp_segments(hyp, equivalences)[0] if isinstance(hyp, (list, tuple)) else SEG.segments(hyp or "",
+                                                                                                equivalences)
+    t = SEG.segments(target or "", equivalences)
     n, m = len(h), len(t)
     if not m or not n:
         return 1.0, False
@@ -178,22 +190,19 @@ def window(hyp, target) -> tuple:
     return round(prev[j] / m, 3), bool(s0 < n and h[s0] == t[0])
 
 
-def _leak_norm(s: str) -> str:
-    return re.sub(r"[ˈˌː͡\s̃]", "", unicodedata.normalize("NFC", s)).replace("ɡ", "g").replace("ɾ", "r") \
-        .replace("ɹ", "r")
+def _grams(seq: list, n: int = 3) -> set:
+    return {tuple(seq[i:i + n]) for i in range(len(seq) - n + 1)}
 
 
-def _grams(s: str, n: int = 3) -> set:
-    return {s[i:i + n] for i in range(len(s) - n + 1)}
-
-
-def leak(hyp, ref_ipa: str, prompt_hyp) -> float:
-    """Share of the transcript's phone 3-grams that occur in the prompt's transcript and not in the requested text
-    (pure)."""
-    h = _leak_norm("".join(hyp) if isinstance(hyp, (list, tuple)) else hyp)
-    p = _leak_norm("".join(prompt_hyp) if isinstance(prompt_hyp, (list, tuple)) else prompt_hyp)
-    gh = [h[i:i + 3] for i in range(len(h) - 2)]
-    gp, gr = _grams(p), _grams(_leak_norm(ref_ipa))
+def leak(hyp, ref_ipa: str, prompt_hyp, equivalences=RECOGNISER_EQ) -> float:
+    """Share of the transcript's segment 3-grams that occur in the prompt's transcript and not in the requested text
+    (pure; contract segments)."""
+    def seg(x):
+        return hyp_segments(x, equivalences)[0] if isinstance(x, (list, tuple)) else SEG.segments(x or "",
+                                                                                                    equivalences)
+    h, p, r = seg(hyp), seg(prompt_hyp), SEG.segments(ref_ipa or "", equivalences)
+    gh = [tuple(h[i:i + 3]) for i in range(len(h) - 2)]
+    gp, gr = _grams(p), _grams(r)
     return round(sum(1 for g in gh if g in gp and g not in gr) / max(1, len(gh)), 3)
 
 
@@ -242,9 +251,9 @@ def observe(rows: list, records: list, cfg: dict | None = None, equiv: dict | No
             continue
         hyp = x.get("phones") or []
         d, first = window(hyp, target)
-        n_req = len(norm_window(ipa or target))
-        n_hyp = len(norm_window(hyp))
-        cmp_ = compare(ipa or target, x, equiv)
+        n_req = len(SEG.segments(ipa or target, RECOGNISER_EQ))
+        n_hyp = len(hyp_segments(hyp)[0])
+        cmp_ = compare(ipa or target, x)
         per = cmp_["counts"]["per"]
         vals = {"content_dist": d, "content_missing": d > c["missing_dist"], "first_phone_bad": not first,
                 "extra_material": bool(n_hyp and n_hyp >= c["extra_ratio"] * n_req and n_req <= c["extra_max_phones"]),
@@ -319,8 +328,8 @@ def emission_cells(evaluator: dict, lang: str, rows: list, phones, min_tokens: i
     cnt = {p: [0, 0] for p in want}
     emitted_anywhere = {p: 0 for p in want}
     for r in rows:
-        ref = P.segment(r["ref"])
-        hyp = P.segment(list(r["hyp"]) if isinstance(r["hyp"], (list, tuple)) else r["hyp"])
+        ref = SEG.segments(r["ref"], RECOGNISER_EQ)
+        hyp = hyp_segments(list(r["hyp"]) if isinstance(r["hyp"], (list, tuple)) else r["hyp"])[0]
         for h in hyp:
             for p in want:
                 if p in h:

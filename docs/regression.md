@@ -156,3 +156,20 @@ spikes: they are not exposed as an alignment measure until a timing calibration 
 Cascade: the small model screens everything; an item is uncertain when its mean CTC confidence is under 0.85, its
 transcript has fewer than 5 characters, or its CER is within 0.1 of the gross threshold. `asr-cascade --second`
 reports, separately for uncertain and certain items, how often the large model changes a flag.
+
+## 11. The IPA segmentation contract (`stit.ipa-seg/1`)
+
+Every STIT path that compares phones (recogniser alignment and content measures, the window match, prompt leak,
+probe token location, the atlas) segments IPA through `stit.segmentation`, which is `stit.phonemes.phones` with its
+contract options on NFC text. A segment keeps every modifier and diacritic with its base: aspiration, breathy voice,
+ejective, palatalisation, labialisation, velarisation, pharyngealisation, nasalisation, length (kept; dropping it is
+the declared equivalence `ignore_length`), syllabicity, voicelessness, dental / raised / lowered marks, creaky voice;
+a tie bar joins affricates and double articulations; prenasalisation and click accompaniments written before the base
+(ⁿd, ᵑǃ, ᶢǃ) belong to it; ç stays the palatal fricative; stress and tone letters are their own items. Joining the
+segments of a word reproduces its NFC form.
+
+Equivalences are a separate layer, applied only when named, and recorded with the contract id in every report:
+`ascii_g`, `ignore_length`, `ignore_tone`, `ignore_stress`, `untie`, `strip_marks:<chars>`. A phone recogniser
+comparison declares `ascii_g`, `untie`, `ignore_stress`, `ignore_tone` by default; the marks a recogniser cannot emit
+(`segmentation.recogniser_blind_marks`) are declared with `strip_marks:` and their cells are UNSUPPORTED, never
+"recovered". `stit segmenter-check --vs-contract` reports where another segmenter disagrees with the contract.

@@ -80,7 +80,8 @@ CAPABILITIES = [
        module="stit.preflight", docs="docs/regression.md"),
     _c("segmenter-check", "command", EXPERIMENTAL, "whether a phone segmenter (any callable or command) keeps apart "
        "the phones the labels distinguish: FAIL on collapsed contrasts (with lost marks and token counts) and on "
-       "phones it deletes", "segmenter + atlas / manifests", "report JSON", module="stit.segcheck",
+       "phones it deletes; --vs-contract lists where it disagrees with stit.ipa-seg/1", "segmenter + atlas / "
+       "manifests", "report JSON", module="stit.segcheck",
        invoke="stit segmenter-check --segmenter pkg.mod:fn --atlas atlas.json", docs="docs/cases.md"),
     _c("capabilities", "command", EXPERIMENTAL, "this list: every capability with status, inputs, outputs, "
        "dependencies and calibration", "-", "report JSON", invoke="stit capabilities --format json",
@@ -187,6 +188,12 @@ CAPABILITIES = [
        "energy estimates, NOT VERIFIED against a VAD or listening"),
     _c("stit.genaudio", "module", EXPERIMENTAL, "generation manifest loading, matched keys, audio flags",
        "stit.generation/0", "observations"),
+    _c("stit.segmentation", "module", EXPERIMENTAL, "the IPA segmentation contract stit.ipa-seg/1: every modifier "
+       "and diacritic stays with its base (prefix accompaniments too), tie bars join, ç stays ç, stress and tone are "
+       "own items, NFC in and out; equivalences (ascii_g, ignore_length, ignore_tone, ignore_stress, untie, "
+       "strip_marks:...) only when named and recorded", "IPA text", "segments + contract header"),
+    _c("stit.ipa-seg/1", "schema", EXPERIMENTAL, "segmentation contract id recorded in every phone-comparing report",
+       "-", "-", module="stit.segmentation"),
     _c("stit.segcheck", "module", EXPERIMENTAL, "segmenter contract check; refuses calibrating a contrast the "
        "segmenter cannot see (contrast-validate --segmenter --pair)", "segmenter + inventory", "report"),
     _c("stit.asrtext", "module", EXPERIMENTAL, "orthographic ASR records, text measures, calibration and "

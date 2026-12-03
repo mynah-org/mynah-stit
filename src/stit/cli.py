@@ -510,6 +510,8 @@ def build_parser() -> argparse.ArgumentParser:
     sg.add_argument("--segmenter-cmd", help="a command: phones on stdin, space-separated segments on stdout")
     sg.add_argument("--atlas", action="append", help="an atlas / exposure JSON with a phones table (repeatable)")
     sg.add_argument("--manifest", action="append", help="an IPA manifest (repeatable; use --field-map)")
+    sg.add_argument("--vs-contract", action="store_true", help="also report where the segmenter disagrees with the "
+                    "STIT segmentation contract (stit.ipa-seg/1) on every labelled phone")
     _output(sg)
     _grouping(sg)
 
@@ -876,6 +878,9 @@ def _run(a) -> int:
             raise ValueError("segmenter-check needs --atlas or --manifest")
         seg = SG.command_segmenter(shlex.split(a.segmenter_cmd)) if a.segmenter_cmd else _segmenter(a)
         rep = SG.check(seg, dict(inv), a.segmenter or a.segmenter_cmd)
+        if a.vs_contract:
+            from .segmentation import CONTRACT
+            rep["vs_contract"] = {"contract": CONTRACT, **SG.contract_diff(seg, sorted(inv))}
         KIND_TEXT.setdefault("segmenter_check", SG.text_lines)
         return _emit(rep, a)
     if a.cmd == "capabilities":

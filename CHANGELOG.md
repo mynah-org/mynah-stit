@@ -27,6 +27,11 @@ All notable changes to this project are documented here. The format follows
   a planted echo (`calibrate-recognition --leak-positive`, `stit.faults.prepend_echo`), similarity cells from real
   pairs (`calibration.pair_cell`).
 - `regress`: effect gates (`expect: improvement`) refuse a "no effect" conclusion without a usable cell.
+- The IPA segmentation contract `stit.ipa-seg/1` (`stit.segmentation`) with a named equivalence layer; recognition,
+  window match, prompt leak, the atlas and the probe runner use it (`phone_content` evaluator v2).
+- `segmenter-check` (and `--vs-contract`): collapsed contrasts, deleted phones, disagreements with the contract.
+- Atlas: three coverage levels (label / acoustic / generative) and `label_value_suspect`.
+- `--filter` at scoring time; `regress --cross-backbone`.
 - Optional orthographic ASR backend: `stit.asr/0`, `stit.asrtext`, `observe-asr`, `calibrate-asr`, `asr-cascade`,
   `asr-consistency`, `regress --asr` (section `content_asr`), runner `examples/runners/omni_asr_runner.py`.
 - Runner: `examples/runners/vad_runner.py` (Silero VAD, ONNX); demo `examples/make_generated.py`.

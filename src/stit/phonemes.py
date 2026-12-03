@@ -22,8 +22,19 @@ IPA_GREEK = set("βθχ")
 FOREIGN_HOLD_SHARE = 0.01
 
 
-def phones(ipa: str) -> list:
-    """IPA word -> phones and suprasegmentals (pure)."""
+PREFIX = set("ᵑᶢⁿᵐ")     # modifiers written BEFORE their base (prenasalisation, click accompaniments)
+
+
+def _is_base(c: str) -> bool:
+    return not (c in MODS or c in SUPRA or c in PREFIX or c.isspace() or c == "͡"
+                or unicodedata.category(c) in ("Mn", "Lm", "Sk"))
+
+
+def phones(ipa: str, prefix: bool = False, all_modifiers: bool = False) -> list:
+    """IPA word -> phones and suprasegmentals (pure). Defaults keep the original behaviour (frozen evaluators depend
+    on it). ``prefix``: a prenasal / click-accompaniment letter written before its base (ᵑǃ, ⁿd) belongs to that base.
+    ``all_modifiers``: every modifier letter (Unicode Lm, e.g. ˀ, ˞) attaches like the listed ones. Both are on in
+    the segmentation contract (``stit.segmentation``)."""
     out, i = [], 0
     while i < len(ipa):
         c = ipa[i]
@@ -33,7 +44,17 @@ def phones(ipa: str) -> list:
             continue
         cur = c
         i += 1
-        while i < len(ipa) and (ipa[i] in MODS or unicodedata.category(ipa[i]) == "Mn" or ipa[i] == "͡"):
+        while prefix and c in PREFIX and i < len(ipa) and ipa[i] in PREFIX:
+            cur += ipa[i]
+            i += 1
+        if prefix and c in PREFIX and i < len(ipa) and ipa[i] not in SUPRA and not ipa[i].isspace():
+            cur += ipa[i]
+            i += 1
+        while i < len(ipa) and (ipa[i] in MODS or unicodedata.category(ipa[i]) == "Mn" or ipa[i] == "͡"
+                                or (all_modifiers and unicodedata.category(ipa[i]) == "Lm"
+                                    and ipa[i] not in SUPRA and ipa[i] not in PREFIX)):
+            if prefix and ipa[i] in PREFIX and i + 1 < len(ipa) and _is_base(ipa[i + 1]):
+                break                       # a prefix letter before a base belongs to that base (aⁿda: a | ⁿd | a)
             if ipa[i] == "͡" and i + 1 < len(ipa):
                 cur += ipa[i:i + 2]
                 i += 2

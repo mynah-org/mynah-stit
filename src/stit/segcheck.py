@@ -145,3 +145,27 @@ def text_lines(rep: dict, T) -> list:
     if not rep["collapses"]:
         out.append(f"{INFO}: no collapse")
     return out
+
+
+def contract_diff(segment, phones: list, carrier: str = "a{}a") -> dict:
+    """Where a segmenter disagrees with the STIT contract (``stit.ipa-seg/1``) (pure apart from calling it): every
+    phone is segmented inside ``carrier`` by both. Kinds: ``drops`` (characters missing from the joined output),
+    ``splits`` (the phone becomes several segments where the contract has one), ``moves`` (a mark attaches to another
+    segment), ``rewrites`` (same boundaries, other characters, e.g. a decomposed or canonicalised letter)."""
+    from .segmentation import segment_word
+    strings = [carrier.format(p) for p in phones]
+    got = _segment_all(segment, strings)
+    out = {"agree": 0, "disagreements": []}
+    for p, w in zip(phones, strings):
+        a = [unicodedata.normalize("NFC", x) for x in got[w]]
+        c = segment_word(w)
+        if a == c:
+            out["agree"] += 1
+            continue
+        ja, jc = unicodedata.normalize("NFD", "".join(a)), unicodedata.normalize("NFD", "".join(c))
+        kind = "drops" if sorted(ja) != sorted(jc) else "splits" if len(a) > len(c) else \
+            "moves" if len(a) == len(c) and a != c and [len(x) for x in a] != [len(x) for x in c] else \
+            "rewrites" if len(a) == len(c) else "merges"
+        out["disagreements"].append({"phone": p, "kind": kind, "segmenter": a, "contract": c})
+    out["by_kind"] = dict(collections.Counter(d["kind"] for d in out["disagreements"]))
+    return out

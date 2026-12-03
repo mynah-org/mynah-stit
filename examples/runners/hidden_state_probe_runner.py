@@ -66,7 +66,8 @@ def main() -> int:
     from scipy.signal import resample_poly
     from transformers import Wav2Vec2FeatureExtractor, Wav2Vec2ForCTC
 
-    from stit.ctc_tail import expected_phones, map_phones, viterbi_states
+    from stit import segmentation as SEG
+    from stit.ctc_tail import map_phones, viterbi_states
     torch.set_grad_enabled(False)
     torch.set_num_threads(a.threads)
     cal = json.loads((a.probe_dir / "calibration.json").read_text(encoding="utf-8"))
@@ -111,7 +112,7 @@ def main() -> int:
             words = r[a.ipa_field].split()
             phones, wmap = [], []
             for wi, w in enumerate(words):
-                ph = expected_phones(w)
+                ph = SEG.segments(w, ["ascii_g", "untie", "ignore_stress", "ignore_tone"])   # stit.ipa-seg/1
                 phones += ph
                 wmap += [(wi, k, len(ph)) for k in range(len(ph))]
             if not any(p.replace("ː", "") in sym for p in phones):

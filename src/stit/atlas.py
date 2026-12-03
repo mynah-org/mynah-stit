@@ -1,7 +1,7 @@
 """Phonetic exposure atlas of an IPA training manifest (``stit.atlas/0``; stdlib only; EXPERIMENTAL).
 
-The cross-language layer over the label segmentation of ``stit.inventory`` (``label_phones``: ``stit.phonemes``
-segmentation, suprasegmentals apart). For every phone: tokens, utterances, word-initial share, tokens per language,
+The cross-language layer over the label segmentation contract (``stit.segmentation``, ``stit.ipa-seg/1``;
+suprasegmentals apart). For every phone: tokens, utterances, word-initial share, tokens per language,
 languages with at least ``lang_min`` tokens, optional exposure weight (e.g. expected supervised draws per row); for
 every phonetic class (manner and the contrast features of ``stit.phonetics.FEATURES``): the same. Derived lists:
 
@@ -38,8 +38,9 @@ import unicodedata
 from pathlib import Path
 
 from . import __version__
-from .inventory import label_phones
+from .phonemes import SUPRA
 from .phonetics import FEATURES, canon
+from .segmentation import segment_word
 from .verdict import INFO
 
 SCHEMA = "stit.atlas/0"
@@ -127,7 +128,7 @@ def build(rows, weights: dict | None = None, lang_min: int = 100, thin: int = 20
         L[lg]["seconds"] += float(r.get("seconds") or 0.0)
         here = set()
         for word in (r.get("ipa") or "").split():
-            seg, _ = label_phones(word)
+            seg = [x for x in segment_word(word) if x not in SUPRA]      # the segmentation contract
             for k, p in enumerate(seg):
                 d = P[p]
                 d["tokens"] += 1
@@ -180,7 +181,8 @@ def build(rows, weights: dict | None = None, lang_min: int = 100, thin: int = 20
     single = sorted(p for p, v in phones.items() if v["top_share"] >= single_share)
     thin_ = sorted(p for p, v in phones.items() if v["tokens"] < thin or v["n_langs_min"] < 2)
     return {"tool": "stit", "version": __version__, "schema": SCHEMA, "kind": "atlas",
-            "params": {"lang_min": lang_min, "thin": thin, "single_share": single_share, "weighted": bool(weights)},
+            "params": {"lang_min": lang_min, "thin": thin, "single_share": single_share, "weighted": bool(weights),
+                       "segmentation": "stit.ipa-seg/1"},
             "languages": {k: {**v, "hours": round(v["seconds"] / 3600, 2)} for k, v in sorted(L.items())},
             "phones": phones, "classes": cls, "single_language": single, "thin_support": thin_,
             "absent_classes": sorted(set(expect_classes or ()) - set(cls)),
