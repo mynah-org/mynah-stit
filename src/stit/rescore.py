@@ -64,8 +64,12 @@ def rescore(results: dict, per: dict | None, records: list, vocab: list, referen
         if len(full) == len(ref):
             for (e, o), f in zip([x for x in P.align(ref, hyp) if x[0] is not None], full):
                 if SEG.marks(f) - {"ː", "ˑ"}:
-                    marked[(key_group[1], f)]["n"] += 1
-                    marked[(key_group[1], f)]["exact"] += int(o == e)
+                    k = (key_group[0], key_group[1], f)
+                    marked[k]["n"] += 1
+                    if SEG.marks(f) & set(blind) or f[:1] in blind_bases:
+                        marked[k]["unsupported"] += 1
+                    else:
+                        marked[k]["exact"] += int(o == e)
         return g
     for x in results.get("records", []):
         k = f"{x['condition']}|{x['filename']}|{x['seed']}"
@@ -104,8 +108,9 @@ def rescore(results: dict, per: dict | None, records: list, vocab: list, referen
                 diffs.append({"condition": r["condition"], "versus": ref_c, "language": r["language"],
                               "diff_old": round(r["per_old"] - b["per_old"], 4),
                               "diff_new": round(r["per_new"] - b["per_new"], 4)})
-    mk = [{"language": lg, "phone": ph, "n": c["n"], "exact_rate": round(c["exact"] / c["n"], 3)}
-          for (lg, ph), c in sorted(marked.items(), key=lambda kv: (kv[0][0], -kv[1]["n"])) if c["n"]]
+    mk = [{"condition": cond, "language": lg, "phone": ph, "n": c["n"],
+           "exact_rate": "UNSUPPORTED" if c["unsupported"] else round(c["exact"] / c["n"], 3)}
+          for (cond, lg, ph), c in sorted(marked.items(), key=lambda kv: (kv[0][1], kv[0][0], -kv[1]["n"])) if c["n"]]
     return {"tool": "stit", "version": __version__, "kind": "rescore", **SEG.contract_header(eq),
             "recogniser_blind_marks": blind, "recogniser_blind_bases": blind_bases, "rows": rows,
             "differences": diffs, "marked_phones": mk,

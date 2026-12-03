@@ -29,9 +29,10 @@ from __future__ import annotations
 
 import unicodedata
 
-from .phonemes import SUPRA, phones
+from .phonemes import PREFIX, SUPRA, phones
 
 CONTRACT = "stit.ipa-seg/1"
+PREFIX_MARKS = PREFIX          # letters written before their base (prenasalisation, click accompaniments)
 TONES = set("˥˦˧˨˩ꜜꜛ")
 STRESS = set("ˈˌ")
 BASIC = ("ascii_g", "ignore_length", "ignore_tone", "ignore_stress", "untie")
