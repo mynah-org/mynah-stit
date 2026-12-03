@@ -298,7 +298,7 @@ def test_capabilities_cover_every_command_schema_and_runner():
 
 
 def test_runner_scripts_have_help():
-    for p in ("phone_recognizer_runner.py", "hidden_state_probe_runner.py", "vad_runner.py"):
+    for p in ("phone_recognizer_runner.py", "hidden_state_probe_runner.py", "vad_runner.py", "omni_asr_runner.py"):
         r = subprocess.run([sys.executable, str(ROOT / "examples" / "runners" / p), "--help"], capture_output=True,
                            text=True, env={**os.environ, "PYTHONPATH": str(ROOT / "src")})
         assert r.returncode == 0 and "usage" in r.stdout
@@ -421,3 +421,100 @@ def test_speaker_similarity_pair_cell():
     weak = calibration.pair_cell(ev, "speaker_sim", [0.5] * 40, [0.5] * 40, lang="en")
     assert weak["status"] == "rejected"
     assert calibration.pair_cell(ev, "speaker_sim", [0.9] * 5, [0.1] * 5)["status"] == "not_tested"
+
+
+# --------------------------------------------------------------------------------------------- orthographic ASR
+ASR = {"name": "test-ctc-asr", "version": "1", "weights_sha256": "1" * 64}
+SENT = ["the cat sat on the warm mat today", "a small boat crossed the quiet river", "we planted three tall trees",
+        "she wrote a long letter home", "the train left before noon again", "children played near the old well"]
+
+
+def _asr_set(n=12):
+    from stit import asrtext
+    rows, recs = [], []
+    for i in range(n):
+        ref, other = SENT[i % len(SENT)], SENT[(i + 1) % len(SENT)]
+        w = ref.split()
+        hyps = {"real": ref, "cut_tail": " ".join(w[: int(len(w) * 0.6)]),
+                "repeat_tail": ref + " " + " ".join(w[-3:]), "prepend_echo": " ".join(other.split()[:4]) + " " + ref}
+        for system, hyp in hyps.items():
+            row = {"item": f"s{i}", "key": f"s{i}", "system": system, "lang": "en", "text": ref,
+                   "prompt_text": other, "kind": "sentence"}
+            if system != "real":
+                row["fault"] = system
+            rows.append(row)
+            recs.append({"schema": asrtext.SCHEMA, "item": f"s{i}", "system": system, "asr": ASR,
+                         "status": "MEASURED", "reason": "", "text": hyp.upper() + ".", "words": None})
+    return rows, recs
+
+
+def test_asr_text_measures_and_family_separation():
+    from stit import asrtext
+    assert asrtext.wer_cer("The cat sat.", "the cat sat") == (0.0, 0.0)
+    assert asrtext.wer_cer("the cat sat", "the cat")[0] == round(1 / 3, 4)
+    assert asrtext.extra_head("the cat sat on the mat", "hello there friend the cat sat on the mat")[2] is True
+    assert asrtext.extra_head("the cat sat on the mat", "the cat sat on the mat")[2] is False
+    assert asrtext.prompt_leak("good morning to you the cat sat", "the cat sat", "good morning to you all") > 0.4
+    bad = {"schema": asrtext.SCHEMA, "item": "x", "system": "s", "asr": ASR, "status": "MEASURED", "text": "a",
+           "phones": ["a"]}
+    assert any("never phones" in p for p in asrtext.validate(bad))          # ASR text is never a phone observation
+    rows, recs = _asr_set()
+    o = asrtext.observe(rows, recs)
+    names = {x["measure"] for x in o}
+    assert {"asr_wer", "asr_cer", "asr_extra_head", "asr_prompt_leak_flag", "tail_missing", "tail_repeat"} <= names
+    assert not names & {"content_missing", "first_phone_bad", "per"}       # no phone-family measure from text
+    up = {x["evaluator"]["name"]: x["evaluator"]["upstream"][0]["name"] for x in o}
+    assert up == {"asr_text": "test-ctc-asr", "text_content": "test-ctc-asr"}
+
+
+def test_asr_calibration_with_planted_faults_and_gates():
+    from stit import asrtext
+    rows, recs = _asr_set()
+    reg = asrtext.calibrate([r for r in rows if "fault" not in r], [r for r in rows if "fault" in r], recs)
+    st = {c["measure"]: c for c in reg["cells"]}
+    assert st["tail_missing"]["status"] == "validated" and st["tail_missing"]["tests"]["sensitivity"]["rate"] >= 0.7
+    assert st["tail_repeat"]["status"] == "validated" and st["asr_extra_head"]["status"] == "validated"
+    assert st["asr_prompt_leak_flag"]["tests"]["clean_fp"]["rate"] == 0.0
+    gen = [dict(r, system={"real": "base", "cut_tail": "cand"}[r["system"]], item=r["item"])
+           for r in rows if r["system"] in ("real", "cut_tail")]
+    grecs = [dict(x, system={"real": "base", "cut_tail": "cand"}[x["system"]]) for x in recs
+             if x["system"] in ("real", "cut_tail")]
+    o = asrtext.observe(gen, grecs)
+    uni = genaudio.attempted([dict(r, key=r["key"]) for r in gen])
+    spec = {"schema": "stit.suite/0", "tests": [t for t in regress.default_spec()["tests"]
+                                                if t["id"] == "asr.missing_tail"]}
+    r = regress.run(spec, o, uni, reg, "cand", "base")["rows"][0]
+    assert r["outcome"] == "FAIL" and r["section"] == "content_asr"
+    r = regress.run(spec, o, uni, None, "cand", "base")["rows"][0]
+    assert r["outcome"] == "UNSUPPORTED"                                   # an uncalibrated language: no verdict
+
+
+def test_omni_runner_decode_words_times_confidence():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("omni", ROOT / "examples" / "runners" / "omni_asr_runner.py")
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    tok = {0: "<s>", 4: " ", 5: "h", 6: "i", 7: "o"}
+    ids = [0, 5, 5, 6, 0, 4, 4, 7, 0, 0]
+    lg = np.full((len(ids), 8), -10.0)
+    for t, k in enumerate(ids):
+        lg[t, k] = 10.0
+    d = m.decode(lg, tok)
+    assert d["text"] == "hi o" and d["words"][0]["t0"] == 0.02 and d["words"][0]["t1"] == 0.08
+    assert d["words"][1]["w"] == "o" and d["mean_confidence"] > 0.99
+    assert m.frames_for(16000) == 49
+
+
+def test_asr_cascade_selection_and_comparison():
+    from stit import asrtext
+    rows, recs = _asr_set(6)
+    rows = [r for r in rows if r["system"] == "real"]
+    recs = [dict(x, mean_confidence=0.95) for x in recs if x["system"] == "real"]
+    recs[0] = dict(recs[0], mean_confidence=0.5)                       # an uncertain first pass
+    recs[1] = dict(recs[1], text="")                                    # an empty one
+    assert asrtext.uncertain(rows[0], recs[0]) and asrtext.uncertain(rows[1], recs[1])
+    assert asrtext.uncertain(rows[2], recs[2]) == []
+    second = [dict(x, text=rows[i]["text"]) for i, x in enumerate(recs)]  # the large model gets them right
+    c = asrtext.cascade_compare(rows, recs, second)
+    assert c["groups"]["uncertain"]["items"] == 2 and c["groups"]["uncertain"]["items_with_a_changed_flag"] == 1
+    assert c["groups"]["certain"]["items_with_a_changed_flag"] == 0

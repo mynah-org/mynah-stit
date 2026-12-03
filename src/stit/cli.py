@@ -364,6 +364,8 @@ def build_parser() -> argparse.ArgumentParser:
     rg.add_argument("--spec", help="gate spec (stit.suite/0); default: stit.regress.default_spec()")
     rg.add_argument("--existing-langs", help="comma list: add the existing-language preservation gate")
     rg.add_argument("--recognition", action="append", help="stit.recognition/0 JSONL (repeatable)")
+    rg.add_argument("--asr", action="append", help="stit.asr/0 JSONL of an orthographic ASR (repeatable)")
+    rg.add_argument("--text-field", default="text", help="the requested text for ASR measures")
     rg.add_argument("--observations", action="append", help="extra observations JSONL from external runners")
     rg.add_argument("--registry", action="append", help="calibration registry JSON (repeatable, merged)")
     rg.add_argument("--config", help="JSON of stit.genaudio threshold overrides")
@@ -371,6 +373,47 @@ def build_parser() -> argparse.ArgumentParser:
     rg.add_argument("--obs-out", help="also write every observation used here")
     rg.add_argument("--exploratory", action="store_true", help="report every outcome, promote nothing (exit 0)")
     _output(rg)
+
+    oas = _sub(sub, "observe-asr", "EXPERIMENTAL: orthographic ASR observations (WER, CER, gross, empty, inserted "
+               "head, prompt leak, missing / repeated endings) from stit.asr/0 records; never phone observations")
+    oas.add_argument("manifest", help="generation-format manifest with the requested text")
+    oas.add_argument("--asr", required=True, action="append", help="stit.asr/0 JSONL (repeatable)")
+    oas.add_argument("--obs-out", required=True)
+    oas.add_argument("--text-field", default="text")
+    oas.add_argument("--root")
+    _output(oas)
+
+    cas = _sub(sub, "calibrate-asr", "EXPERIMENTAL: per-language cells of the ASR content flags from REAL recordings "
+               "(clean false positives) and planted faults (sensitivity: cut tail, repeated tail, prepended echo)")
+    cas.add_argument("manifest", help="real recordings (system real) and their faulted copies (field fault)")
+    cas.add_argument("--asr", required=True, action="append")
+    cas.add_argument("--registry-out", required=True)
+    cas.add_argument("--max-fp", type=float, default=0.1)
+    cas.add_argument("--min-rate", type=float, default=0.7)
+    cas.add_argument("--min-n", type=int, default=10)
+    cas.add_argument("--text-field", default="text")
+    cas.add_argument("--root")
+    _output(cas)
+
+    acs = _sub(sub, "asr-consistency", "EXPERIMENTAL: manifest audio / transcript consistency from ASR (CER per row; "
+               "rows above --max-cer are mismatch candidates to investigate)")
+    acs.add_argument("manifest")
+    acs.add_argument("--asr", required=True, action="append")
+    acs.add_argument("--max-cer", type=float, default=0.5)
+    acs.add_argument("--text-field", default="text")
+    acs.add_argument("--root")
+    _output(acs)
+
+    acc = _sub(sub, "asr-cascade", "EXPERIMENTAL: two-model ASR cascade: select the first pass's uncertain items "
+               "(--select-out) or measure how often the second model changes a flag (--second)")
+    acc.add_argument("manifest")
+    acc.add_argument("--asr", required=True, action="append", help="first-pass (small model) stit.asr/0")
+    acc.add_argument("--select-out", help="write the uncertain rows (plus --control-share of the others) here")
+    acc.add_argument("--control-share", type=float, default=0.0, help="share of certain rows added as a control")
+    acc.add_argument("--second", action="append", help="second-pass (large model) stit.asr/0: compare")
+    acc.add_argument("--text-field", default="text")
+    acc.add_argument("--root")
+    _output(acc)
 
     ap_ = _sub(sub, "align-phones", "EXPERIMENTAL: expected (G2P) vs observed (recognised) phones per generation: "
                "substitutions, omissions, insertions with times and confidences")
@@ -458,8 +501,9 @@ def _inputs(a) -> list:
     out = [getattr(a, k) for k in keys if getattr(a, k, None)]
     reg = getattr(a, "registry", None)
     out += reg if isinstance(reg, list) else [reg] if reg else []
-    for k in ("overlap", "partition_files", "runs", "recognition", "observations"):
-        out += list(getattr(a, k, None) or [])
+    for k in ("overlap", "partition_files", "runs", "recognition", "observations", "asr"):
+        v = getattr(a, k, None)
+        out += list(v) if isinstance(v, list) else []
     s = getattr(a, "expect_shares", None)
     if s and Path(s).exists():
         out.append(s)
@@ -726,6 +770,8 @@ def _run(a) -> int:
         return _emit(rep, a)
     if a.cmd in ("observe-text", "selftest-text", "suite"):
         return _research(a)
+    if a.cmd in ("observe-asr", "calibrate-asr", "asr-consistency", "asr-cascade"):
+        return _asr(a)
     if a.cmd in ("observe-audio", "observe-recognition", "calibrate-recognition", "regress", "align-phones",
                  "contrast-validate"):
         return _genaudio(a)
@@ -921,6 +967,9 @@ def _genaudio(a) -> int:
         KIND_TEXT.setdefault("observe", lambda rep, T: [f"{k}: {v}" for k, v in sorted(rep["counts"].items())])
         return _emit(rep, a)
     o += recognition.observe(rows, recs)
+    if getattr(a, "asr", None):
+        from . import asrtext
+        o += asrtext.observe(rows, [x for p in a.asr for x in asrtext.load(p)], ref_field=a.text_field)
     for p in getattr(a, "observations", None) or []:
         o += observation.load(p)
     if a.obs_out:
@@ -941,6 +990,80 @@ def _genaudio(a) -> int:
         rep["verdict"] = "FAIL"
     KIND_TEXT.setdefault("regress", regress.text_lines)
     rep["manifest"] = a.manifest
+    return _emit(rep, a)
+
+
+def _asr(a) -> int:
+    """Orthographic ASR measures, calibration and manifest consistency (experimental)."""
+    import collections
+
+    from . import asrtext, genaudio, observation
+    rows, fs = genaudio.load(a.manifest, a.root)
+    recs = [x for p in a.asr for x in asrtext.load(p)]
+    if a.cmd == "observe-asr":
+        o = asrtext.observe(rows, recs, ref_field=a.text_field)
+        observation.dump(o, a.obs_out)
+        c = collections.Counter(f"{x['system']}|{x['measure']}|{x['status']}" for x in o)
+        rep = {"tool": "stit", "kind": "observe", "counts": dict(c), "observations": len(o),
+               "evaluators": observation.identities(o), "obs_out": a.obs_out, "verdict": PASS,
+               "findings": [f.to_dict() for f in fs]}
+        KIND_TEXT.setdefault("observe", lambda rep, T: [f"{k}: {v}" for k, v in sorted(rep["counts"].items())])
+        return _emit(rep, a)
+    if a.cmd == "calibrate-asr":
+        clean = [r for r in rows if not r.get("fault")]
+        faulty = [r for r in rows if r.get("fault")]
+        reg = asrtext.calibrate(clean, faulty, recs, a.max_fp, a.min_rate, a.min_n,
+                                source=f"stit calibrate-asr {Path(a.manifest).name}")
+        Path(a.registry_out).write_text(json.dumps(reg, indent=1, sort_keys=True, ensure_ascii=False) + "\n",
+                                        encoding="utf-8")
+        cells = [{"lang": c["scope"]["lang"], "measure": c["measure"], "status": c["status"],
+                  "n": (c["tests"].get("clean_fp") or {}).get("n"),
+                  "clean_fp": (c["tests"].get("clean_fp") or {}).get("rate"),
+                  "sensitivity": (c["tests"].get("sensitivity") or {}).get("rate"),
+                  "fault": (c["tests"].get("sensitivity") or {}).get("fault")} for c in reg["cells"]]
+        KIND_TEXT.setdefault("calibrate_asr", lambda rep, T: T(rep["cells"], ["lang", "measure", "status", "n",
+                                                                             "clean_fp", "sensitivity", "fault"]))
+        rep = {"tool": "stit", "kind": "calibrate_asr", "cells": cells, "registry_out": a.registry_out,
+               "verdict": PASS, "findings": [f.to_dict() for f in fs]}
+        return _emit(rep, a)
+    if a.cmd == "asr-cascade":
+        import hashlib
+        first = {(x["system"], x["item"]): x for x in recs}
+        rep = {"tool": "stit", "kind": "asr_cascade", "findings": [f.to_dict() for f in fs], "verdict": "INFO"}
+        if a.select_out:
+            sel, ctl, why = [], [], collections.Counter()
+            for r in rows:
+                w = asrtext.uncertain(r, first.get((r["system"], r["key"])), ref_field=a.text_field)
+                for x in w:
+                    why[x.split(" ")[0] if not x.startswith("CER") else "near_threshold"] += 1
+                h = int(hashlib.sha256(r["key"].encode()).hexdigest(), 16) % 10000 / 10000
+                if w:
+                    sel.append(r)
+                elif h < a.control_share:
+                    ctl.append(r)
+            keep = {"line", "key", "audio_resolved", "prompt_resolved"}
+            Path(a.select_out).write_text("".join(json.dumps({k: v for k, v in r.items() if k not in keep},
+                                                             ensure_ascii=False) + "\n" for r in sel + ctl),
+                                          encoding="utf-8")
+            rep.update(rows=len(rows), uncertain=len(sel), control=len(ctl), reasons=dict(why),
+                       share_uncertain=round(len(sel) / max(1, len(rows)), 4), select_out=a.select_out)
+        if a.second:
+            second = [x for p in a.second for x in asrtext.load(p)]
+            rep["comparison"] = asrtext.cascade_compare(rows, recs, second, a.text_field)
+        KIND_TEXT.setdefault("asr_cascade", lambda rep, T: [json.dumps({k: v for k, v in rep.items() if k in (
+            "rows", "uncertain", "control", "share_uncertain", "reasons", "comparison")}, ensure_ascii=False)])
+        return _emit(rep, a)
+    res = asrtext.consistency(rows, recs, a.max_cer, a.text_field)
+    from .verdict import Finding
+    for c in res["candidates"][:20]:
+        fs.append(Finding("asr.transcript_mismatch_candidate", "INFO", f"{c['key']} ({c['lang']}): CER {c['cer']}",
+                          "listen: a wrong transcript, a wrong file, or a recogniser failure (check the language's "
+                          "calibration)", kind="info", group=c["lang"]))
+    rep = {"tool": "stit", "kind": "asr_consistency", **res, "findings": [f.to_dict() for f in fs],
+           "verdict": "INFO"}
+    KIND_TEXT.setdefault("asr_consistency", lambda rep, T: T([{"lang": k, **v} for k, v in
+                                                              rep["languages"].items()],
+                                                             ["lang", "n", "median_cer", "candidates"]))
     return _emit(rep, a)
 
 

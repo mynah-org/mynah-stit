@@ -45,7 +45,7 @@ from .verdict import FAIL, NOT_MEASURED, PASS, WARNING
 OUT_PASS, OUT_WARN, OUT_FAIL, INCONCLUSIVE, UNSUPPORTED = "PASS", "WARN", "FAIL", "INCONCLUSIVE", "UNSUPPORTED"
 ORDER = {OUT_PASS: 0, OUT_WARN: 1, UNSUPPORTED: 2, INCONCLUSIVE: 3, OUT_FAIL: 4}
 TO_LEVEL = {OUT_PASS: PASS, OUT_WARN: WARNING, OUT_FAIL: FAIL, INCONCLUSIVE: NOT_MEASURED, UNSUPPORTED: NOT_MEASURED}
-SECTIONS = ("integrity", "preconditions", "generation", "content", "speaker", "preservation")
+SECTIONS = ("integrity", "preconditions", "generation", "content", "content_asr", "speaker", "preservation")
 PAIRED_NOTE = ("paired interval method not calibrated on real checkpoint pairs (6-8 % false FAIL at the margin vs "
                "2.5 % nominal); declare compare.calibrated_by to cite a calibration study")
 
@@ -87,6 +87,15 @@ def default_spec(existing_langs: list | None = None) -> dict:
         _t("content.extra_material", "content", "extra_material", "phone_content", **dict(con, needs=["clean_fp"])),
         _t("content.prompt_leak", "content", "prompt_leak_flag", "phone_content",
            **dict(con, needs=["clean_fp"], abstain_as="unknown")),
+        _t("asr.missing_tail", "content_asr", "tail_missing", "text_content",
+           **dict(con, needs=["clean_fp", "sensitivity"], abstain_as="unknown")),
+        _t("asr.repeated_tail", "content_asr", "tail_repeat", "text_content",
+           **dict(con, needs=["clean_fp", "sensitivity"])),
+        _t("asr.inserted_head", "content_asr", "asr_extra_head", "asr_text",
+           **dict(con, needs=["clean_fp", "sensitivity"])),
+        _t("asr.prompt_leak", "content_asr", "asr_prompt_leak_flag", "asr_text",
+           **dict(con, needs=["clean_fp", "sensitivity"], abstain_as="unknown")),
+        _t("asr.gross_content", "content_asr", "asr_gross", "asr_text", **dict(con, needs=["clean_fp"])),
         _t("speaker.preservation", "speaker", "speaker_sim", None, fail_if={"op": "<", "value": 0.5},
            **dict(con, needs=["real_speech"])),
         _t("preservation.sentences", "preservation", "gross_content", "phone_content", kinds=["sentence"],

@@ -113,6 +113,21 @@ CAPABILITIES = [
        "UNSUPPORTED; hard integrity separate; --exploratory", "generation manifest, recognition records, extra "
        "observations, gate spec, registry", "report JSON", "content / speaker gates need registry cells; the paired "
        "interval method is NOT CALIBRATED", module="stit.regress", docs="docs/regression.md"),
+    _c("observe-asr", "command", EXPERIMENTAL, "ORTHOGRAPHIC ASR observations: WER, CER, gross error, empty "
+       "transcript, inserted head, prompt leak (text), missing / repeated endings (text_content); never phones",
+       "generation-format manifest with requested text + stit.asr/0", "stit.observation/0 JSONL",
+       "per-language cells from calibrate-asr", module="stit.asrtext", docs="docs/regression.md"),
+    _c("calibrate-asr", "command", EXPERIMENTAL, "per-language clean false-positive rate and fault sensitivity "
+       "(cut tail, repeated tail, prepended echo) of the ASR content flags on real speech",
+       "real recordings with text + faulted copies + stit.asr/0", "stit.calibration/0 registry",
+       module="stit.asrtext"),
+    _c("asr-cascade", "command", EXPERIMENTAL, "two-model ASR cascade: the small model screens, items it is "
+       "uncertain about (low CTC confidence, empty / short transcript, CER near a gate threshold) go to the large "
+       "model; measures how often the large model changes a flag", "manifest + first-pass (+ second-pass) stit.asr/0",
+       "selected manifest / comparison report", module="stit.asrtext"),
+    _c("asr-consistency", "command", EXPERIMENTAL, "manifest audio / transcript consistency: CER of the ASR against "
+       "each row's text; mismatch candidates", "manifest with text + stit.asr/0", "report JSON",
+       "read the language's ASR calibration first (the recogniser may be the one failing)", module="stit.asrtext"),
     _c("align-phones", "command", EXPERIMENTAL, "expected (G2P) vs observed (recognised) phones: substitutions, "
        "omissions, insertions with times and confidences", "generation manifest + stit.recognition/0",
        "report JSON", "the recogniser's calibration decides what the alignment may be used for",
@@ -167,6 +182,8 @@ CAPABILITIES = [
        "energy estimates, NOT VERIFIED against a VAD or listening"),
     _c("stit.genaudio", "module", EXPERIMENTAL, "generation manifest loading, matched keys, audio flags",
        "stit.generation/0", "observations"),
+    _c("stit.asrtext", "module", EXPERIMENTAL, "orthographic ASR records, text measures, calibration and "
+       "consistency; the text normaliser is stit.content.norm (text_content v1)", "stit.asr/0", "observations / cells"),
     _c("stit.recognition", "module", EXPERIMENTAL, "recogniser runner interface, expected-vs-observed alignment, "
        "content measures, real-speech calibration", "stit.recognition/0", "observations / cells"),
     _c("stit.regress", "module", EXPERIMENTAL, "outcome mapping of suite rows to PASS / WARN / FAIL / INCONCLUSIVE / "
@@ -189,6 +206,11 @@ CAPABILITIES = [
        "generated speech + probe weights", "contrast tokens JSONL (for contrast-validate) or scores",
        "contrast-validate on real, speaker-disjoint speech", deps=("torch", "transformers", "scipy"),
        invoke="python examples/runners/hidden_state_probe_runner.py --help"),
+    _c("examples/runners/omni_asr_runner.py", "runner", EXPERIMENTAL, "orthographic CTC ASR (Omnilingual ASR CTC v2 "
+       "style, 300M / 1B / 3B) with word times and confidences; batching, content-keyed cache, resumable; CPU default",
+       "manifest with audio", "stit.asr/0", "calibrate-asr per language; advertised languages are not validated "
+       "languages", deps=("torch", "safetensors", "the model's own inference code"),
+       invoke="python examples/runners/omni_asr_runner.py --help"),
     _c("examples/runners/vad_runner.py", "runner", EXPERIMENTAL, "Silero VAD (ONNX) speech segments per file: speech "
        "seconds and share, lead / trail, segments; the cross-check of the energy estimates", "manifest with audio",
        "stit.observation/0", "a cross-check, not a calibrated reference (a VAD can drop quiet endings too)",
@@ -218,6 +240,9 @@ CAPABILITIES = [
        "recogniser identity)", "-", "-", docs="docs/regression.md"),
     _c("stit.scan/0", "schema", EXPERIMENTAL, "one scanned file's acoustic measures keyed by audio sha256 + "
        "evaluator identity", "-", "-"),
+    _c("stit.asr/0", "schema", EXPERIMENTAL, "orthographic ASR output per file (text, words with times and "
+       "confidences, ASR identity with weights / token-table sha256); never phones", "-", "-",
+       docs="docs/regression.md"),
     _c("stit.atlas/0", "schema", EXPERIMENTAL, "phonetic exposure atlas", "-", "-"),
     _c("stit.feature_cache/1", "schema", RESEARCH, "direct runner feature cache", "-", "-"),
     _c("stit.versa_cache/1", "schema", RESEARCH, "VERSA runner result cache", "-", "-"),
