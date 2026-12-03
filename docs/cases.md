@@ -15,6 +15,7 @@ no data), a rule or fixture under `cases/` where one is needed, a calibration ce
 | `case:no-effect-from-uncalibrated` | regression gate | `tests/test_regress.py::test_case_no_effect_from_uncalibrated_evaluator_is_refused` | an effect gate (`expect: improvement`) without a usable cell is UNSUPPORTED with `conclusion: refused`; only a calibrated evaluator can give `no_effect` |
 | `case:asr-text-is-not-phones` | evaluator separation | `tests/test_regress.py::test_asr_text_measures_and_family_separation` | an orthographic ASR record carrying phones / IPA is refused; ASR observations never produce phone-family measures |
 | `case:advertised-is-not-validated` | calibration | `tests/test_regress.py::test_asr_calibration_with_planted_faults_and_gates` | an ASR gate in a language without a cell is UNSUPPORTED, whatever languages the model advertises |
+| `case:segmenter-drops-modifier` | evaluator contract | `tests/test_regress.py::test_case_segmenter_drops_contrastive_modifier` | a segmenter that maps two labelled phones to one segment (e.g. tˤ → t) FAILS `segmenter-check` with the lost marks and token counts; `contrast-validate --segmenter --pair` and the probe runner refuse such a pair |
 | `case:cwd-relative-manifest` | integrity | `tests/test_regress.py::test_case_cwd_relative_manifest` | relative paths that exist only from the working directory: `integrity.path_cwd_only` FAIL; from the manifest's directory: nothing |
 
 Two further cases are covered by the generated-audio tests: missing generated audio is a hard integrity FAIL that
@@ -94,3 +95,12 @@ whose real-speech AUC was below the bar; re-read with validated probes, the effe
 conclusion is a claim like any other: it needs an evaluator that can see the effect. In `stit regress`, a gate with
 `"expect": "improvement"` must declare `needs`; without a usable cell its outcome is UNSUPPORTED with
 `conclusion: refused`, and `no_effect` is produced only from a calibrated evaluator.
+
+## case:segmenter-drops-modifier
+
+A scoring segmenter that keeps only base letters returns `t` for `tˤ`: every tool built on it scores a pharyngealised
+consonant as its plain twin, and the same happens to aspiration, palatalisation, labialisation, nasalisation,
+ejectives, breathy voice and syllabicity, while some symbols vanish entirely. `stit segmenter-check --segmenter
+pkg.mod:fn --atlas atlas.json --manifest labels.jsonl` (or `--segmenter-cmd`) runs any segmenter over the label
+inventory and fails on every collapse and deletion. Contrast calibration refuses a pair the configured segmenter
+cannot tell apart, so a merge can never be calibrated as if it were a contrast.

@@ -53,6 +53,9 @@ def main() -> int:
     ap.add_argument("--ipa-field", default="ipa")
     ap.add_argument("--speaker-field", default="speaker")
     ap.add_argument("--item-field", default="filename")
+    ap.add_argument("--segmenter", help="package.module:function that the downstream scoring uses: a pair it maps "
+                    "to one segment is refused (stit.segcheck.refuses)")
+    ap.add_argument("--segmenter-path")
     ap.add_argument("--limit", type=int)
     ap.add_argument("--threads", type=int, default=4)
     a = ap.parse_args()
@@ -70,7 +73,17 @@ def main() -> int:
     pairs = [tuple(x.split(":")) for x in a.pairs.split(",")] if a.pairs else \
         [tuple(k.split("|")) for k in cal["pairs"]]
     probes = {}
-    for want, avoid in pairs:
+    if a.segmenter:
+        from stit.segcheck import load, refuses
+        seg = load(a.segmenter, a.segmenter_path)
+        kept = []
+        for want, avoid in pairs:
+            why = refuses(seg, want, avoid)
+            if why:
+                print(f"refuse pair {want}|{avoid}: {why}", flush=True)
+            else:
+                kept.append((want, avoid))
+        pairs = kept
         cell = cal["pairs"].get(f"{want}|{avoid}") or {}
         aucs = {k: v["heldout"] for k, v in (cell.get("auc") or {}).items() if k != "band"}
         L = a.layer if a.layer is not None else (int(max(aucs, key=aucs.get)[1:]) if aucs else None)

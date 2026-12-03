@@ -78,6 +78,10 @@ CAPABILITIES = [
        "(uncalibrated readouts INCONCLUSIVE in advance)", "train / eval manifests, plan, rules, readouts, registry",
        "report JSON; exit 1 on a hard failure", "the readouts' cells decide what may be claimed",
        module="stit.preflight", docs="docs/regression.md"),
+    _c("segmenter-check", "command", EXPERIMENTAL, "whether a phone segmenter (any callable or command) keeps apart "
+       "the phones the labels distinguish: FAIL on collapsed contrasts (with lost marks and token counts) and on "
+       "phones it deletes", "segmenter + atlas / manifests", "report JSON", module="stit.segcheck",
+       invoke="stit segmenter-check --segmenter pkg.mod:fn --atlas atlas.json", docs="docs/cases.md"),
     _c("capabilities", "command", EXPERIMENTAL, "this list: every capability with status, inputs, outputs, "
        "dependencies and calibration", "-", "report JSON", invoke="stit capabilities --format json",
        module="stit.capabilities", docs="docs/consolidation.md"),
@@ -182,6 +186,8 @@ CAPABILITIES = [
        "energy estimates, NOT VERIFIED against a VAD or listening"),
     _c("stit.genaudio", "module", EXPERIMENTAL, "generation manifest loading, matched keys, audio flags",
        "stit.generation/0", "observations"),
+    _c("stit.segcheck", "module", EXPERIMENTAL, "segmenter contract check; refuses calibrating a contrast the "
+       "segmenter cannot see (contrast-validate --segmenter --pair)", "segmenter + inventory", "report"),
     _c("stit.asrtext", "module", EXPERIMENTAL, "orthographic ASR records, text measures, calibration and "
        "consistency; the text normaliser is stit.content.norm (text_content v1)", "stit.asr/0", "observations / cells"),
     _c("stit.recognition", "module", EXPERIMENTAL, "recogniser runner interface, expected-vs-observed alignment, "
@@ -279,6 +285,9 @@ CAPABILITIES = [
     _c("case:advertised-is-not-validated", "case", EXPERIMENTAL, "a language the ASR advertises but no calibration "
        "cell validates gives UNSUPPORTED gates", "stit.asr/0 + registry", "regress rows",
        invoke="pytest tests/test_regress.py -k planted_faults", docs="docs/cases.md"),
+    _c("case:segmenter-drops-modifier", "case", EXPERIMENTAL, "a segmenter that maps two labelled phones to one "
+       "segment (tˤ -> t) FAILS segmenter-check; calibration refuses such a pair", "segmenter + labels",
+       "report / rejected cells", invoke="pytest tests/test_regress.py -k segmenter", docs="docs/cases.md"),
     _c("case:cwd-relative-manifest", "case", STABLE, "relative audio paths that only resolve from one working "
        "directory", "manifest", "integrity FAIL", invoke="pytest tests/test_regress.py -k cwd", docs="docs/cases.md"),
 ]

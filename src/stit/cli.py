@@ -436,6 +436,10 @@ def build_parser() -> argparse.ArgumentParser:
     cv.add_argument("--min-tokens", type=int, default=20)
     cv.add_argument("--config-selected-on", choices=["prespecified", "fit", "heldout"],
                     help="how the cue's configuration (e.g. probe layer) was chosen; heldout -> every cell rejected")
+    cv.add_argument("--segmenter", help="package.module:function that located the tokens: a pair it cannot tell "
+                    "apart is rejected (needs --pair)")
+    cv.add_argument("--segmenter-path", help="directory put on sys.path for --segmenter")
+    cv.add_argument("--pair", help="the contrast as MARKED|PLAIN, e.g. tˤ|t")
     cv.add_argument("--source", default="")
     cv.add_argument("--registry-out", required=True)
     _output(cv)
@@ -482,6 +486,17 @@ def build_parser() -> argparse.ArgumentParser:
     _output(pf)
     _grouping(pf)
 
+    sg = _sub(sub, "segmenter-check", "EXPERIMENTAL: does a phone segmenter keep apart the phones the labels "
+              "distinguish? FAIL when two labelled phones become the same segment (collapsed contrasts, lost marks, "
+              "token counts)")
+    sg.add_argument("--segmenter", help="package.module:function (str -> list of phones)")
+    sg.add_argument("--segmenter-path", help="directory put on sys.path for --segmenter")
+    sg.add_argument("--segmenter-cmd", help="a command: phones on stdin, space-separated segments on stdout")
+    sg.add_argument("--atlas", action="append", help="an atlas / exposure JSON with a phones table (repeatable)")
+    sg.add_argument("--manifest", action="append", help="an IPA manifest (repeatable; use --field-map)")
+    _output(sg)
+    _grouping(sg)
+
     ca = _sub(sub, "capabilities", "list every diagnostic, runner, schema, suite and case with its status, inputs, "
               "outputs, optional dependencies and required calibration (use this before writing a new check)")
     ca.add_argument("--kind", help="command | module | runner | schema | suite | case")
@@ -498,7 +513,10 @@ def _inputs(a) -> list:
             "phoible", "orthography", "tokmap", "exposure",
             "tokenizer", "file", "lock", "proposal", "records", "batches", "items", "attempted", "rows",
             "suite_file", "tokens", "plan", "readouts")
-    out = [getattr(a, k) for k in keys if getattr(a, k, None)]
+    out = []
+    for k in keys + ("atlas",):
+        v = getattr(a, k, None)
+        out += v if isinstance(v, list) else [v] if v else []
     reg = getattr(a, "registry", None)
     out += reg if isinstance(reg, list) else [reg] if reg else []
     for k in ("overlap", "partition_files", "runs", "recognition", "observations", "asr"):
@@ -816,6 +834,26 @@ def _run(a) -> int:
         KIND_TEXT.setdefault("preflight", PF.text_lines)
         code = _emit(rep, a)
         return 1 if rep["hard_fail"] else code
+    if a.cmd == "segmenter-check":
+        import collections
+        import shlex
+
+        from . import atlas as AT
+        from . import segcheck as SG
+        if not (a.segmenter or a.segmenter_cmd):
+            raise ValueError("segmenter-check needs --segmenter or --segmenter-cmd")
+        inv = collections.Counter()
+        for p in a.atlas or []:
+            for ph, v in AT.read_json(p)["phones"].items():
+                inv[ph] += int(v.get("tokens", 0))
+        for p in a.manifest or []:
+            inv.update(SG.inventory_from_manifest({"ipa": r["ipa"]} for r in AT.stream(p, _rule(a))))
+        if not inv:
+            raise ValueError("segmenter-check needs --atlas or --manifest")
+        seg = SG.command_segmenter(shlex.split(a.segmenter_cmd)) if a.segmenter_cmd else _segmenter(a)
+        rep = SG.check(seg, dict(inv), a.segmenter or a.segmenter_cmd)
+        KIND_TEXT.setdefault("segmenter_check", SG.text_lines)
+        return _emit(rep, a)
     if a.cmd == "capabilities":
         from . import capabilities
         KIND_TEXT.setdefault("capabilities", capabilities.text_lines)
@@ -887,7 +925,9 @@ def _genaudio(a) -> int:
         ev = contrast.evaluator(a.evaluator, a.config_sha256, a.weights_sha256)
         reg = contrast.validate(toks, ev, a.measure, a.lang, a.feature, min_tokens=a.min_tokens,
                                 min_auc_low=a.min_auc_low, min_bacc=a.min_bacc, source=a.source,
-                                selected_on=a.config_selected_on)
+                                selected_on=a.config_selected_on,
+                                segmenter=_segmenter(a) if a.segmenter else None,
+                                pair=tuple(a.pair.split("|")) if a.pair else None)
         Path(a.registry_out).write_text(json.dumps(reg, indent=1, sort_keys=True, ensure_ascii=False) + "\n",
                                         encoding="utf-8")
         KIND_TEXT.setdefault("contrast_validate", lambda rep, T: T(rep["cells"], ["context", "status", "auc",
@@ -1065,6 +1105,11 @@ def _asr(a) -> int:
                                                               rep["languages"].items()],
                                                              ["lang", "n", "median_cer", "candidates"]))
     return _emit(rep, a)
+
+
+def _segmenter(a):
+    from .segcheck import load
+    return load(a.segmenter, getattr(a, "segmenter_path", None))
 
 
 def S_load(path: str) -> dict:

@@ -518,3 +518,44 @@ def test_asr_cascade_selection_and_comparison():
     c = asrtext.cascade_compare(rows, recs, second)
     assert c["groups"]["uncertain"]["items"] == 2 and c["groups"]["uncertain"]["items_with_a_changed_flag"] == 1
     assert c["groups"]["certain"]["items_with_a_changed_flag"] == 0
+
+
+# --------------------------------------------------------------------------------------------- segmenter contract
+def _base_only(s):
+    import unicodedata as U
+    return [c for c in U.normalize("NFD", s) if not U.combining(c) and U.category(c) not in ("Lm", "Sk")]
+
+
+def test_case_segmenter_drops_contrastive_modifier():
+    """case:segmenter-drops-modifier: a segmenter that maps tˤ to t FAILS, with the lost mark and token counts."""
+    from stit import contrast, segcheck
+    inv = {"t": 1000, "tˤ": 50, "kʼ": 20, "k": 300, "ã": 7, "a": 900, "ᵻ": 3}
+    rep = segcheck.check(_base_only, inv, "base_only")
+    assert rep["verdict"] == "FAIL"
+    t = next(c for c in rep["collapses"] if c["segment"] == ["t"])
+    assert t["into"] == "t" and t["tokens_merged"] == 50 and "ˤ" in t["marks_lost"]["tˤ"][0]
+    marks = {m["mark"].split()[0]: m["tokens"] for m in rep["marks"]}
+    assert marks["ˤ"] == 50 and marks["ʼ"] == 20 and marks["̃"] == 7
+    good = segcheck.check(lambda s: [s], inv, "identity")
+    assert good["verdict"] == "PASS" and not good["collapses"]
+    assert segcheck.refuses(_base_only, "tˤ", "t") and segcheck.refuses(lambda s: [s], "tˤ", "t") is None
+    toks = [{"cls": c, "value": float(i % 2 == 0) + (1.0 if c == "marked" else 0.0), "word": f"w{i % 30}",
+             "corpus": "AB"[i % 2], "context": "x"} for i, c in enumerate(["marked", "plain"] * 60)]
+    reg = contrast.validate(toks, contrast.evaluator("cue"), "m", "kab", "pharyngeal", segmenter=_base_only,
+                            pair=("tˤ", "t"))
+    assert {c["status"] for c in reg["cells"] if c["tests"]} == {"rejected"}
+
+
+def test_segmenter_check_cli_with_command(tmp_path):
+    m = tmp_path / "m.jsonl"
+    m.write_text(json.dumps({"path": "a.wav", "duration": 1, "transcript": "tˤat ta"}, ensure_ascii=False) + "\n")
+    script = tmp_path / "seg.py"
+    script.write_text("import sys, unicodedata as U\n"
+                      "for line in sys.stdin:\n"
+                      "    print(' '.join(c for c in U.normalize('NFD', line.strip())\n"
+                      "                   if not U.combining(c) and U.category(c) not in ('Lm', 'Sk')))\n")
+    cmd = f"{sys.executable} {script}"
+    out = tmp_path / "rep.json"
+    assert main(["segmenter-check", "--segmenter-cmd", cmd, "--manifest", str(m), "--out", str(out), "--quiet"]) == 1
+    rep = json.loads(out.read_text())
+    assert rep["collapses"][0]["phones"] == ["t", "tˤ"]
