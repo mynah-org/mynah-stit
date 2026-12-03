@@ -386,3 +386,35 @@ def calibrate(real_rows: list, records: list, max_fp: float = 0.1, min_chance_ga
                 c["reason"] = f"{len(v)} real recordings (< {min_n})"
             cells.append(c)
     return calibration.registry(cells)
+
+
+def calibrate_leak(negative: list, positive: list, records: list, max_fp: float = 0.05, min_rate: float = 0.8,
+                   min_n: int = 10, cfg: dict | None = None, source: str = "", date: str = "") -> dict:
+    """``prompt_leak_flag`` cells per language from controls on REAL speech (pure). ``negative``: real recordings of
+    the requested text with an unrelated voice prompt (no echo: the flag must stay quiet, ``clean_fp`` <=
+    ``max_fp``); ``positive``: the same recordings with that prompt planted before them (``stit.faults.prepend_echo``:
+    the flag must fire, ``sensitivity`` >= ``min_rate``). Rows in the generation format with ``voice_prompt``;
+    prompt transcripts are records with system "prompt"."""
+    from . import calibration
+    o = [x for x in observe(negative + positive, records, cfg) if x["measure"] == "prompt_leak_flag"]
+    sysn = {r["system"] for r in negative}
+    by: dict = {}
+    for x in o:
+        if x["status"] == obs.MEASURED:
+            by.setdefault((x["scope"]["lang"], x["system"] in sysn), []).append(x["value"])
+    ev = o[0]["evaluator"] if o else None
+    cells = []
+    for lang in sorted({k[0] for k in by}, key=str):
+        neg, pos = by.get((lang, True), []), by.get((lang, False), [])
+        tests = {}
+        if len(neg) >= min_n and len(pos) >= min_n:
+            fp, rate = sum(neg) / len(neg), sum(pos) / len(pos)
+            tests = {"clean_fp": {"n": len(neg), "rate": round(fp, 4), "max": max_fp, "pass": fp <= max_fp,
+                                  "data": "real recordings, unrelated prompt"},
+                     "sensitivity": {"fault": "prepend_echo", "n": len(pos), "rate": round(rate, 4), "min": min_rate,
+                                     "pass": rate >= min_rate}}
+        c = calibration.cell(ev, "prompt_leak_flag", tests, lang=lang, source=source, date=date)
+        if not tests:
+            c["reason"] = f"{len(neg)} negative / {len(pos)} positive controls (< {min_n})"
+        cells.append(c)
+    return calibration.registry(cells)

@@ -383,3 +383,21 @@ def test_preflight_fails_on_hard_integrity_and_speaker_overlap(tmp_path):
     assert bad["hard_fail"] and "preflight.speaker_overlap" in checks
     assert main(["preflight", str(tmp_path / "train.jsonl"), "--valid", str(tmp_path / "eval.jsonl"),
                  "--field-map", "path=audio,transcript=ipa", "--quiet"]) == 1
+
+
+def test_prompt_leak_calibration_from_planted_echo():
+    from stit import faults
+    y, rec = faults.prepend_echo(np.ones(10, np.float32), 10, np.zeros(5, np.float32), gap_s=0.2)
+    assert len(y) == 17 and rec["fault"] == "prepend_echo"
+    neg, pos, recs = [], [], []
+    for i in range(12):
+        w = ["kitabu", "nyumba", "rafiki"][i % 3]
+        for system, hyp in (("real", w), ("echo", "habariyakoasubuhi" + w)):
+            row = {"item": f"r{i}", "system": system, "key": f"r{i}", "lang": "sw", "ipa": w,
+                   "voice_prompt": "p.wav"}
+            (neg if system == "real" else pos).append(row)
+            recs.append(recognition.make(f"r{i}", system, REC, list(hyp)))
+    recs.append(recognition.make("p.wav", "prompt", REC, list("habariyakoasubuhi")))
+    reg = recognition.calibrate_leak(neg, pos, recs)
+    c = reg["cells"][0]
+    assert c["status"] == "validated" and c["tests"]["sensitivity"]["rate"] == 1.0

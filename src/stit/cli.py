@@ -352,6 +352,8 @@ def build_parser() -> argparse.ArgumentParser:
     cr.add_argument("--min-n", type=int, default=20)
     cr.add_argument("--root")
     cr.add_argument("--data", default="", help="what the real recordings are (recorded in the cells)")
+    cr.add_argument("--leak-positive", help="the same recordings with their voice prompt planted before them "
+                    "(stit.faults.prepend_echo), in the generation format: also writes prompt_leak_flag cells")
     _output(cr)
 
     rg = _sub(sub, "regress", "EXPERIMENTAL: baseline-vs-candidate regression gates for generated audio "
@@ -885,16 +887,24 @@ def _genaudio(a) -> int:
     if a.cmd == "calibrate-recognition":
         reg = recognition.calibrate(rows, recs, max_fp=a.max_fp, min_chance_gap=a.min_chance_gap, min_n=a.min_n,
                                     source=f"stit calibrate-recognition {Path(a.manifest).name} {a.data}".strip())
+        if a.leak_positive:
+            pos, pfs = genaudio.load(a.leak_positive, a.root)
+            fs += pfs
+            reg = calibration.merge(reg, recognition.calibrate_leak(
+                [r for r in rows if r.get("voice_prompt")], pos, recs,
+                source=f"stit calibrate-recognition --leak-positive {Path(a.leak_positive).name}"))
         Path(a.registry_out).write_text(json.dumps(reg, indent=1, sort_keys=True, ensure_ascii=False) + "\n",
                                         encoding="utf-8")
         cells = [{"lang": c["scope"]["lang"], "measure": c["measure"], "status": c["status"],
                   "clean_fp": (c["tests"].get("clean_fp") or {}).get("rate"),
                   "chance_gap": (c["tests"].get("chance") or {}).get("gap"), "n": (c["tests"].get("clean_fp") or
-                                                                                  {}).get("n")}
+                                                                                  {}).get("n"),
+                  "sensitivity": (c["tests"].get("sensitivity") or {}).get("rate")}
                  for c in reg["cells"]]
         KIND_TEXT.setdefault("calibrate_recognition", lambda rep, T: T(rep["cells"], ["lang", "measure", "status",
                                                                                       "n", "clean_fp",
-                                                                                      "chance_gap"]))
+                                                                                      "chance_gap",
+                                                                                      "sensitivity"]))
         rep = {"tool": "stit", "kind": "calibrate_recognition", "cells": cells, "registry_out": a.registry_out,
                "verdict": PASS}
         return _emit(rep, a)

@@ -128,5 +128,15 @@ def speed(x: np.ndarray, sr: int, factor: float) -> tuple:
                            {"note": "tempo and pitch scaled together"})
 
 
+def prepend_echo(x: np.ndarray, sr: int, prefix: np.ndarray, gap_s: float = 0.15) -> tuple:
+    """Put another recording (``prefix``, same rate, e.g. the voice prompt) before the utterance with a short gap: a
+    planted prompt echo / continuation, the positive control of a prompt-leak measure (pure)."""
+    p = np.asarray(prefix, dtype=np.float32)
+    y = np.concatenate([p, np.zeros(int(gap_s * sr), np.float32), x.astype(np.float32)]).astype(np.float32)
+    return y, fault_record("prepend_echo", round(len(p) / sr, 3), x, sr, (0, 0), (0, len(p) / sr),
+                           {"gap_s": gap_s, "prefix_sha256": audio_sha256(p)})
+
+
 FAULTS = {"cut_tail": cut_tail, "drop_segment": drop_segment, "insert_silence": insert_silence,
-          "repeat_segment": repeat_segment, "clip": clip, "dropout": dropout, "speed": speed}
+          "repeat_segment": repeat_segment, "clip": clip, "dropout": dropout, "speed": speed,
+          "prepend_echo": prepend_echo}
