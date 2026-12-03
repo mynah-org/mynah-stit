@@ -1,0 +1,77 @@
+# Permanent regression and calibration cases
+
+Each case is a defect, failure or evaluator weakness found once and kept: a synthetic regression test (runs in CI,
+no data), a rule or fixture under `cases/` where one is needed, a calibration cell format, and a `case:` entry in
+`stit capabilities`. The commands reproduce the case on the real data on the data host; paths are placeholders
+(`$DATA`, `$MODEL`, `$OUT`). Outcomes on real data are recorded by the project that owns the data, not here.
+
+| case | kind | synthetic test | contract |
+|---|---|---|---|
+| `case:tamil-geminate-label` | ORTHOGRAPHY RULE (label defect) | `tests/test_regress.py::test_case_tamil_geminate_orthography_rule` | uncorrected labels: INVESTIGATE `substitution` on ற்ற and `count_excess` on ட; corrected labels: no INVESTIGATE finding |
+| `case:tamil-retroflex-probe` | calibration (evaluator validity) | `tests/test_contrast.py` (validation logic) | per pair and context: validated only when the word-bootstrap AUC lower bound, the permutation null, unseen words and unseen speaker groups all pass |
+| `case:unemittable-phones` | calibration (UNSUPPORTED) | `tests/test_regress.py::test_case_unemittable_phones_are_unsupported` | a phone outside the recogniser's inventory, or never emitted where real speech has it, gives a rejected cell and an UNSUPPORTED gate |
+| `case:quiet-voice-prompt` | regression fixture (input defect) | `tests/test_regress.py::test_case_quiet_voice_prompt_is_an_input_defect` | a near-silent voice prompt FAILs `prompt.near_silent` (preconditions), separately from the model's gates |
+| `case:cwd-relative-manifest` | integrity | `tests/test_regress.py::test_case_cwd_relative_manifest` | relative paths that exist only from the working directory: `integrity.path_cwd_only` FAIL; from the manifest's directory: nothing |
+
+Two further cases are covered by the generated-audio tests: missing generated audio is a hard integrity FAIL that
+stays in every denominator (`test_missing_generated_audio_is_a_hard_integrity_failure`), and a recogniser-based gate
+without a calibration cell is UNSUPPORTED, with a never-tested cell INCONCLUSIVE
+(`test_case_content_gate_needs_real_speech_calibration`).
+
+## case:tamil-geminate-label
+
+A G2P wrote the Tamil alveolar geminate (the doubled alveolar-r letter, ற்ற) as retroflex ʈ + r. The rule file
+`cases/inventory/ta_orthography.json` holds one positional rule (ற்ற expects an alveolar t) and four word-level
+count rules (ட → ʈ / ɖ, ள → ɭ, ழ → ɻ, ண → ɳ: no more of those phones in a word's labels than the spelling writes the
+letter). Count rules need no character alignment, which is only approximate between a non-Latin spelling and IPA.
+
+```bash
+stit inventory $DATA/ta_train.jsonl --orthography cases/inventory/ta_orthography.json \
+    --spelling-field text --field-map path=audio,transcript=ipa --out $OUT/ta_inventory.json
+```
+
+The categories stay HYPOTHESIS (no rule carries a cited category). Residual INFO findings on a corrected manifest
+are listed with examples; they are a reviewer's input, not a pass.
+
+## case:tamil-retroflex-probe
+
+A linear probe on a CTC phone model's hidden states separates Tamil retroflex / alveolar pairs (ʈ/t, ɖ/d, ɻ/r, ɭ/l,
+ɳ/n) that the model's own transcripts do not. Whether a pair may be used is decided on real, speaker-disjoint speech:
+
+```bash
+python examples/runners/hidden_state_probe_runner.py --manifest $DATA/ta_eval.jsonl --model-dir $MODEL \
+    --probe-dir $PROBES --layer 12 --out $OUT/tokens.jsonl
+# one file per pair (field "pair"), then
+stit contrast-validate $OUT/tokens_<pair>.jsonl --evaluator hidden_state_probe:<pair>:L12 --measure retroflex_score \
+    --lang ta --feature retroflex:<pair> --weights-sha256 <probe sha256> --min-auc-low 0.90 --registry-out $OUT/reg.json
+```
+
+Notes: the probe's layer must be fixed before looking at the held-out set (choosing the best held-out layer biases
+the AUC upward); the pooled cell is rejected when the permutation null is centred above .55 (a position confound),
+in which case only per-context cells may be used; a context with fewer than 20 tokens per class is not tested.
+
+## case:unemittable-phones
+
+The espeak-vocabulary wav2vec2 phone recogniser has no click tokens (ǃ ǀ ǁ ǂ ʘ) and no implosive tokens: any gate
+about those phones is UNSUPPORTED for it by construction. A phone that IS in the vocabulary (for example ɬ) can still
+be unusable when the recogniser does not emit it where real speech has it: that is measured, not assumed.
+
+```bash
+python examples/runners/phone_recognizer_runner.py --vocab-out $OUT/vocab.txt --model-dir $MODEL --manifest x --out x
+python examples/runners/phone_recognizer_runner.py --manifest $OUT/real_rows.jsonl --audio-field path \
+    --item-field path --system real --model-dir $MODEL --out $OUT/rec.jsonl
+# then stit.recognition.unsupported_cells (vocabulary) and stit.recognition.emission_cells (real speech)
+```
+
+## case:quiet-voice-prompt
+
+Output level tracks voice-prompt level, so a near-silent prompt produces near-silent output that is not a model
+regression. `stit regress` measures the prompt of every generation (`prompt_*` gates, section `preconditions`) and
+reports `output_minus_prompt_db` per generation.
+
+## case:cwd-relative-manifest
+
+A manifest whose relative audio paths were written relative to the author's working directory, not to the manifest,
+passes from that directory and fails from any other. Every manifest loader in stit (`stit.manifest.load`,
+`stit.genaudio.load`) reports it as `integrity.path_cwd_only` (or `integrity.path_ambiguous` when both resolutions
+exist and differ).

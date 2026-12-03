@@ -412,6 +412,8 @@ def build_parser() -> argparse.ArgumentParser:
     at.add_argument("--lang-min", type=int, default=100, help="tokens for a language to count as support")
     at.add_argument("--thin", type=int, default=200)
     at.add_argument("--reference", help="another atlas / exposure JSON with a phones table: report the agreement")
+    at.add_argument("--unique", action="store_true", help="count each (path, start) once (default: every row, "
+                    "since a weighted manifest repeats rows on purpose and repetition is exposure)")
     _output(at)
     _grouping(at)
 
@@ -524,6 +526,9 @@ def main(argv=None) -> int:
     except (OSError, ValueError, KeyError) as e:
         print(f"stit: error: {e}", file=sys.stderr)
         return 3
+    except KeyboardInterrupt as e:
+        print(f"stit: interrupted ({e})", file=sys.stderr)
+        return 130
 
 
 def _run(a) -> int:
@@ -723,15 +728,9 @@ def _run(a) -> int:
         return _emit(rep, a)
     if a.cmd == "atlas":
         from . import atlas as AT
-        from . import manifest as mf
-        rows, _ = mf.load(a.manifest, _rule(a))
-        seen, items = set(), []
-        for r in rows:
-            if r.key in seen:
-                continue
-            seen.add(r.key)
-            items.append({"lang": r.lang, "ipa": r.transcript, "key": r.path, "seconds": r.duration})
-        rep = AT.build(items, AT.read_json(a.weights) if a.weights else None, a.lang_min, a.thin)
+        rep = AT.build(AT.stream(a.manifest, _rule(a), unique=a.unique), AT.read_json(a.weights) if a.weights
+                       else None, a.lang_min, a.thin)
+        rep["params"]["rows"] = "unique (path, start)" if a.unique else "every manifest row (repeats are exposure)"
         if a.reference:
             rep["comparison"] = AT.compare(rep, AT.read_json(a.reference))
         rep["manifest"] = a.manifest

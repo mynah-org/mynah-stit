@@ -1,0 +1,92 @@
+# Generated-audio regression, recogniser interface, training-audio scan and exposure atlas (experimental)
+
+All of this is opt-in and experimental (schemas `/0`). The core stays numpy + soundfile + stdlib: models run in
+external runners and reach stit as observations or recognition records.
+
+## 1. Generation manifest (`stit.generation/0`)
+
+JSONL, one row per generated file. Required: `item`, `system`, `audio`. Recommended: `seed`, `lang`, `ipa` (what the
+system was told), `text`, `target_ipa` (the span whose realisation is checked, e.g. a word inside a carrier),
+`condition` (position or setting group, e.g. `isolated`, `carrier_initial`), `kind` (`word`, `sentence`),
+`settings` (recorded, never interpreted), `voice_prompt`, `hit_cap` (the generator stopped at its frame cap),
+`observations` (precomputed measures, each with its evaluator name and version).
+
+- The matched key is `item#s<seed>`; the statistical unit of a paired comparison is the `item` (seeds of one item
+  are averaged before testing).
+- Relative paths resolve against the manifest's directory (or `--root`). A path that resolves only from the current
+  working directory is a hard integrity failure (`integrity.path_cwd_only`), as in every stit manifest.
+- Every key attempted by any system is in the attempted universe: an item one system lost stays in that system's
+  denominator as a failure (`missing_as`), never silently dropped.
+
+## 2. What is measured
+
+| source | measures (boolean = the failure; numeric for reports) | evidence |
+|---|---|---|
+| `stit.acoustic` + `stit.genaudio` (numpy) | integrity (missing, unreadable, NaN / inf), `empty`, `near_silent`, `very_quiet`, `clipped`, `long_lead`, `long_trail`, `internal_pause`, `premature_end`, `overlong` (per requested phone), `cap_hit`; prompt: `prompt_missing`, `prompt_near_silent`, `prompt_level_out_of_range`, `prompt_snr_low`, `prompt_clipped`, `output_minus_prompt_db` | energy estimates (`_est`), thresholds from the campaign scripts they port; not calibrated harm thresholds |
+| `stit.recognition` over `stit.recognition/0` records | `content_dist` / `content_missing` (best-window match of the target), `first_phone_bad` (by `condition` = position), `extra_material`, `per` / `gross_content`, `prompt_leak` / `prompt_leak_flag`, and the chance-level controls `*@chance` | a recogniser's output: usable only with a validated calibration cell per language |
+| external runners (any) | e.g. `speaker_sim`, probe scores, VERSA metrics, as `stit.observation/0` | as calibrated by the registry |
+
+## 3. Recogniser runner interface (`stit.recognition/0`)
+
+One record per recognised file: `item` (the generation key, or a recording id), `system` (`real` for recordings,
+`prompt` for voice prompts, item = the prompt path as written in the manifest), `recogniser` (name, version, weights
+sha256, decoder), `status`, `phones` (the recogniser's own tokens, in order), `times` (seconds per phone) and
+`confidence` (per phone) when the decoder gives them.
+
+`examples/runners/phone_recognizer_runner.py` implements it for a wav2vec2 CTC phone model (greedy decoding, CTC
+frame spans, mean frame posterior; resumable; `--prompts` also transcribes voice prompts; `--vocab-out` writes the
+output inventory). `stit align-phones` prints the expected-vs-observed alignment (substitutions, omissions,
+insertions with times and confidences). `expected_g2p` and `observed_recognition` are separate fields everywhere:
+ASR text passed through a G2P is not an acoustic measurement and must never be fed in as `phones`.
+
+## 4. Calibration before use
+
+- `stit calibrate-recognition REAL.jsonl --recognition REC.jsonl --registry-out REG.json`: per language and content
+  measure, the clean false-positive rate on real recordings of the requested text (`clean_fp`, default max 0.10) and
+  the gap between the flag rate against another word of the language and the real rate (`chance`, default ≥ 0.30).
+  Fewer than 20 real recordings: `not_tested`.
+- `stit.recognition.unsupported_cells` / `emission_cells`: a phone outside the recogniser's output inventory gets a
+  rejected `representable` cell; a phone inside it that the recogniser does not emit where real speech has it gets a
+  rejected `real_speech` cell. Both make every gate about that phone UNSUPPORTED.
+- `stit contrast-validate TOKENS.jsonl`: an acoustic cue or a hidden-state probe score on real speech (word
+  bootstrap AUC, permutation null within contexts, unseen words, unseen speaker groups), per context and pooled.
+
+## 5. Gates (`stit regress`)
+
+```bash
+stit regress GEN.jsonl --candidate-system cand --baseline-system base \
+    --recognition REC.jsonl --observations SPEAKER_OBS.jsonl --registry REG.json \
+    [--spec gates.json] [--existing-langs en,it] [--exploratory] --out report.json
+```
+
+The gate spec is a `stit.suite/0` document (`python -c 'import stit.regress as r; print(r.default_spec())'` prints
+the defaults). Each gate keeps its denominators (attempted, measured, abstained, error, missing) and gets one
+outcome with a reason:
+
+| outcome | meaning |
+|---|---|
+| PASS | the rate is under `max_rate` with its Clopper-Pearson 95 % interval, and the paired interval against the baseline is under the margin |
+| WARN | over `warn_rate`, or over `max_rate` with an interval that still includes it |
+| FAIL | the interval is beyond `max_rate`, or a paired worsening beyond the margin is demonstrated; integrity gates fail deterministically |
+| INCONCLUSIVE | too few items, abstentions or runner errors over the limit, an interval that straddles the threshold or margin, a calibration cell never tested |
+| UNSUPPORTED | no calibration cell for the language / condition, a rejected cell, or nothing measured the gate's input |
+
+Sections are reported separately: `integrity` (hard), `preconditions` (voice prompts), `generation`, `content`,
+`speaker`, `preservation` (normal sentences, existing languages). The paired part uses `stit.paired` and is marked
+`paired_interval_calibration: NOT_CALIBRATED` unless the gate cites a calibration study (`compare.calibrated_by`).
+`--exploratory` reports everything and promotes nothing (verdict INFO, exit 0).
+
+## 6. Training-audio scan (`stit scan`)
+
+`stit scan MANIFEST --out-dir DIR --workers N` measures every unique row once (a weighted manifest's repeats are
+measured once), in worker processes, and appends one `stit.scan/0` line per row to `records.jsonl` keyed by audio
+sha256 + window + evaluator identity. It resumes after an interruption (SIGINT / SIGTERM stop cleanly; the next run
+skips what is done) and writes `progress.json` (throughput) and `summary.json` (per language and corpus
+distributions and flag counts; `--summary-only` rebuilds it). A scan triages; it never drops a row.
+
+## 7. Exposure atlas (`stit atlas`)
+
+Per phone and per phonetic class (manner and the contrast features of `stit.phonetics`): tokens, utterances,
+word-initial share, tokens per language, languages with at least `--lang-min` tokens; single-language phones and
+thin-support phones. Every manifest row counts (repetition is exposure) unless `--unique`. `--reference` compares the
+phone table with another atlas. It counts labels, not acoustics: audit the labels (`stit inventory`) first.

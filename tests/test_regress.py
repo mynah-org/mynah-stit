@@ -254,7 +254,7 @@ def test_scan_is_cached_and_resumable(tmp_path):
         p = write(tmp_path / "a" / f"{i}.wav", tone(0.5, -20 - 10 * (i == 0)))
         rows.append({"path": str(p), "duration": 0.7, "transcript": "x", "lang": "xh" if i % 2 else "zu"})
     m = tmp_path / "m.jsonl"
-    m.write_text("".join(json.dumps(r) + "\n" for r in rows))
+    m.write_text("".join(json.dumps(r) + "\n" for r in rows + rows[:2]))     # repeated rows are measured once
     out = tmp_path / "scan"
     s1 = scan.scan(str(m), str(out), workers=1, limit=3, log=lambda _: None)
     assert s1["rows"] == 3

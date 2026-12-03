@@ -1,4 +1,6 @@
-# Capability matrix (0.1.0)
+# Capability matrix (0.1.0 + unreleased experimental additions)
+
+The machine-readable list is `stit capabilities --format json`; this page is the narrative matrix.
 
 What each part of stit can detect, what it cannot, and which decision its output may support. The evidence behind
 each row is in [validation.md](validation.md), [failure-modes.md](failure-modes.md) and, for the experimental
@@ -68,6 +70,12 @@ metrics).
 | Inventory audit | `inventory` (`stit.inventory/0`) | spelling-documented distinctions the labels drop or replace, unexpected phones, collapses, tokenizer facts, exposure of every phone; PHOIBLE-format CSV read in place (nothing bundled) | that a label is wrong (categories are hypotheses unless cited); phonetics beyond what the references document | INVESTIGATE / INFO; never changes a verdict |
 | Syllable nuclei | `stit.nuclei` (`stit.nuclei/0`) | vowels, stress and tone-bearing units of an IPA word, one shared rule | acoustics | INFO |
 | Prompt level and activity | `stit.prompt_quality` (`dsp:prompt-level` v1) | peak / RMS level, clipping, active speech (energy estimate), silence ratio of a voice prompt or clip | noise type, speaker suitability, intelligibility; no rejection threshold | INFO / INVESTIGATE against your own reference set |
+| Capability discovery | `capabilities` | every command, module, runner, schema, suite and case with status, inputs, outputs, dependencies, calibration | — | INFO (use before writing a new check) |
+| Generated-audio regression | `observe-audio`, `observe-recognition`, `regress` (`stit.generation/0`, `stit.recognition/0`) | missing / unreadable outputs (hard), empty / near-silent / quiet / clipped output, lead / trail / internal silence, premature end, overlong output, cap hits, voice-prompt level; with a calibrated recogniser: missing content, first phone by position, extra material, prompt leak | anything the energy estimates or the recogniser miss; a recogniser-based gate without a validated cell is UNSUPPORTED / INCONCLUSIVE | BLOCK for integrity; PASS / WARN / FAIL / INCONCLUSIVE / UNSUPPORTED per gate (the paired interval is NOT CALIBRATED) |
+| Recogniser calibration and alignment | `calibrate-recognition`, `align-phones`, `stit.recognition` | per-language clean false positives and chance gap of content measures; phones a recogniser cannot emit; expected-vs-observed phone alignment with times | whether the expected IPA is right (a G2P output) | INFO (writes cells) |
+| Cue / probe validation | `contrast-validate` | whether a cue or hidden-state probe separates a contrast on real speech (word bootstrap, permutation null, unseen words, unseen speaker groups) | generated-speech validity beyond the real-speech domain | INFO (writes cells) |
+| Training-audio scan | `scan` (`stit.scan/0`) | level, active level, SNR estimate, clipping, silences, speech share per row, cached and resumable | content, label correctness; energy estimates only | INVESTIGATE (triage; never drops a row) |
+| Exposure atlas | `atlas` (`stit.atlas/0`) | tokens, languages and word-initial share per phone and class; single-language and thin-support phones | acoustics (label counts) | INFO |
 | Feature layer | `stit.features` (`stit.features/0`), `stit.dsp_features`, `stit.tokens` (`stit.tokens/0`) | content-keyed acoustic arrays with extractor identity; abstains beyond an extractor's declared limit | nothing by itself (infrastructure for evaluators) | — |
 
 ## Not calibrated / not verified

@@ -62,6 +62,16 @@
       tests skip without their optional extras, runners' README in the sdist
 - [x] Full suite, ruff, sdist + wheel, clean-venv install from the wheel with the sdist's tests
 
+## Done (2026-12-03, integration branch)
+
+- [x] S0: the four lines consolidated (release/v0.1.0 already contained mvp and both research lines; docs/consolidation.md)
+- [x] Capability discovery (`stit capabilities`) and the discover-and-reuse rule in AGENTS.md
+- [x] Generated-audio regression gates (`regress`), recogniser interface and alignment (`stit.recognition/0`,
+      `align-phones`), real-speech calibration of content measures (`calibrate-recognition`)
+- [x] Permanent cases: Tamil orthography (count rules), Tamil retroflex probe validation, unemittable phones, quiet
+      voice prompt, working-directory-dependent manifest paths (docs/cases.md)
+- [x] Cached, resumable training-audio scan (`scan`) and exposure atlas (`atlas`); OSS survey (docs/oss-components.md)
+
 ## TODO
 
 - [ ] Owner review and first push (CI runs then; NOT VERIFIED until then)
@@ -86,3 +96,7 @@
 - [ ] Streaming manifest loader for very large manifests (today about 3 GB of RAM for 136k aligned lines)
 - [ ] Future profiles (interface only today): ASR, streaming TTS, full duplex
 - [ ] Publish to PyPI (owner decision)
+- [ ] Real-speech calibration sets large enough for `calibrate-recognition` (>= 20 references per language)
+- [ ] A speaker-similarity calibration cell per language before `speaker.preservation` can be used
+- [ ] Silero VAD cross-check of the energy estimates of `stit.acoustic` on a labelled sample
+- [ ] Prompt-leak calibration (real speech read after a prompt: false leak rate)

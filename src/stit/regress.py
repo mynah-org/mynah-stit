@@ -20,6 +20,11 @@ Sections are kept apart: ``integrity`` (hard, deterministic: a missing or unread
 never weighed statistically), ``preconditions`` (voice prompts), ``generation`` (audio-only measures), ``content``
 (recogniser-based, calibration required), ``speaker`` and ``preservation`` (normal sentences, existing languages).
 
+A gate with a baseline has two parts, kept in ``outcome_parts``: the ABSOLUTE part (the candidate's own rate against
+the release thresholds ``max_rate`` / ``warn_rate``) and the PAIRED part (the change against the baseline on matched
+keys). The row's outcome is the worse of the two: a candidate better than its baseline can still fail a release
+threshold. ``"absolute": false`` in a gate keeps only the paired part.
+
 Statistics. Absolute rates carry an exact Clopper-Pearson 95 % interval. Paired comparisons use ``stit.paired``
 (per-unit mean differences, t interval, rule of three, minimum evidence, the abstention-excess guard). The paired
 interval method itself is NOT CALIBRATED on real checkpoint pairs (measured 6-8 % false FAIL at the margin against
@@ -172,13 +177,15 @@ def outcome(row: dict, t: dict, cal: tuple | None) -> dict:
     if row.get("verdict") == NOT_MEASURED and "measurement_contract" not in row:
         row.update(outcome=INCONCLUSIVE, reason=row.get("reason", "no attempted item in scope"))
         return row
-    outs = []
+    outs, parts = [], {}
     if t.get("absolute", True) and (t.get("max_rate") is not None or t.get("warn_rate") is not None):
         o, why = _absolute(row, t)
         outs.append(o)
+        parts["absolute"] = o
         reasons.append(f"absolute: {why}")
     p = _paired(row)
     if p is not None:
+        parts["paired"] = p[0]
         outs.append(p[0])
         reasons.append(p[1])
         if not (t.get("compare") or {}).get("calibrated_by"):
@@ -188,7 +195,7 @@ def outcome(row: dict, t: dict, cal: tuple | None) -> dict:
         row.update(outcome=INCONCLUSIVE, reason="the gate declares no threshold and no comparison")
         return row
     worst = max(outs, key=lambda o: ORDER[o])
-    row.update(outcome=worst, reason="; ".join(reasons))
+    row.update(outcome=worst, outcome_parts=parts, reason="; ".join(reasons))
     return row
 
 

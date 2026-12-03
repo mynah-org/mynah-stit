@@ -95,6 +95,30 @@ def build(rows, weights: dict | None = None, lang_min: int = 100, thin: int = 20
             "verdict": "INFO"}
 
 
+def stream(manifest: str, rule=None, unique: bool = False):
+    """Rows {lang, ipa, key, seconds} streamed from a JSONL manifest, keeping only what the atlas needs (alignments
+    and other fields are dropped line by line, so a large manifest never sits in memory) (reads the manifest)."""
+    from .manifest import GroupRule
+    rule = rule or GroupRule()
+    seen = set()
+    with open(manifest, encoding="utf-8") as f:
+        for line in f:
+            if not line.strip():
+                continue
+            d = json.loads(line)
+            for std, own in rule.field_map.items():
+                if std not in d and own in d:
+                    d[std] = d[own]
+            p = str(d.get("path", ""))
+            if unique:
+                k = (p, d.get("start") or 0.0)
+                if k in seen:
+                    continue
+                seen.add(k)
+            yield {"lang": rule.lang(d, p), "ipa": d.get("transcript") or "", "key": p,
+                   "seconds": float(d.get("duration") or 0.0)}
+
+
 def compare(a: dict, b: dict) -> dict:
     """Token-count agreement of two atlases' phone tables (``stit.atlas/0`` or the campaign's exposure JSON with a
     ``phones`` {phone: {tokens, langs}} table) (pure)."""

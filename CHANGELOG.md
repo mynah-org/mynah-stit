@@ -5,6 +5,27 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added (experimental)
+- `stit capabilities`: discovery of every command, module, runner, schema, suite and regression case (status,
+  inputs, outputs, optional dependencies, required calibration); a test keeps it complete.
+- Generated-audio regression: `stit observe-audio`, `stit observe-recognition`, `stit calibrate-recognition`,
+  `stit align-phones`, `stit regress` (PASS / WARN / FAIL / INCONCLUSIVE / UNSUPPORTED per gate; matched items and
+  seeds; Clopper-Pearson and paired intervals; integrity kept apart; `--exploratory`); schemas `stit.generation/0`
+  and `stit.recognition/0`; modules `stit.acoustic`, `stit.genaudio`, `stit.recognition`, `stit.regress`.
+- `stit contrast-validate` (cue / probe validation on real speech as calibration cells).
+- `stit scan` (cached, resumable training-audio scan with CPU workers, `stit.scan/0`) and `stit atlas` (phonetic
+  exposure atlas, `stit.atlas/0`).
+- Runners: `examples/runners/phone_recognizer_runner.py`, `examples/runners/hidden_state_probe_runner.py`.
+- Permanent cases (docs/cases.md) and the Tamil orthography rule file (`cases/inventory/ta_orthography.json`).
+- Inventory: word-level count rules (`{g, count}`), alignment-free.
+- Manifests: `--field-map`; `integrity.path_cwd_only` / `integrity.path_ambiguous` (relative paths that depend on the
+  working directory are hard failures).
+- Suites: `fail_if` turns a numeric observation into a failure flag.
+
+### Fixed
+- `stit.inventory` split Indic spelling words at combining marks outside the Latin blocks (Tamil words never paired
+  with their IPA words).
+
 ## [0.1.0] - 2026-11-28 (first public version)
 
 Capabilities are classified in docs/capabilities.md (stable, development-calibrated, experimental, not calibrated /

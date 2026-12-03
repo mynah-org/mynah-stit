@@ -10,9 +10,10 @@ clipping, leading / trailing / internal silence, speech share. Each result is on
      "seconds": 0.012}
 
 Caching and resumption: a row is skipped when a record with the same (path, size, mtime, window, evaluator identity)
-is already in ``records.jsonl``; a file with the same CONTENT (audio sha256) and window reuses the stored measures
-under its own path. Lines are appended and flushed by one writer process, so an interrupted scan loses at most the
-rows in flight and a torn last line is ignored on reload. ``progress.json`` records throughput (files / s, audio
+is already in ``records.jsonl``, and a row repeated in the manifest (weighted manifests repeat rows on purpose) is
+measured once. Every record carries the audio sha256, so identical content under two paths can be found afterwards.
+Lines are appended and flushed by one writer process, so an interrupted scan (SIGINT or SIGTERM) loses at most the
+rows in flight, and a torn last line is ignored on reload. ``progress.json`` records throughput (files / s, audio
 hours / s) every ``progress_every`` rows; ``summary.json`` (per language and corpus distributions and flag counts) is
 written at the end and can be rebuilt from ``records.jsonl`` at any time (``summarize``).
 
@@ -140,8 +141,11 @@ def scan(manifest: str, out_dir: str, workers: int = 1, rule: GroupRule | None =
     prev = [r for r in load_records(out_dir) if r.get("evaluator") == evid]
     done = {_done_key(r["path"], r.get("size"), r.get("mtime_ns"), r["start"], r["duration"], evid)
             for r in prev if r.get("status") == "MEASURED"}
-    jobs, skipped = [], 0
+    jobs, skipped, seen = [], 0, set()
     for p, s, d, lang, corpus in todo_rows:
+        if (p, s, d) in seen:                 # a weighted manifest repeats rows on purpose: measure each once
+            continue
+        seen.add((p, s, d))
         try:
             st = os.stat(p)
             k = _done_key(p, st.st_size, st.st_mtime_ns, s, d, evid)
@@ -154,11 +158,17 @@ def scan(manifest: str, out_dir: str, workers: int = 1, rule: GroupRule | None =
     log(f"scan: {len(todo_rows)} rows, {skipped} already done, {len(jobs)} to measure, {workers} workers")
     t0, n, audio_s, errors = time.time(), 0, 0.0, 0
     meta = {"schema": SCHEMA, "manifest": manifest, "evaluator": evid, "config": acoustic.config(cfg),
-            "workers": workers, "rows": len(todo_rows), "skipped_done": skipped, "to_measure": len(jobs)}
+            "workers": workers, "rows": len(todo_rows), "unique_rows": len(seen), "skipped_done": skipped,
+            "to_measure": len(jobs)}
     (od / "scan_meta.json").write_text(json.dumps(meta, indent=1, sort_keys=True))
     with open(od / "records.jsonl", "a", encoding="utf-8") as f:
         it = map(_measure, jobs) if workers <= 1 else None
         pool = Pool(workers) if workers > 1 else None
+        import signal  # SIGTERM stops cleanly (the workers keep the default)
+
+        def _stop(signum, frame):
+            raise KeyboardInterrupt(f"signal {signum}")
+        old_term = signal.signal(signal.SIGTERM, _stop)
         try:
             it = it if pool is None else pool.imap_unordered(_measure, jobs, chunksize=chunksize)
             for rec in it:
@@ -176,12 +186,20 @@ def scan(manifest: str, out_dir: str, workers: int = 1, rule: GroupRule | None =
                             "eta_s": round((len(jobs) - n) / (n / el), 0) if el and n else None}
                     (od / "progress.json").write_text(json.dumps(prog, indent=1, sort_keys=True))
                     log(f"scan progress {json.dumps(prog, sort_keys=True)}")
+        except KeyboardInterrupt:
+            f.flush()
+            log(f"scan interrupted after {n} of {len(jobs)} rows; run the same command again to resume")
+            raise
         finally:
+            signal.signal(signal.SIGTERM, old_term)
             if pool is not None:
                 pool.terminate()
     summary = summarize(load_records(out_dir), evid)
-    summary["runtime"] = {"measured_this_run": n, "errors_this_run": errors, "elapsed_s": round(time.time() - t0, 1),
-                          "workers": workers, "skipped_done": skipped}
+    el = time.time() - t0
+    summary["runtime"] = {"manifest_rows": len(todo_rows), "unique_rows": len(seen), "measured_this_run": n,
+                          "errors_this_run": errors, "elapsed_s": round(el, 1), "workers": workers,
+                          "skipped_done": skipped, "files_per_s": round(n / el, 2) if el and n else None,
+                          "audio_hours_this_run": round(audio_s / 3600, 3)}
     (od / "summary.json").write_text(json.dumps(summary, indent=1, sort_keys=True, ensure_ascii=False))
     return summary
 
