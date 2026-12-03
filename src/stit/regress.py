@@ -45,9 +45,76 @@ from .verdict import FAIL, NOT_MEASURED, PASS, WARNING
 OUT_PASS, OUT_WARN, OUT_FAIL, INCONCLUSIVE, UNSUPPORTED = "PASS", "WARN", "FAIL", "INCONCLUSIVE", "UNSUPPORTED"
 ORDER = {OUT_PASS: 0, OUT_WARN: 1, UNSUPPORTED: 2, INCONCLUSIVE: 3, OUT_FAIL: 4}
 TO_LEVEL = {OUT_PASS: PASS, OUT_WARN: WARNING, OUT_FAIL: FAIL, INCONCLUSIVE: NOT_MEASURED, UNSUPPORTED: NOT_MEASURED}
-SECTIONS = ("integrity", "preconditions", "generation", "content", "content_asr", "speaker", "preservation")
+SECTIONS = ("integrity", "preconditions", "generation", "content", "content_asr", "speaker", "preservation",
+            "adaptation")
 PAIRED_NOTE = ("paired interval method not calibrated on real checkpoint pairs (6-8 % false FAIL at the margin vs "
                "2.5 % nominal); declare compare.calibrated_by to cite a calibration study")
+
+# Backbone adaptation (a LoRA / adapter on a frozen multilingual backbone, or any change to backbone weights): the
+# dimensions a readout must measure before it can PASS. Voice similarity and frame-cap rate alone are not enough: an
+# adaptation readout that reported only those missed a paired per-language content loss on the other languages
+# (case:adapter-readout-without-preservation). A gate names its dimension with "dimension" in the spec; the default
+# gates below carry one by id.
+ADAPTATION_DIMENSIONS = {
+    "content_preservation": "paired per-language content preservation (phone error / gross content) of the existing "
+                            "languages against the immutable baseline",
+    "contrast_preservation": "preservation of the phonetic contrasts of the existing languages (a calibrated contrast "
+                             "probe or recogniser cell; spec gates with \"dimension\": \"contrast_preservation\")",
+    "completeness": "the requested content is complete (missing content / missing tail)",
+    "prompt_leakage": "the voice prompt's content does not leak into the output",
+    "speaker_similarity": "speaker similarity to the voice prompt",
+}
+DEFAULT_DIMENSION = {"preservation.existing_languages": "content_preservation",
+                     "preservation.sentences": "content_preservation", "content.missing": "completeness",
+                     "asr.missing_tail": "completeness", "content.prompt_leak": "prompt_leakage",
+                     "asr.prompt_leak": "prompt_leakage", "speaker.preservation": "speaker_similarity"}
+ADAPTATION_KINDS = ("backbone", "table", "none")
+EXPLORATORY_NOTE = ("EXPLORATORY: the evaluator has no usable calibration cell for this language, so it is outside "
+                    "the calibrated set and never decides a backbone-adaptation readout")
+
+
+def dimension(t: dict) -> str | None:
+    """The adaptation dimension a gate measures (pure)."""
+    return t.get("dimension") or DEFAULT_DIMENSION.get(t["id"])
+
+
+def adaptation_rows(rows: list, base: str | None) -> list:
+    """One row per required backbone-adaptation dimension (pure). A dimension is MEASURED when at least one
+    confirmatory row of a gate of that dimension has attempted items, a usable calibration and a kept measurement
+    contract (its own outcome, PASS to INCONCLUSIVE, stays in its section and decides there); content preservation
+    also needs a baseline, a per-language gate and a computed PAIRED interval. An unmeasured dimension is
+    INCONCLUSIVE (NOT MEASURED), which keeps the whole readout from passing."""
+    out = []
+    for d, what in ADAPTATION_DIMENSIONS.items():
+        mine = [r for r in rows if r.get("dimension") == d]
+        conf = [r for r in mine if r.get("role", "confirmatory") == "confirmatory" and r.get("attempted")
+                and r.get("outcome") != UNSUPPORTED and r.get("measurement_contract") == "ok"]
+        expl = sorted({str(r.get("group")) for r in mine if r.get("role") == "exploratory"})
+        why = ""
+        if d == "content_preservation":
+            if base is None:
+                why = "no baseline system: paired preservation against the immutable baseline cannot be measured"
+            conf = [r for r in conf if r.get("by", "lang") == "lang"
+                    and ((r.get("compare") or {}).get("interval95") or [None])[0] is not None]
+        if not why and not mine:
+            why = "no gate of this dimension in the spec / no observation for it"
+        elif not why and not conf:
+            why = "no confirmatory group was measured (" + "; ".join(
+                sorted({f"{r['test']}[{r.get('group')}]: {r.get('outcome')}" for r in mine})[:6]) + ")"
+        row = {"test": f"adaptation.{d}", "section": "adaptation", "group": "-", "dimension": d,
+               "role": "confirmatory", "attempted": len(mine), "what": what,
+               "exploratory_groups": expl}
+        if why:
+            row.update(outcome=INCONCLUSIVE, status=NOT_MEASURED, reason=f"NOT MEASURED: {what}: {why}; a "
+                       "backbone-adaptation readout without it cannot pass")
+        else:
+            langs = sorted({str(r.get("group")) for r in conf})
+            row.update(outcome=OUT_PASS, status="MEASURED", measured_groups=langs,
+                       reason=f"requirement met: measured by {sorted({r['test'] for r in conf})} for {langs}"
+                              + (f"; exploratory (never decides): {expl}" if expl else "")
+                              + "; the gates' own outcomes are in their sections")
+        out.append(row)
+    return out
 
 
 def _t(id_, section, measure, evaluator, **kw) -> dict:
@@ -237,8 +304,13 @@ def outcome(row: dict, t: dict, cal: tuple | None) -> dict:
 
 
 def run(spec: dict, obs: list, attempted: dict, reg: dict | None, cand: str, base: str | None = None,
-        exploratory: bool = False, matching: dict | None = None) -> dict:
-    """The regression report (pure). ``attempted``: ``stit.genaudio.attempted`` output."""
+        exploratory: bool = False, matching: dict | None = None, adaptation: str | None = None) -> dict:
+    """The regression report (pure). ``attempted``: ``stit.genaudio.attempted`` output. ``adaptation="backbone"``:
+    the candidate changes backbone weights; every dimension of ``ADAPTATION_DIMENSIONS`` must be measured (else the
+    readout is INCONCLUSIVE), and language rows an evaluator has no usable cell for are exploratory (never decide)."""
+    if adaptation not in (None,) + ADAPTATION_KINDS:
+        raise ValueError(f"adaptation must be one of {ADAPTATION_KINDS}")
+    backbone = adaptation == "backbone"
     rows_out = []
     for t in spec["tests"]:
         if t.get("expect") == "improvement" and not t.get("needs"):
@@ -249,15 +321,16 @@ def run(spec: dict, obs: list, attempted: dict, reg: dict | None, cand: str, bas
         if not uni:
             rows_out.append({"test": t["id"], "section": t.get("section", "generation"), "group": "-",
                              "outcome": INCONCLUSIVE, "reason": "no attempted item of this kind / scope",
-                             "attempted": 0})
+                             "attempted": 0, "dimension": dimension(t)})
             continue
         sel = [o for o in obs if o["item"] in uni]
-        tt = {k: v for k, v in t.items() if k not in ("section", "kinds", "chance", "absolute", "expect")}
+        tt = {k: v for k, v in t.items() if k not in ("section", "kinds", "chance", "absolute", "expect",
+                                                         "dimension")}
         try:
             rows = S.run_test(tt, sel, sel if base else None, uni, reg, cand, base)
         except ValueError as e:
             rows_out.append({"test": t["id"], "section": t.get("section"), "group": "-", "outcome": INCONCLUSIVE,
-                             "reason": f"input problem: {e}", "attempted": len(uni)})
+                             "reason": f"input problem: {e}", "attempted": len(uni), "dimension": dimension(t)})
             continue
         mine = [o for o in sel if o["measure"] == t["measure"] and o["system"] == cand
                 and (not t.get("evaluator") or o["evaluator"]["name"] == t["evaluator"])]
@@ -277,6 +350,10 @@ def run(spec: dict, obs: list, attempted: dict, reg: dict | None, cand: str, bas
                           "calibration)" if others else " (no runner, or no input such as a voice prompt or a "
                                                          "recognition record)") + ": the gate cannot be evaluated")
             outcome(r, t, cal)
+            r["dimension"], r["by"] = dimension(t), by
+            if backbone and by == "lang" and t.get("needs") and r["outcome"] == UNSUPPORTED:
+                r["role"] = "exploratory"
+                r["reason"] = f"{EXPLORATORY_NOTE}; {r.get('reason', '')}"
             if t.get("chance"):
                 ch = [o for o in sel if o["measure"] == t["chance"] and o["system"] == cand and o["item"] in items
                       and o["status"] == "MEASURED"]
@@ -284,6 +361,8 @@ def run(spec: dict, obs: list, attempted: dict, reg: dict | None, cand: str, bas
                     r["chance_rate"] = round(sum(o["value"] is True for o in ch) / len(ch), 4)
                     r["chance_n"] = len(ch)
             rows_out.append(r)
+    if backbone:
+        rows_out += adaptation_rows(rows_out, base)
     secs = {}
     for r in rows_out:
         if r.get("role", "confirmatory") != "confirmatory":
@@ -293,6 +372,9 @@ def run(spec: dict, obs: list, attempted: dict, reg: dict | None, cand: str, bas
     overall = max(secs.values(), key=lambda o: ORDER[o]) if secs else INCONCLUSIVE
     rep = {"tool": "stit", "version": __version__, "kind": "regress", "suite": spec.get("name"),
            "candidate": cand, "baseline": base, "exploratory": exploratory, "matching": matching,
+           "adaptation": {"kind": adaptation or "none", "required": list(ADAPTATION_DIMENSIONS) if backbone else [],
+                          "missing": [r["dimension"] for r in rows_out if r.get("section") == "adaptation"
+                                      and r.get("status") == NOT_MEASURED]},
            "sections": {s: secs[s] for s in SECTIONS if s in secs}, "would_be": overall, "rows": rows_out,
            "counts": {o: sum(r["outcome"] == o for r in rows_out) for o in ORDER},
            "findings": [], "verdict": "INFO" if exploratory else TO_LEVEL[overall]}
@@ -312,10 +394,16 @@ def text_lines(rep: dict, T) -> list:
     rows = [{"section": r["section"], "gate": r["test"], "group": r.get("group"), "n": r.get("attempted"),
              "rate": r.get("rate") if r.get("rate") is not None else r.get("rate_bounds"),
              "ci95": r.get("rate_ci95"), "paired": (r.get("compare") or {}).get("interval95"),
-             "chance": r.get("chance_rate"), "outcome": r["outcome"]} for r in rep["rows"]]
+             "chance": r.get("chance_rate"), "outcome": r["outcome"] + ("" if r.get("role", "confirmatory") ==
+                                                                       "confirmatory" else f" ({r['role']})")}
+            for r in rep["rows"]]
     out += T(rows, ["section", "gate", "group", "n", "rate", "ci95", "paired", "chance", "outcome"])
     for r in rep["rows"]:
         if r["outcome"] != OUT_PASS:
             out.append(f"  {r['outcome']:<12} {r['test']} [{r.get('group')}]: {r.get('reason', '')[:300]}")
+    ad = rep.get("adaptation") or {}
+    if ad.get("kind") == "backbone":
+        out.append(f"backbone adaptation: required dimensions {ad['required']}; NOT MEASURED: {ad['missing'] or 'none'}"
+                   "; voice similarity and cap rate alone never pass")
     out.append(f"sections: {rep['sections']}; would be: {rep['would_be']}")
     return out

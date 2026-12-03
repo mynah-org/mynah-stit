@@ -1,0 +1,18 @@
+{"filename": "replay/aa/aa_0.wav", "prompt_audio": "replay/aa/aa_0.wav", "speaker": "aa_spk0", "language": "aa", "ipa": "kata lima", "role": "replay", "self_prompt": true}
+{"filename": "replay/aa/aa_1.wav", "prompt_audio": "replay/aa/aa_1.wav", "speaker": "aa_spk1", "language": "aa", "ipa": "kata lima", "role": "replay", "self_prompt": true}
+{"filename": "replay/aa/aa_2.wav", "prompt_audio": "replay/aa/aa_2.wav", "speaker": "aa_spk2", "language": "aa", "ipa": "kata lima", "role": "replay", "self_prompt": true}
+{"filename": "replay/bb/bb_0.wav", "prompt_audio": "replay/bb/bb_0.wav", "speaker": "bb_spk0", "language": "bb", "ipa": "kata lima", "role": "replay", "self_prompt": true}
+{"filename": "replay/bb/bb_1.wav", "prompt_audio": "replay/bb/bb_1.wav", "speaker": "bb_spk1", "language": "bb", "ipa": "kata lima", "role": "replay", "self_prompt": true}
+{"filename": "replay/bb/bb_2.wav", "prompt_audio": "replay/bb/bb_2.wav", "speaker": "bb_spk2", "language": "bb", "ipa": "kata lima", "role": "replay", "self_prompt": true}
+{"filename": "replay/cc/cc_0.wav", "prompt_audio": "replay/cc/cc_0.wav", "speaker": "cc_spk0", "language": "cc", "ipa": "kata lima", "role": "replay", "self_prompt": true}
+{"filename": "replay/cc/cc_1.wav", "prompt_audio": "replay/cc/cc_1.wav", "speaker": "cc_spk1", "language": "cc", "ipa": "kata lima", "role": "replay", "self_prompt": true}
+{"filename": "replay/cc/cc_2.wav", "prompt_audio": "replay/cc/cc_2.wav", "speaker": "cc_spk2", "language": "cc", "ipa": "kata lima", "role": "replay", "self_prompt": true}
+{"filename": "replay/dd/dd_0.wav", "prompt_audio": "replay/dd/dd_0.wav", "speaker": "dd_spk0", "language": "dd", "ipa": "lima", "role": "replay", "self_prompt": false, "prompt_start": 0.0, "prompt_end": 5.0, "target_start": 5.0, "duration": 2.5}
+{"filename": "replay/dd/dd_1.wav", "prompt_audio": "replay/dd/dd_1.wav", "speaker": "dd_spk1", "language": "dd", "ipa": "lima", "role": "replay", "self_prompt": false, "prompt_start": 0.0, "prompt_end": 5.0, "target_start": 5.0, "duration": 2.5}
+{"filename": "replay/dd/dd_2.wav", "prompt_audio": "replay/dd/dd_2.wav", "speaker": "dd_spk2", "language": "dd", "ipa": "lima", "role": "replay", "self_prompt": false, "prompt_start": 0.0, "prompt_end": 5.0, "target_start": 5.0, "duration": 2.5}
+{"filename": "replay/ee/ee_0.wav", "prompt_audio": "replay/ee/ee_0.wav", "speaker": "ee_spk0", "language": "ee", "ipa": "lima", "role": "replay", "self_prompt": false, "prompt_start": 0.0, "prompt_end": 5.0, "target_start": 5.0, "duration": 2.5}
+{"filename": "replay/ee/ee_1.wav", "prompt_audio": "replay/ee/ee_1.wav", "speaker": "ee_spk1", "language": "ee", "ipa": "lima", "role": "replay", "self_prompt": false, "prompt_start": 0.0, "prompt_end": 5.0, "target_start": 5.0, "duration": 2.5}
+{"filename": "replay/ee/ee_2.wav", "prompt_audio": "replay/ee/ee_2.wav", "speaker": "ee_spk2", "language": "ee", "ipa": "lima", "role": "replay", "self_prompt": false, "prompt_start": 0.0, "prompt_end": 5.0, "target_start": 5.0, "duration": 2.5}
+{"filename": "target/ta_0.wav", "prompt_audio": "target/ta_1.wav", "speaker": "ta_spk0", "language": "ta", "ipa": "kaʈːu 0", "role": "target"}
+{"filename": "target/ta_1.wav", "prompt_audio": "target/ta_2.wav", "speaker": "ta_spk0", "language": "ta", "ipa": "kaʈːu 1", "role": "target"}
+{"filename": "target/ta_2.wav", "prompt_audio": "target/ta_0.wav", "speaker": "ta_spk0", "language": "ta", "ipa": "kaʈːu 2", "role": "target"}

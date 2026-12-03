@@ -1,0 +1,34 @@
+{
+ "schema": "stit.suite/0",
+ "name": "backbone-adaptation readout with voice similarity and cap rate only (the defective readout)",
+ "tests": [
+  {
+   "id": "gen.cap_hit",
+   "section": "generation",
+   "measure": "cap_hit",
+   "evaluator": "genaudio",
+   "by": "lang",
+   "max_rate": 0.05,
+   "warn_rate": 0.02,
+   "min_n": 10,
+   "abstain_as": "unknown",
+   "max_abstain": 1.0
+  },
+  {
+   "id": "speaker.preservation",
+   "section": "speaker",
+   "measure": "speaker_sim",
+   "by": "lang",
+   "fail_if": {
+    "op": "<",
+    "value": 0.5
+   },
+   "max_rate": 0.2,
+   "warn_rate": 0.1,
+   "min_n": 10,
+   "needs": [
+    "real_speech"
+   ]
+  }
+ ]
+}

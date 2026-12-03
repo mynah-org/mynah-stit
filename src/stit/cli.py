@@ -97,6 +97,16 @@ to max_duration must get none. Input: target lengths of real batches (a trainer 
 That missing positives under-train long endings is a HYPOTHESIS; test it with a matched arm."""
 
 
+TRAINING_CONTRACT_NOTE = """prompt-target training contract of a voice-prompted TTS manifest (read-only).
+
+Every row's prompt-target relation is classified: overlapping (the prompt is the target audio, or inside its
+interval), continuation (prompt = start of a recording, target = the rest), independent_same_speaker,
+different_speaker, reversed_segments, no_prompt, unknown (never a pass). Also checked: continuation boundaries (gap,
+prompt duration; a cut inside speech is an energy ESTIMATE), target transcript consistency (HEURISTICS, WARNING at
+most), speaker identity, and the relation classes of every role per language (a role whose languages are built
+differently is flagged). Policy backbone: overlapping and different_speaker FAIL; unknown NOT_MEASURED."""
+
+
 def _sub(sub, name: str, help: str, description: str | None = None) -> argparse.ArgumentParser:
     return sub.add_parser(name, help=help, description=description or help, epilog=EPILOG,
                           formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -380,6 +390,10 @@ def build_parser() -> argparse.ArgumentParser:
                     "different base models (required when their settings.base_model_sha256 differ)")
     rg.add_argument("--filter", help="score only these item ids (file: one per line or a JSON list; or a "
                       "comma list); recorded in the report header")
+    rg.add_argument("--adaptation", choices=["backbone", "table", "none"], help="what the candidate changed. "
+                    "backbone (also read from the candidate's settings.adaptation): content preservation (paired, "
+                    "per language, vs the baseline), contrast preservation, completeness, prompt leakage and speaker "
+                    "similarity must all be measured, else INCONCLUSIVE; uncalibrated languages are exploratory")
     _output(rg)
 
     oas = _sub(sub, "observe-asr", "EXPERIMENTAL: orthographic ASR observations (WER, CER, gross, empty, inserted "
@@ -502,7 +516,24 @@ def build_parser() -> argparse.ArgumentParser:
     _output(pf)
     _grouping(pf)
 
-    sg = _sub(sub, "segmenter-check", "EXPERIMENTAL: does a phone segmenter keep apart the phones the labels "
+    tc = _sub(sub, "training-contract", "EXPERIMENTAL: prompt-target training contract of a voice-prompted TTS "
+              "manifest", TRAINING_CONTRACT_NOTE)
+    tc.add_argument("manifest", help="JSONL training or evaluation manifest")
+    tc.add_argument("--policy", default="backbone", choices=["backbone", "evaluation"],
+                    help="what each relation class means (default backbone: overlapping and different_speaker FAIL)")
+    tc.add_argument("--allow", action="append", help="treat this relation class as allowed (INFO), recorded in the "
+                    "report (repeatable; 'unknown' is refused)")
+    tc.add_argument("--fields", help="field names: KEY=NAME[|NAME2],... with KEY in target, prompt, speaker, "
+                    "prompt_speaker, language, transcript, prompt_transcript, prompt_start, prompt_end, "
+                    "prompt_duration, target_start, target_end, duration, self_prompt, role, id")
+    tc.add_argument("--manifest-only", action="store_true", help="read no audio: content identity, file durations "
+                    "and the cut-in-speech estimate are reported NOT MEASURED")
+    tc.add_argument("--rows-out", help="write every row's relation class and boundary facts here (JSONL)")
+    tc.add_argument("--force", action="store_true", help="overwrite an existing --rows-out")
+    tc.add_argument("--config", help="JSON overrides of stit.training_contract.CFG (gap, prompt range, ...)")
+    _output(tc)
+
+    sg = _sub(sub, "segmenter-check","EXPERIMENTAL: does a phone segmenter keep apart the phones the labels "
               "distinguish? FAIL when two labelled phones become the same segment (collapsed contrasts, lost marks, "
               "token counts)")
     sg.add_argument("--segmenter", help="package.module:function (str -> list of phones)")
@@ -871,6 +902,18 @@ def _run(a) -> int:
         KIND_TEXT.setdefault("preflight", PF.text_lines)
         code = _emit(rep, a)
         return 1 if rep["hard_fail"] else code
+    if a.cmd == "training-contract":
+        from . import training_contract as tcm
+        fm = dict(x.split("=", 1) for x in (a.fields or "").split(",") if "=" in x)
+        cfg = json.loads(Path(a.config).read_text()) if a.config else None
+        if a.rows_out and Path(a.rows_out).exists() and not a.force:
+            raise ValueError(f"{a.rows_out} exists: refusing to overwrite (pass --force)")
+        rep, cls = tcm.run(a.manifest, fm, a.policy, a.allow, audio=not a.manifest_only, cfg=cfg)
+        if a.rows_out:
+            tcm.write_rows(cls, a.rows_out, force=a.force)
+            rep["rows_out"] = a.rows_out
+        KIND_TEXT.setdefault("training_contract", tcm.text_lines)
+        return _emit(rep, a)
     if a.cmd == "segmenter-check":
         import collections
         import shlex
@@ -1084,8 +1127,16 @@ def _genaudio(a) -> int:
         raise ValueError(f"candidate and baseline come from different base models ({bases}): a cross-backbone "
                          "comparison must be declared with --cross-backbone, never obtained by dropping the check")
     uni = genaudio.attempted(rows_s)
+    declared = sorted({str((r.get("settings") or {}).get("adaptation")) for r in rows_s
+                       if r["system"] == a.candidate_system and (r.get("settings") or {}).get("adaptation")})
+    adaptation = a.adaptation or (declared[0] if len(declared) == 1 else None)
+    if "backbone" in declared and adaptation != "backbone":
+        raise ValueError(f"the candidate's settings declare a backbone adaptation ({declared}): its readout must "
+                         "meet the backbone-adaptation requirements; --adaptation cannot switch them off")
+    if adaptation not in (None,) + regress.ADAPTATION_KINDS:
+        raise ValueError(f"settings.adaptation {adaptation!r}: expected one of {regress.ADAPTATION_KINDS}")
     rep = regress.run(spec, [x for x in o if x["system"] in systems], uni, reg, a.candidate_system,
-                      a.baseline_system, a.exploratory, genaudio.matching(rows_s, systems))
+                      a.baseline_system, a.exploratory, genaudio.matching(rows_s, systems), adaptation)
     rep["comparison"] = {"type": "cross-backbone (declared)" if a.cross_backbone else "same backbone"
                          if any(bases.values()) else "base model not recorded", "base_models": bases,
                          "filter": sorted(only)[:50] if only is not None else None,

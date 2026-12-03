@@ -122,7 +122,21 @@ CAPABILITIES = [
        "items / seeds, Clopper-Pearson and paired intervals; outcomes PASS / WARN / FAIL / INCONCLUSIVE / "
        "UNSUPPORTED; hard integrity separate; --exploratory", "generation manifest, recognition records, extra "
        "observations, gate spec, registry", "report JSON", "content / speaker gates need registry cells; the paired "
-       "interval method is NOT CALIBRATED", module="stit.regress", docs="docs/regression.md"),
+       "interval method is NOT CALIBRATED; --adaptation backbone (or settings.adaptation) requires content "
+       "preservation (paired, per language), contrast preservation, completeness, prompt leakage and speaker "
+       "similarity, else INCONCLUSIVE, and makes uncalibrated languages exploratory", module="stit.regress",
+       docs="docs/regression.md"),
+    _c("training-contract", "command", EXPERIMENTAL, "prompt-target relation of every row of a voice-prompted TTS "
+       "manifest (overlapping / continuation / independent_same_speaker / different_speaker / reversed_segments / "
+       "no_prompt / unknown), continuation boundaries (gap, prompt duration, cut inside speech: energy estimate), "
+       "target transcript consistency (heuristics, WARNING at most), speaker identity, relation classes per role and "
+       "language (a role mixing classes across languages is flagged); manifest-only mode lists what was not "
+       "measured", "JSONL training / evaluation manifest (configurable field names), audio optional",
+       "report JSON, per-row JSONL (--rows-out); exit 1 on FAIL / unknown relations",
+       "deterministic classification; transcript checks are heuristics; the cut-in-speech check is an energy "
+       "estimate", invoke="stit training-contract MANIFEST [--policy backbone|evaluation] [--fields target=NAME,...] "
+       "[--manifest-only] [--rows-out ROWS.jsonl]", module="stit.training_contract",
+       docs="docs/case-study-replay-prompt-contract.md"),
     _c("observe-asr", "command", EXPERIMENTAL, "ORTHOGRAPHIC ASR observations: WER, CER, gross error, empty "
        "transcript, inserted head, prompt leak (text), missing / repeated endings (text_content); never phones",
        "generation-format manifest with requested text + stit.asr/0", "stit.observation/0 JSONL",
@@ -209,6 +223,9 @@ CAPABILITIES = [
        "content measures, real-speech calibration", "stit.recognition/0", "observations / cells"),
     _c("stit.regress", "module", EXPERIMENTAL, "outcome mapping of suite rows to PASS / WARN / FAIL / INCONCLUSIVE / "
        "UNSUPPORTED", "suite rows", "report"),
+    _c("stit.training_contract", "module", EXPERIMENTAL, "prompt-target relation classes, boundaries, transcript "
+       "heuristics, speaker identity and role composition of a voice-prompted TTS manifest", "JSONL manifest",
+       "report + per-row classes", docs="docs/case-study-replay-prompt-contract.md"),
     _c("stit.manifest", "module", STABLE, "manifest schema, grouping, field map, duplicates, split overlap, "
        "working-directory-dependent paths (integrity.path_cwd_only / path_ambiguous)", "JSONL", "rows + findings"),
     # ------------------------------------------------------------------ runners (outside the package)
@@ -317,6 +334,20 @@ CAPABILITIES = [
        "phones; a recogniser that cannot emit a mark cannot measure it: rescoring separates the two",
        "evaluation outputs + raw recogniser tokens", "rescore report", invoke="pytest tests/test_regress.py -k rescore",
        docs="docs/cases.md"),
+    _c("case:replay-self-prompt", "case", EXPERIMENTAL, "replay rows whose voice prompt is the target recording "
+       "itself (same path / content / prompt interval inside the target): relation overlapping, FAIL under the "
+       "backbone policy; rebuilt as prompt = start, target = rest they are continuation", "training manifest",
+       "training-contract FAIL", invoke="pytest tests/test_training_contract.py -k self_prompt",
+       docs="docs/case-study-replay-prompt-contract.md"),
+    _c("case:mixed-relation-in-role", "case", EXPERIMENTAL, "one role (e.g. replay) built differently per language "
+       "(some languages overlapping, others continuation): composition.mixed_relation_in_role", "training manifest",
+       "training-contract FAIL / WARNING", invoke="pytest tests/test_training_contract.py -k mixed",
+       docs="docs/case-study-replay-prompt-contract.md"),
+    _c("case:adapter-readout-without-preservation", "case", EXPERIMENTAL, "a backbone-adaptation readout with only "
+       "voice similarity and cap rate (no paired per-language content preservation) is INCONCLUSIVE, never PASS; "
+       "uncalibrated languages are exploratory", "generation manifest + observations + registry",
+       "regress rows (section adaptation)", invoke="pytest tests/test_training_contract.py -k adapter_readout",
+       docs="docs/case-study-replay-prompt-contract.md"),
     _c("case:cwd-relative-manifest", "case", STABLE, "relative audio paths that only resolve from one working "
        "directory", "manifest", "integrity FAIL", invoke="pytest tests/test_regress.py -k cwd", docs="docs/cases.md"),
 ]
