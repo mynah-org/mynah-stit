@@ -10,6 +10,10 @@ One JSON object per line. Recognised fields (anything else is kept in ``Row.extr
     latents_file  str    precomputed latents, relative to the manifest's directory               optional
     lang / language, corpus / source                                                              optional
 
+Manifests that use other names (``audio`` for the path, ``ipa`` for the transcript, ``text`` for the spelling) are
+read with a field map (``GroupRule.field_map``, CLI ``--field-map path=audio,transcript=ipa``); the original
+fields stay in ``Row.extra``.
+
 The language and corpus of a row come from its fields when present, else from ``--lang-regex`` /
 ``--corpus-regex`` patterns on the path (first matching pattern wins, group 1), else "unknown".
 Nothing here reads audio and nothing ever writes to the dataset.
@@ -57,6 +61,7 @@ class GroupRule:
     lang_regex: tuple = ()
     corpus_regex: tuple = ()
     lang_map: dict = field(default_factory=dict)
+    field_map: dict = field(default_factory=dict)   # {standard field: field of this manifest}, e.g. path=audio
 
     def _from(self, d: dict, path: str, fields: tuple, patterns: tuple) -> str:
         for f in fields:
@@ -87,6 +92,9 @@ def parse_line(text: str, line: int, base: Path, rule: GroupRule) -> tuple:
     if not isinstance(d, dict):
         return None, [Finding("schema.json", FAIL, f"line {line}: not a JSON object", "one object per line",
                               examples=[line])]
+    for std, own in rule.field_map.items():          # a manifest that names the fields differently
+        if std not in d and own in d:
+            d[std] = d[own]
     missing = [k for k in REQUIRED if k not in d]
     if missing:
         return None, [Finding("schema.required", FAIL, f"line {line}: missing {', '.join(missing)}",
@@ -134,7 +142,49 @@ def load(path: str, rule: GroupRule | None = None, limit: int | None = None) -> 
             probs += p
             if r is not None:
                 rows.append(r)
+    probs += path_base_findings([(r.line, r.path) for r in rows], base)
     return rows, merge_findings(probs)
+
+
+def path_base_findings(entries: list, base: Path, cwd: Path | None = None, keep: int = 5) -> list:
+    """FAIL findings for relative paths whose meaning depends on the working directory (reads file metadata).
+
+    stit resolves a relative path against the manifest's directory. A consumer that resolves it against its working
+    directory instead finds other files, or none: a manifest that "works" from one directory and fails from another.
+    Two cases are hard integrity failures, because the data a run sees then depends on where it was started:
+    ``integrity.path_cwd_only`` (the file exists from the working directory, not from the manifest's directory) and
+    ``integrity.path_ambiguous`` (both exist and are different files). ``entries``: [(line, path as written)]."""
+    import os
+    cwd = Path(cwd or os.getcwd()).resolve()
+    if cwd == Path(base).resolve():
+        return []
+    only, amb = [], []
+    for line, p in entries:
+        if not p or Path(p).is_absolute():
+            continue
+        a, b = Path(base) / p, cwd / p
+        ea, eb = a.exists(), b.exists()
+        if eb and not ea:
+            only.append(f"line {line}: {p}")
+        elif ea and eb:
+            try:
+                if not os.path.samefile(a, b):
+                    amb.append(f"line {line}: {p}")
+            except OSError:
+                pass
+    out = []
+    if only:
+        out.append(Finding("integrity.path_cwd_only", FAIL,
+                           f"{len(only)} relative paths exist only from the current working directory, not from the "
+                           f"manifest's directory: the manifest works when started from one directory and fails "
+                           f"from another", "write absolute paths, or paths relative to the manifest's directory",
+                           examples=only[:keep], value=len(only)))
+    if amb:
+        out.append(Finding("integrity.path_ambiguous", FAIL,
+                           f"{len(amb)} relative paths name different files from the manifest's directory and from "
+                           f"the current working directory", "write absolute paths, or paths relative to the "
+                           "manifest's directory", examples=amb[:keep], value=len(amb)))
+    return out
 
 
 def merge_findings(found: list, keep: int = 5) -> list:

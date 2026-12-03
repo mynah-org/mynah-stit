@@ -1,0 +1,49 @@
+{
+ "_meta": {
+  "case": "case:tamil-geminate-label",
+  "what": "Documented expectations of Tamil spelling for the retroflex / alveolar distinctions a G2P must keep. They are checked against IPA labels word by word (stit inventory --orthography); they are never applied to a label.",
+  "category_basis": "HYPOTHESIS: no rule carries a category, so every finding stays a hypothesis until a reviewer cites a phonological source for it",
+  "known_defect": "a G2P wrote the alveolar geminate (the doubled alveolar-r letter) as retroflex stop + r; the uncorrected labels must give an INVESTIGATE finding on that grapheme and the corrected labels none",
+  "rule_kinds": "positional rules (expect) align spelling and IPA characters proportionally, which is approximate across scripts; count rules (count) compare per-word counts and need no alignment"
+ },
+ "ta": {
+  "rules": [
+   {
+    "g": "ற்ற",
+    "expect": [
+     "t"
+    ],
+    "note": "alveolar geminate: an alveolar stop (often followed by a trill), never the retroflex stop; positional rule (cross-script alignment is approximate)"
+   },
+   {
+    "g": "ட",
+    "count": [
+     "ʈ",
+     "ɖ"
+    ],
+    "note": "retroflex stop letter: one retroflex stop per letter (word-level count rule, no alignment)"
+   },
+   {
+    "g": "ள",
+    "count": [
+     "ɭ"
+    ],
+    "note": "retroflex lateral, one per letter"
+   },
+   {
+    "g": "ழ",
+    "count": [
+     "ɻ"
+    ],
+    "note": "retroflex approximant, one per letter"
+   },
+   {
+    "g": "ண",
+    "count": [
+     "ɳ"
+    ],
+    "note": "retroflex nasal, one per letter"
+   }
+  ]
+ }
+}

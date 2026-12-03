@@ -64,6 +64,8 @@ SUPPORT_MIN = 0.5
 MIN_TOKENS = 20
 MISS_SHARE = 0.5
 CONTEXT_GAP = 0.30
+COUNT_MIN_WORDS = 5      # count rules: excess words needed for an INVESTIGATE finding
+COUNT_SHARE = 0.01       # ... and their share of the words that hold the grapheme or the phones
 # word characters, apostrophes and combining marks (Yoruba ọ́ is ọ + U+0301 even in NFC; \w alone splits it).
 # The ranges cover the Latin combining blocks; ``_word_chars`` also keeps every other mark (categories Mn / Mc / Me),
 # so the vowel signs and the virama of Indic scripts (Tamil கற்றல்) stay inside their word.
@@ -256,6 +258,11 @@ def realisation(spell: str, ipa: str, a: int, b: int) -> str:
     return "".join(out)
 
 
+def _count_key(p: str) -> str:
+    """Coarse key without length and aspiration: what a count rule counts (pure)."""
+    return coarse_key(p).replace("ː", "").replace("ʰ", "").replace("ʱ", "")
+
+
 def _position(a: int, b: int, n: int) -> str:
     return "initial" if a == 0 else "final" if b == n else "medial"
 
@@ -268,8 +275,11 @@ def audit(rows, reference: dict | None = None, orthography: dict | None = None, 
     rows: dicts ``{"lang", "key", "ipa", "spelling" (optional), "weight" (optional float per utterance, or a list of
     one float per IPA word)}``; one row per UNIQUE utterance (the caller deduplicates, as ``stit.phonemes`` does).
     reference: ``merge_references(...)`` output (or a raw curated dict). orthography: ``{lang: {"rules": [{"g":
-    "sh", "expect": ["ʃ"], "cite": "...", "category": optional, "note": optional}]}}``. tokmap: ``{"phone_pieces":
-    {phone: [piece, ...]}, "trained": {piece: count}, "lang_pieces": {lang: {piece: count}}, "byte_prefix": "<0x"}``
+    "sh", "expect": ["ʃ"], "cite": "...", "category": optional, "note": optional}]}}``; a rule with ``"count":
+    [phones]`` instead of ``expect`` is a word-level COUNT rule (no alignment, any script): a word whose labels carry
+    more of those phones than the spelling writes the grapheme is an excess (long phones count twice).
+    tokmap: ``{"phone_pieces": {phone: [piece, ...]}, "trained": {piece: count}, "lang_pieces": {lang: {piece:
+    count}}, "byte_prefix": "<0x"}``
     produced with the real tokenizer by the caller (stdlib here)."""
     ref = merge_references(reference) if reference and not all("sources" in v for v in reference.values()) \
         else (reference or {})
@@ -278,7 +288,7 @@ def audit(rows, reference: dict | None = None, orthography: dict | None = None, 
         "utts": 0, "paired": 0, "unpaired": 0, "occ": collections.Counter(), "putts": collections.Counter(),
         "words": collections.defaultdict(set), "exp": collections.Counter(), "supra": collections.Counter(),
         "marks": collections.Counter(), "mark_ex": {}, "spacing": collections.Counter(), "nfd_forms": {},
-        "rules": {}, "ex": collections.defaultdict(list)})
+        "rules": {}, "counts": {}, "ex": collections.defaultdict(list)})
     for r in rows:
         L = r["lang"]
         s = S[L]
@@ -317,6 +327,28 @@ def audit(rows, reference: dict | None = None, orthography: dict | None = None, 
             s["unpaired"] += 1
             continue
         s["paired"] += 1
+        for rule in (x for x in rules if x.get("count")):        # word-level count rules (no alignment)
+            want = {_count_key(x) for x in rule["count"]}
+            st = s["counts"].setdefault(rule["g"], {"words": 0, "excess": 0, "deficit": 0, "excess_exp": 0.0,
+                                                    "utts": set(), "ex": [], "deficit_ex": []})
+            for sw, iw, wt in zip(sp, ipa_words, wlist):
+                ng = sw.count(rule["g"])
+                npn = sum(1 + ("ː" in p) for p in label_phones(unicodedata.normalize("NFC", iw))[0]
+                          if _count_key(p) in want)
+                if not ng and not npn:
+                    continue
+                st["words"] += 1
+                if npn > ng:
+                    st["excess"] += 1
+                    st["excess_exp"] += wt
+                    st["utts"].add(r["key"])
+                    if len(st["ex"]) < examples:
+                        st["ex"].append(f"{sw} -> {iw} ({rule['g']} x{ng}, {'/'.join(rule['count'])} x{npn})")
+                elif npn < ng:
+                    st["deficit"] += 1
+                    if len(st["deficit_ex"]) < examples:
+                        st["deficit_ex"].append(f"{sw} -> {iw}")
+        rules = [x for x in rules if not x.get("count")]
         graph = [x["g"] for x in rules]
         by_g = {x["g"]: x for x in rules}
         for sw, iw, wt in zip(sp, ipa_words, wlist):
@@ -494,8 +526,29 @@ def audit(rows, reference: dict | None = None, orthography: dict | None = None, 
             if len(rates) >= 2 and max(rates.values()) - min(rates.values()) >= CONTEXT_GAP:
                 F("context_dependent", "unknown", f"{L}: '{g}' hit rate by word position "
                   f"{ {p: round(v, 2) for p, v in rates.items()} }", INVESTIGATE, value=rates, cite=rule.get("cite"))
+        counts_out = {}
+        for g, st in s["counts"].items():
+            rule = next(x for x in orth[L]["rules"] if x["g"] == g)
+            share = st["excess"] / max(1, st["words"])
+            counts_out[g] = {"count": rule["count"], "cite": rule.get("cite"), "words": st["words"],
+                             "excess_words": st["excess"], "excess_share": round(share, 4),
+                             "deficit_words": st["deficit"], "excess_utts": len(st["utts"]),
+                             "excess_exposure": round(st["excess_exp"], 2), "examples": st["ex"],
+                             "deficit_examples": st["deficit_ex"]}
+            basis = "cited" if rule.get("category") and rule.get("cite") else "HYPOTHESIS"
+            if st["excess"] >= COUNT_MIN_WORDS and share >= COUNT_SHARE:
+                F("count_excess", rule.get("category") or "annotation_defect_candidate",
+                  f"{L}: {st['excess']} of {st['words']} words ({share:.1%}) carry more {'/'.join(rule['count'])} "
+                  f"than the spelling writes '{g}'; {len(st['utts'])} utterances, exposure {st['excess_exp']:.1f}",
+                  INVESTIGATE, basis=basis, value=round(share, 4), ex=st["ex"], cite=rule.get("cite"))
+            elif st["excess"]:
+                F("count_excess_minor", rule.get("category") or "unknown",
+                  f"{L}: {st['excess']} of {st['words']} words carry more {'/'.join(rule['count'])} than '{g}'",
+                  "INFO", basis=basis, value=round(share, 4), ex=st["ex"], cite=rule.get("cite"))
+        if rules_out or counts_out:
+            d["orthography"] = {"paired_utts": s["paired"], "unpaired_utts": s["unpaired"], "rules": rules_out,
+                                "count_rules": counts_out}
         if rules_out:
-            d["orthography"] = {"paired_utts": s["paired"], "unpaired_utts": s["unpaired"], "rules": rules_out}
             by_obs = collections.defaultdict(list)
             for g, ro in rules_out.items():
                 o, share, rule = dominant[(L, g)]

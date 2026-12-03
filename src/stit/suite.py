@@ -35,7 +35,8 @@ Three classes of rows, kept apart in code (``row["class"]``, ``row["compare"]["c
   interval stays in the row. Only ``compare.confirmatory: true`` with a ``compare.calibrated_by`` reference (the
   calibration study that licenses this row) restores PASS / FAIL / INCONCLUSIVE (INCONCLUSIVE then blocks like
   NOT_MEASURED). Rows keep proven failures, unknowns by cause (abstained / error / missing) and the policy rate.
-Boolean measures only in this slice (value true = the failure the test is about), except ``"kind": "content"``
+Boolean measures (value true = the failure the test is about), numeric measures turned into a failure flag by
+``fail_if`` (``{"op": "<", "value": 0.5}``), and ``"kind": "content"``
 tests: numeric CER / WER observations reported by ``stit.gross`` and screened by ``stit.tolerance`` against the
 owner engineering tolerance profile (``run_content``): non-blocking warnings and information only, never PASS / FAIL /
 HOLD from an uncalibrated interval.
@@ -110,14 +111,22 @@ def _select(obs: list, t: dict, system: str | None) -> dict:
     return out
 
 
-def _state(o) -> str:
-    """bad | ok | abstained | error | missing of one item's observation (pure)."""
+OPS = {">": lambda v, t: v > t, ">=": lambda v, t: v >= t, "<": lambda v, t: v < t, "<=": lambda v, t: v <= t}
+
+
+def _state(o, t: dict | None = None) -> str:
+    """bad | ok | abstained | error | missing of one item's observation (pure). A test with ``fail_if``
+    (``{"op": "<", "value": 0.5}``) turns a numeric value into a failure flag (e.g. a speaker similarity below a
+    threshold); a boolean value is used as it is."""
     if o is None:
         return "missing"
     if o["status"] == ABSTAINED:
         return "abstained"
     if o["status"] == ERROR:
         return "error"
+    fi = (t or {}).get("fail_if")
+    if fi and not isinstance(o["value"], bool):
+        return "bad" if OPS[fi["op"]](float(o["value"]), float(fi["value"])) else "ok"
     return "bad" if o["value"] is True else "ok"
 
 
@@ -145,7 +154,7 @@ def _compare(t: dict, items: list, co: dict, bo: dict, unit_of) -> dict:
     table: dict = {}
     pairs = []
     for i in items:
-        sc, sb = _state(co.get(i)), _state(bo.get(i))
+        sc, sb = _state(co.get(i), t), _state(bo.get(i), t)
         table[f"{sc}|{sb}"] = table.get(f"{sc}|{sb}", 0) + 1
         fc, fb = _failed(sc, t), _failed(sb, t)
         pairs.append((unit_of(i), None if fc is None else int(fc), None if fb is None else int(fb)))
@@ -197,7 +206,10 @@ def run_test(t: dict, cand: list, base: list | None, attempted: dict | None, reg
         groups.setdefault(_group(scope, by), []).append(item)
     ids_c = _identity(co)
     ids_b = _identity(bo) if bo is not None else None
-    nonbool = sorted(i for i, o in co.items() if o["status"] == MEASURED and not isinstance(o["value"], bool))
+    if t.get("fail_if") and t["fail_if"].get("op") not in OPS:
+        raise ValueError(f"{t['id']}: fail_if.op must be one of {sorted(OPS)}")
+    nonbool = [] if t.get("fail_if") else \
+        sorted(i for i, o in co.items() if o["status"] == MEASURED and not isinstance(o["value"], bool))
 
     def unit_of(i):                                 # the statistical unit: attempted "unit", else the observation's
         o = co.get(i) or (bo or {}).get(i)
@@ -206,7 +218,7 @@ def run_test(t: dict, cand: list, base: list | None, attempted: dict | None, reg
     for g in sorted(groups):
         items = groups[g]
         n = len(items)
-        st = [_state(co.get(i)) for i in items]
+        st = [_state(co.get(i), t) for i in items]
         cnt = {k: st.count(k) for k in ("bad", "ok", "abstained", "error", "missing")}
         fails = [_failed(x, t) for x in st]
         lo = sum(f is True for f in fails) / n if n else None
