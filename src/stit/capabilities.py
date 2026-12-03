@@ -189,6 +189,10 @@ CAPABILITIES = [
        "generated speech + probe weights", "contrast tokens JSONL (for contrast-validate) or scores",
        "contrast-validate on real, speaker-disjoint speech", deps=("torch", "transformers", "scipy"),
        invoke="python examples/runners/hidden_state_probe_runner.py --help"),
+    _c("examples/runners/vad_runner.py", "runner", EXPERIMENTAL, "Silero VAD (ONNX) speech segments per file: speech "
+       "seconds and share, lead / trail, segments; the cross-check of the energy estimates", "manifest with audio",
+       "stit.observation/0", "a cross-check, not a calibrated reference (a VAD can drop quiet endings too)",
+       deps=("onnxruntime",), invoke="python examples/runners/vad_runner.py --help"),
     # ------------------------------------------------------------------ schemas
     _c("stit.report/1", "schema", STABLE, "every command's report (header with versions, parameters, input sha256)",
        "-", "-"),

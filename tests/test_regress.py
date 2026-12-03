@@ -298,7 +298,7 @@ def test_capabilities_cover_every_command_schema_and_runner():
 
 
 def test_runner_scripts_have_help():
-    for p in ("phone_recognizer_runner.py", "hidden_state_probe_runner.py"):
+    for p in ("phone_recognizer_runner.py", "hidden_state_probe_runner.py", "vad_runner.py"):
         r = subprocess.run([sys.executable, str(ROOT / "examples" / "runners" / p), "--help"], capture_output=True,
                            text=True, env={**os.environ, "PYTHONPATH": str(ROOT / "src")})
         assert r.returncode == 0 and "usage" in r.stdout
@@ -401,3 +401,13 @@ def test_prompt_leak_calibration_from_planted_echo():
     reg = recognition.calibrate_leak(neg, pos, recs)
     c = reg["cells"][0]
     assert c["status"] == "validated" and c["tests"]["sensitivity"]["rate"] == 1.0
+
+
+def test_vad_segments_hysteresis_and_minimums():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("vad_runner", ROOT / "examples" / "runners" / "vad_runner.py")
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    pr = [0.1] * 10 + [0.9] * 20 + [0.4] * 2 + [0.9] * 10 + [0.1] * 2 + [0.9] * 3 + [0.1] * 10
+    segs = m.segments(pr)              # 0.4 stays speech (hysteresis); a 64 ms gap is filled, so one segment
+    assert len(segs) == 1 and abs(segs[0][0] - 0.32) < 1e-9 and abs(segs[0][1] - 47 * 0.032) < 1e-9
