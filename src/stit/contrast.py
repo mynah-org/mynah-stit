@@ -127,8 +127,10 @@ def shuffled(toks: list, n: int = 200, seed: int = 2) -> dict:
 
 def validate(toks: list, evaluator: dict, measure: str, lang: str, feature: str, min_tokens: int = 20,
              min_auc_low: float = 0.75, max_null_mean: float = 0.55, min_bacc: float = 0.7, source: str = "",
-             date: str = "") -> dict:
-    """Calibration cells per context and for all contexts (pure). Returns a stit.calibration/0 registry."""
+             date: str = "", selected_on: str | None = None) -> dict:
+    """Calibration cells per context and for all contexts (pure). Returns a stit.calibration/0 registry.
+    ``selected_on`` (prespecified | fit | heldout): how the cue's configuration (e.g. a probe layer) was chosen; when
+    given, every tested cell carries the ``config_fixed_before_heldout`` test (heldout -> rejected)."""
     cells, groups = [], {"*": toks}
     for c in sorted({t.get("context") for t in toks}, key=str):
         groups[c] = [t for t in toks if t.get("context") == c]
@@ -165,6 +167,8 @@ def validate(toks: list, evaluator: dict, measure: str, lang: str, feature: str,
                 not_run["unseen_corpus"] = "a corpus holds only one class"
         else:
             not_run["unseen_corpus"] = f"{len(corpora)} corpora in this group (needs 2)"
+        if selected_on is not None:
+            tests["config_fixed_before_heldout"] = calibration.selection_test(selected_on)
         c = calibration.cell(evaluator, measure, tests, lang=lang, feature=feature,
                              condition=None if ctx == "*" else ctx, source=source, date=date)
         c["threshold"] = youden(pos, neg)

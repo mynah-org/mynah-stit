@@ -302,3 +302,84 @@ def test_runner_scripts_have_help():
         r = subprocess.run([sys.executable, str(ROOT / "examples" / "runners" / p), "--help"], capture_output=True,
                            text=True, env={**os.environ, "PYTHONPATH": str(ROOT / "src")})
         assert r.returncode == 0 and "usage" in r.stdout
+
+
+# --------------------------------------------------------------------------------------------- later cases
+def test_case_heldout_config_selection_is_rejected():
+    """case:heldout-config-selection: a configuration chosen on the held-out data cannot validate a cell."""
+    import random
+
+    from stit import contrast
+    rng = random.Random(3)
+    toks = [{"cls": c, "value": rng.gauss(1.0 if c == "marked" else 0.0, 0.3), "word": f"w{i % 40}",
+             "corpus": "AB"[i % 2], "context": "medial"} for i, c in enumerate(["marked", "plain"] * 100)]
+    ev = contrast.evaluator("probe:L12")
+    ok = contrast.validate(toks, ev, "score", "ta", "retroflex", selected_on="prespecified")
+    bad = contrast.validate(toks, ev, "score", "ta", "retroflex", selected_on="heldout")
+    assert {c["status"] for c in ok["cells"] if c["tests"]} == {"validated"}
+    assert {c["status"] for c in bad["cells"] if c["tests"]} == {"rejected"}
+    assert all(not c["tests"]["config_fixed_before_heldout"]["pass"] for c in bad["cells"] if c["tests"])
+
+
+def _effect_obs(cand_rate, n=60):
+    from stit import observation as O
+    ev = {"name": "probe", "version": "1", "config_sha256": None, "weights_sha256": None}
+    obs, uni = [], {}
+    for i in range(n):
+        k = f"w{i}#s1"
+        uni[k] = {"lang": "ta", "condition": "novel_word", "unit": f"w{i}"}
+        obs.append(O.make(k, "base", ev, "target_missed", True, lang="ta", cluster=f"w{i}"))
+        obs.append(O.make(k, "cand", ev, "target_missed", i >= cand_rate * n, lang="ta", cluster=f"w{i}"))
+    return obs, uni, ev
+
+
+def test_case_no_effect_from_uncalibrated_evaluator_is_refused():
+    """case:no-effect-from-uncalibrated: an effect gate gives no 'no effect' reading without a usable cell."""
+    t = {"id": "acq.target", "section": "content", "measure": "target_missed", "evaluator": "probe", "by": "lang",
+         "expect": "improvement", "needs": ["real_speech"], "min_n": 10,
+         "compare": {"margin": 0.1, "min_units": 10, "min_items": 20}}
+    spec = {"schema": "stit.suite/0", "tests": [t]}
+    obs, uni, ev = _effect_obs(0.0)                       # the candidate never improves
+    weak = calibration.registry([calibration.cell(ev, "target_missed", {"real_speech": {"auc": 0.72, "pass": False}},
+                                                  lang="ta")])
+    r = regress.run(spec, obs, uni, weak, "cand", "base")["rows"][0]
+    assert r["outcome"] == "UNSUPPORTED" and r["conclusion"] == "refused"
+    r = regress.run(spec, obs, uni, None, "cand", "base")["rows"][0]
+    assert r["conclusion"] == "refused"
+    good = calibration.registry([calibration.cell(ev, "target_missed", {"real_speech": {"auc": 0.99, "pass": True}},
+                                                  lang="ta")])
+    r = regress.run(spec, obs, uni, good, "cand", "base")["rows"][0]
+    assert r["outcome"] == "FAIL" and r["conclusion"] == "no_effect"
+    obs2, uni2, _ = _effect_obs(0.6)                       # 60 % of the target words now realised
+    r = regress.run(spec, obs2, uni2, good, "cand", "base")["rows"][0]
+    assert r["outcome"] == "PASS" and r["conclusion"] == "effect_shown"
+    with pytest.raises(ValueError):
+        regress.run({"schema": "stit.suite/0", "tests": [dict(t, needs=[])]}, obs, uni, good, "cand", "base")
+
+
+def test_preflight_fails_on_hard_integrity_and_speaker_overlap(tmp_path):
+    from stit import preflight
+    for i in range(4):
+        write(tmp_path / f"a{i}.wav", tone(0.5))
+    tr = [{"audio": f"a{i}.wav", "duration": 0.7, "ipa": "pʌʈri", "text": "பற்றி", "language": "ta",
+           "speaker": f"s{i % 2}"} for i in range(3)]
+    ev = [{"audio": "a3.wav", "duration": 0.7, "ipa": "kʌɳ", "text": "கண்", "language": "ta", "speaker": "s9"}]
+    (tmp_path / "train.jsonl").write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in tr))
+    (tmp_path / "eval.jsonl").write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in ev))
+    from stit.manifest import GroupRule
+    rule = GroupRule(field_map={"path": "audio", "transcript": "ipa"})
+    rules = str(ROOT / "cases" / "inventory" / "ta_orthography.json")
+    ro = [{"name": "ta retroflex probe", "evaluator": {"name": "probe", "version": "1"}, "measure": "score",
+           "lang": "ta", "feature": "ɭ|l"}]
+    ok = preflight.run(str(tmp_path / "train.jsonl"), str(tmp_path / "eval.jsonl"), rule, orthography=rules,
+                       readout_spec=ro)
+    assert not ok["hard_fail"] and ok["readouts"][0]["status"] == "INCONCLUSIVE_IN_ADVANCE"
+    assert ok["labels"]["ta"]["orthography"]["ட"]["excess_words"] == 3
+    ev[0]["speaker"] = "s0"                                 # a training speaker in eval
+    ev.append({"audio": "missing.wav", "duration": 0.7, "ipa": "a", "language": "ta", "speaker": "s9"})
+    (tmp_path / "eval.jsonl").write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in ev))
+    bad = preflight.run(str(tmp_path / "train.jsonl"), str(tmp_path / "eval.jsonl"), rule)
+    checks = {f["check"] for f in bad["findings"] if f["level"] == "FAIL"}
+    assert bad["hard_fail"] and "preflight.speaker_overlap" in checks
+    assert main(["preflight", str(tmp_path / "train.jsonl"), "--valid", str(tmp_path / "eval.jsonl"),
+                 "--field-map", "path=audio,transcript=ipa", "--quiet"]) == 1

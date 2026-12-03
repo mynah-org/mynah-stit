@@ -51,6 +51,20 @@ def refusal(evaluator: dict, measure: str) -> str | None:
     return None
 
 
+SELECTED_ON = ("prespecified", "fit", "heldout")
+
+
+def selection_test(selected_on: str, what: str = "configuration") -> dict:
+    """The ``config_fixed_before_heldout`` test (pure). A configuration (probe layer, threshold, window, feature set)
+    chosen by looking at the held-out data inflates the held-out score: such a calibration is rejected. Choose it
+    before the held-out data is read (``prespecified``) or on the fitting data only (``fit``)."""
+    if selected_on not in SELECTED_ON:
+        raise ValueError(f"selected_on must be one of {SELECTED_ON}")
+    return {"selected_on": selected_on, "what": what, "pass": selected_on != "heldout",
+            "reason": "" if selected_on != "heldout" else
+            f"the {what} was chosen on the held-out data: its held-out score is biased upward"}
+
+
 def cell(evaluator: dict, measure: str, tests: dict, lang="*", feature=None, condition=None, source: str = "",
          date: str = "") -> dict:
     """A calibration cell whose status follows from its tests (pure): no tests -> not_tested, any failed test ->

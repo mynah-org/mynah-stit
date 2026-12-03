@@ -11,6 +11,8 @@ no data), a rule or fixture under `cases/` where one is needed, a calibration ce
 | `case:tamil-retroflex-probe` | calibration (evaluator validity) | `tests/test_contrast.py` (validation logic) | per pair and context: validated only when the word-bootstrap AUC lower bound, the permutation null, unseen words and unseen speaker groups all pass |
 | `case:unemittable-phones` | calibration (UNSUPPORTED) | `tests/test_regress.py::test_case_unemittable_phones_are_unsupported` | a phone outside the recogniser's inventory, or never emitted where real speech has it, gives a rejected cell and an UNSUPPORTED gate |
 | `case:quiet-voice-prompt` | regression fixture (input defect) | `tests/test_regress.py::test_case_quiet_voice_prompt_is_an_input_defect` | a near-silent voice prompt FAILs `prompt.near_silent` (preconditions), separately from the model's gates |
+| `case:heldout-config-selection` | calibration (evaluator validity) | `tests/test_regress.py::test_case_heldout_config_selection_is_rejected` | a configuration (e.g. a probe layer) chosen on the held-out set gives a failed `config_fixed_before_heldout` test: every such cell is rejected |
+| `case:no-effect-from-uncalibrated` | regression gate | `tests/test_regress.py::test_case_no_effect_from_uncalibrated_evaluator_is_refused` | an effect gate (`expect: improvement`) without a usable cell is UNSUPPORTED with `conclusion: refused`; only a calibrated evaluator can give `no_effect` |
 | `case:cwd-relative-manifest` | integrity | `tests/test_regress.py::test_case_cwd_relative_manifest` | relative paths that exist only from the working directory: `integrity.path_cwd_only` FAIL; from the manifest's directory: nothing |
 
 Two further cases are covered by the generated-audio tests: missing generated audio is a hard integrity FAIL that
@@ -75,3 +77,18 @@ A manifest whose relative audio paths were written relative to the author's work
 passes from that directory and fails from any other. Every manifest loader in stit (`stit.manifest.load`,
 `stit.genaudio.load`) reports it as `integrity.path_cwd_only` (or `integrity.path_ambiguous` when both resolutions
 exist and differ).
+
+## case:heldout-config-selection
+
+A hidden-state probe's layer was chosen as the one with the best held-out AUC, and that same AUC was reported as its
+calibration. Choosing any configuration on the held-out data biases the held-out score upward. A calibration must
+fix its configuration before the held-out data is read (`prespecified`) or choose it on the fitting data (`fit`):
+`stit contrast-validate --config-selected-on heldout` rejects every cell.
+
+## case:no-effect-from-uncalibrated
+
+An acquisition readout ("is the new sound realised on novel words?") was judged "not shown" with a band-energy probe
+whose real-speech AUC was below the bar; re-read with validated probes, the effect was shown. A "no effect"
+conclusion is a claim like any other: it needs an evaluator that can see the effect. In `stit regress`, a gate with
+`"expect": "improvement"` must declare `needs`; without a usable cell its outcome is UNSUPPORTED with
+`conclusion: refused`, and `no_effect` is produced only from a calibrated evaluator.

@@ -29,7 +29,10 @@ Statistics. Absolute rates carry an exact Clopper-Pearson 95 % interval. Paired 
 (per-unit mean differences, t interval, rule of three, minimum evidence, the abstention-excess guard). The paired
 interval method itself is NOT CALIBRATED on real checkpoint pairs (measured 6-8 % false FAIL at the margin against
 2.5 % nominal, docs/capabilities.md): every paired row says so, unless the gate declares
-``compare.calibrated_by``. ``--exploratory`` reports every outcome and promotes nothing (verdict INFO, exit 0).
+``compare.calibrated_by``. An EFFECT gate (``"expect": "improvement"``, e.g. acquisition of a sound) must
+declare ``needs``; without a usable cell its outcome is UNSUPPORTED with ``conclusion: refused``: a "no effect"
+reading from an absent or below-bar evaluator is never produced. ``--exploratory`` reports every outcome and promotes
+nothing (verdict INFO, exit 0).
 """
 from __future__ import annotations
 
@@ -164,13 +167,38 @@ def _paired(row: dict) -> tuple | None:
         f"95 % interval {c.get('interval95')}, margin {c.get('margin')}: {c.get('reason', '')}"
 
 
+def _effect(row: dict, t: dict) -> dict:
+    """An effect gate (``"expect": "improvement"``): did the candidate fail LESS than the baseline by at least
+    ``compare.margin``? PASS = effect shown (the whole paired interval below -margin); FAIL = no effect of that size
+    (the whole interval above -margin); otherwise INCONCLUSIVE. Reached only with a usable calibration."""
+    c = row.get("compare") or {}
+    iv, m = c.get("interval95"), (t.get("compare") or {}).get("margin", 0.05)
+    if not iv or iv[0] is None:
+        row.update(outcome=INCONCLUSIVE, conclusion="undecided", reason=f"no paired interval: {c.get('reason')}")
+    elif iv[1] < -m:
+        row.update(outcome=OUT_PASS, conclusion="effect_shown",
+                   reason=f"paired interval {iv} entirely below -{m}: the candidate fails less by at least {m}")
+    elif iv[0] > -m:
+        row.update(outcome=OUT_FAIL, conclusion="no_effect",
+                   reason=f"paired interval {iv} entirely above -{m}: no improvement of {m} or more, with a "
+                          "calibrated evaluator")
+    else:
+        row.update(outcome=INCONCLUSIVE, conclusion="undecided", reason=f"paired interval {iv} straddles -{m}")
+    return row
+
+
 def outcome(row: dict, t: dict, cal: tuple | None) -> dict:
     """The outcome of one suite row (pure, in place)."""
     reasons = []
     if cal is not None:
         out, why = cal
         row.update(outcome=out, reason=why)
+        if t.get("expect") == "improvement":
+            row.update(conclusion="refused", reason=why + "; an evaluator without a usable calibration cell can show "
+                                                          "neither an effect nor its absence ('no effect' refused)")
         return row
+    if t.get("expect") == "improvement" and row.get("measurement_contract", "ok") == "ok":
+        return _effect(row, t)
     if row.get("verdict") == NOT_MEASURED and row.get("measurement_contract", "ok") != "ok":
         row.update(outcome=INCONCLUSIVE, reason=row["measurement_contract"])
         return row
@@ -204,6 +232,9 @@ def run(spec: dict, obs: list, attempted: dict, reg: dict | None, cand: str, bas
     """The regression report (pure). ``attempted``: ``stit.genaudio.attempted`` output."""
     rows_out = []
     for t in spec["tests"]:
+        if t.get("expect") == "improvement" and not t.get("needs"):
+            raise ValueError(f"{t['id']}: an effect gate must declare the calibration tests it needs (needs): a "
+                             "'no effect' conclusion from an uncalibrated evaluator is refused")
         uni = {k: v for k, v in attempted.items()
                if not t.get("kinds") or v.get("kind") in t["kinds"]}
         if not uni:
@@ -212,7 +243,7 @@ def run(spec: dict, obs: list, attempted: dict, reg: dict | None, cand: str, bas
                              "attempted": 0})
             continue
         sel = [o for o in obs if o["item"] in uni]
-        tt = {k: v for k, v in t.items() if k not in ("section", "kinds", "chance", "absolute")}
+        tt = {k: v for k, v in t.items() if k not in ("section", "kinds", "chance", "absolute", "expect")}
         try:
             rows = S.run_test(tt, sel, sel if base else None, uni, reg, cand, base)
         except ValueError as e:

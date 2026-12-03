@@ -389,6 +389,8 @@ def build_parser() -> argparse.ArgumentParser:
     cv.add_argument("--min-auc-low", type=float, default=0.75)
     cv.add_argument("--min-bacc", type=float, default=0.7)
     cv.add_argument("--min-tokens", type=int, default=20)
+    cv.add_argument("--config-selected-on", choices=["prespecified", "fit", "heldout"],
+                    help="how the cue's configuration (e.g. probe layer) was chosen; heldout -> every cell rejected")
     cv.add_argument("--source", default="")
     cv.add_argument("--registry-out", required=True)
     _output(cv)
@@ -417,6 +419,24 @@ def build_parser() -> argparse.ArgumentParser:
     _output(at)
     _grouping(at)
 
+    pf = _sub(sub, "preflight", "EXPERIMENTAL: training-job preflight: hard integrity (paths, audio, duplicates, "
+              "train/eval overlap, speaker separation, plan status) fails the job; labels, exposure and evaluator "
+              "calibration are reported")
+    pf.add_argument("manifest", help="training manifest")
+    pf.add_argument("--valid", help="evaluation manifest")
+    pf.add_argument("--plan", help="a plan JSON with a 'status' field (anything but PASS fails)")
+    pf.add_argument("--speaker-field", default="speaker")
+    pf.add_argument("--speaker-disjoint", default="*", help="comma list of languages whose eval speakers must not "
+                    "train (default *: all; 'none' to skip)")
+    pf.add_argument("--orthography", help="orthography / count rules for the label audit")
+    pf.add_argument("--spelling-field", default="text")
+    pf.add_argument("--readouts", help="JSON list of evaluator readouts the job will use (see stit.preflight)")
+    pf.add_argument("--registry", action="append", help="calibration registry JSON (repeatable)")
+    pf.add_argument("--exposure-langs", help="comma list: exposure for these languages only")
+    pf.add_argument("--workers", type=int, default=1)
+    _output(pf)
+    _grouping(pf)
+
     ca = _sub(sub, "capabilities", "list every diagnostic, runner, schema, suite and case with its status, inputs, "
               "outputs, optional dependencies and required calibration (use this before writing a new check)")
     ca.add_argument("--kind", help="command | module | runner | schema | suite | case")
@@ -432,7 +452,7 @@ def _inputs(a) -> list:
     keys = ("manifest", "valid", "a", "b", "spec", "candidate", "baseline", "reference", "pairs", "consumed",
             "phoible", "orthography", "tokmap", "exposure",
             "tokenizer", "file", "lock", "proposal", "records", "batches", "items", "attempted", "rows",
-            "suite_file", "tokens")
+            "suite_file", "tokens", "plan", "readouts")
     out = [getattr(a, k) for k in keys if getattr(a, k, None)]
     reg = getattr(a, "registry", None)
     out += reg if isinstance(reg, list) else [reg] if reg else []
@@ -736,6 +756,18 @@ def _run(a) -> int:
         rep["manifest"] = a.manifest
         KIND_TEXT.setdefault("atlas", AT.text_lines)
         return _emit(rep, a)
+    if a.cmd == "preflight":
+        from . import calibration
+        from . import preflight as PF
+        sd = "*" if a.speaker_disjoint == "*" else set() if a.speaker_disjoint == "none" else \
+            set(a.speaker_disjoint.split(","))
+        reg = calibration.merge(*[calibration.load(p) for p in a.registry]) if a.registry else None
+        rep = PF.run(a.manifest, a.valid, _rule(a), a.speaker_field, sd, a.plan, a.orthography, a.spelling_field,
+                     json.loads(Path(a.readouts).read_text(encoding="utf-8")) if a.readouts else None, reg,
+                     a.exposure_langs.split(",") if a.exposure_langs else None, a.workers)
+        KIND_TEXT.setdefault("preflight", PF.text_lines)
+        code = _emit(rep, a)
+        return 1 if rep["hard_fail"] else code
     if a.cmd == "capabilities":
         from . import capabilities
         KIND_TEXT.setdefault("capabilities", capabilities.text_lines)
@@ -806,7 +838,8 @@ def _genaudio(a) -> int:
                 t["corpus"] = t["speaker_group"]
         ev = contrast.evaluator(a.evaluator, a.config_sha256, a.weights_sha256)
         reg = contrast.validate(toks, ev, a.measure, a.lang, a.feature, min_tokens=a.min_tokens,
-                                min_auc_low=a.min_auc_low, min_bacc=a.min_bacc, source=a.source)
+                                min_auc_low=a.min_auc_low, min_bacc=a.min_bacc, source=a.source,
+                                selected_on=a.config_selected_on)
         Path(a.registry_out).write_text(json.dumps(reg, indent=1, sort_keys=True, ensure_ascii=False) + "\n",
                                         encoding="utf-8")
         KIND_TEXT.setdefault("contrast_validate", lambda rep, T: T(rep["cells"], ["context", "status", "auc",

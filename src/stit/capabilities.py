@@ -72,6 +72,12 @@ CAPABILITIES = [
     _c("universe", "command", STABLE, "failure rates over the attempted items (missing results stay in the "
        "denominator)", "attempted list + per-item runs", "report JSON", module="stit.universe"),
     _c("profiles", "command", STABLE, "the registered model profiles and their rules", "-", "text"),
+    _c("preflight", "command", EXPERIMENTAL, "training-job preflight: hard integrity (schema, audio present and "
+       "readable, cwd-dependent paths, duplicates, train / eval overlap, speaker separation, plan status) FAILS the "
+       "job; label audit, exposure and evaluator-calibration status of the declared readouts are reported "
+       "(uncalibrated readouts INCONCLUSIVE in advance)", "train / eval manifests, plan, rules, readouts, registry",
+       "report JSON; exit 1 on a hard failure", "the readouts' cells decide what may be claimed",
+       module="stit.preflight", docs="docs/regression.md"),
     _c("capabilities", "command", EXPERIMENTAL, "this list: every capability with status, inputs, outputs, "
        "dependencies and calibration", "-", "report JSON", invoke="stit capabilities --format json",
        module="stit.capabilities", docs="docs/consolidation.md"),
@@ -230,6 +236,14 @@ CAPABILITIES = [
     _c("case:quiet-voice-prompt", "case", EXPERIMENTAL, "a near-silent voice prompt is an input defect caught by the "
        "prompt gates (output level tracks prompt level)", "generation manifest", "regress rows",
        invoke="pytest tests/test_regress.py -k prompt", docs="docs/cases.md"),
+    _c("case:heldout-config-selection", "case", EXPERIMENTAL, "a probe layer (or any evaluator configuration) "
+       "chosen on the held-out set inflates its calibration: such a cell is rejected", "contrast tokens + "
+       "--config-selected-on", "calibration cells", invoke="pytest tests/test_regress.py -k heldout",
+       docs="docs/cases.md"),
+    _c("case:no-effect-from-uncalibrated", "case", EXPERIMENTAL, "an acquisition readout judged 'not shown' with a "
+       "below-bar probe was reversed by validated probes: an effect gate refuses a 'no effect' conclusion without "
+       "a usable cell", "observations + registry", "regress rows (conclusion refused)",
+       invoke="pytest tests/test_regress.py -k no_effect", docs="docs/cases.md"),
     _c("case:cwd-relative-manifest", "case", STABLE, "relative audio paths that only resolve from one working "
        "directory", "manifest", "integrity FAIL", invoke="pytest tests/test_regress.py -k cwd", docs="docs/cases.md"),
 ]
