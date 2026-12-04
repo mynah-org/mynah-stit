@@ -1,0 +1,13 @@
+{"path": "wav/target/aa_00.wav", "duration": 4.5, "transcript": "tˤa sa ma", "lang": "aa", "speaker": "aa_s0"}
+{"path": "wav/target/aa_01.wav", "duration": 4.5, "transcript": "ma la ta", "lang": "aa", "speaker": "aa_s1"}
+{"path": "wav/target/aa_02.wav", "duration": 4.5, "transcript": "tˤi ku na", "lang": "aa", "speaker": "aa_s2"}
+{"path": "wav/target/aa_03.wav", "duration": 4.5, "transcript": "ka sa la", "lang": "aa", "speaker": "aa_s3"}
+{"path": "wav/target/aa_04.wav", "duration": 4.5, "transcript": "kʰi tˤa sa", "lang": "aa", "speaker": "aa_s0"}
+{"path": "wav/target/aa_05.wav", "duration": 4.5, "transcript": "tˤa sa ma", "lang": "aa", "speaker": "aa_s1"}
+{"path": "wav/target/aa_06.wav", "duration": 4.5, "transcript": "ma la ta", "lang": "aa", "speaker": "aa_s2"}
+{"path": "wav/target/aa_07.wav", "duration": 4.5, "transcript": "tˤi ku na", "lang": "aa", "speaker": "aa_s3"}
+{"path": "wav/target/aa_08.wav", "duration": 4.5, "transcript": "ka sa la", "lang": "aa", "speaker": "aa_s0"}
+{"path": "wav/target/aa_09.wav", "duration": 4.5, "transcript": "kʰi tˤa sa", "lang": "aa", "speaker": "aa_s1"}
+{"path": "wav/target/bb_02.wav", "duration": 4.0, "transcript": "na ma pa", "lang": "bb", "speaker": "bb_s2"}
+{"path": "wav/target/bb_06.wav", "duration": 4.0, "transcript": "pa na ma", "lang": "bb", "speaker": "bb_s1"}
+{"path": "wav/target/bb_09.wav", "duration": 4.0, "transcript": "pa ba ma", "lang": "bb", "speaker": "bb_s4"}

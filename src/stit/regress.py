@@ -46,7 +46,7 @@ OUT_PASS, OUT_WARN, OUT_FAIL, INCONCLUSIVE, UNSUPPORTED = "PASS", "WARN", "FAIL"
 ORDER = {OUT_PASS: 0, OUT_WARN: 1, UNSUPPORTED: 2, INCONCLUSIVE: 3, OUT_FAIL: 4}
 TO_LEVEL = {OUT_PASS: PASS, OUT_WARN: WARNING, OUT_FAIL: FAIL, INCONCLUSIVE: NOT_MEASURED, UNSUPPORTED: NOT_MEASURED}
 SECTIONS = ("integrity", "preconditions", "generation", "content", "content_asr", "speaker", "preservation",
-            "adaptation")
+            "eos", "adaptation")
 PAIRED_NOTE = ("paired interval method not calibrated on real checkpoint pairs (6-8 % false FAIL at the margin vs "
                "2.5 % nominal); declare compare.calibrated_by to cite a calibration study")
 
@@ -63,7 +63,17 @@ ADAPTATION_DIMENSIONS = {
     "completeness": "the requested content is complete (missing content / missing tail)",
     "prompt_leakage": "the voice prompt's content does not leak into the output",
     "speaker_similarity": "speaker similarity to the voice prompt",
+    "eos_calibration": "stopping after the adaptation, paired against the baseline on the same items: empty outputs, "
+                       "stop before the last reference phone, frame cap and long trailing silence, with a mandatory "
+                       "SHORT-utterance stratum (items of at most N requested phones)",
 }
+# Post-adaptation EOS calibration (case:post-adaptation-eos-short-utterances). A trainer that keeps the EOS head frozen
+# still moves the states the head reads; the failure found was a stop at frame 1-2 (an empty output) on short items
+# only, invisible in per-language pooled rates and in a bounded phone error. Every measure must be read on the short
+# stratum, paired against the immutable baseline; a missing stratum or measure leaves the dimension NOT MEASURED.
+EOS_MEASURES = ("empty", "last_phone_missing", "cap_hit", "long_trail")
+SHORT_PHONES = 16
+STRATUM_FIELD = "length"
 DEFAULT_DIMENSION = {"preservation.existing_languages": "content_preservation",
                      "preservation.sentences": "content_preservation", "content.missing": "completeness",
                      "asr.missing_tail": "completeness", "content.prompt_leak": "prompt_leakage",
@@ -78,24 +88,162 @@ def dimension(t: dict) -> str | None:
     return t.get("dimension") or DEFAULT_DIMENSION.get(t["id"])
 
 
-def adaptation_rows(rows: list, base: str | None) -> list:
+def eos_gates(short_phones: int = SHORT_PHONES, content_langs: list | None = None) -> list:
+    """The default gates of the ``eos_calibration`` dimension (pure): one per measure of ``EOS_MEASURES``, by length
+    stratum (``short`` = at most ``short_phones`` requested phones, ``long`` = more), PAIRED only (no absolute
+    release threshold: the release thresholds stay in the generation section). Margins are engineering defaults, not
+    calibrated harm thresholds: with no changed unit the paired bound is the rule of three, so a 0.02 margin needs
+    150 independent short items to PASS (fewer give INCONCLUSIVE ``low_power`` with the items needed). The
+    content-end measure needs a recogniser with a clean false-positive cell; ``content_langs`` restricts it to the
+    recogniser's calibrated languages (a pooled row needs a cell for every language in it)."""
+    def cmp(m):
+        return {"margin": m, "alpha": 0.05, "min_units": 10, "min_items": 20}
+    common = dict(by=STRATUM_FIELD, dimension="eos_calibration", absolute=False, min_n=10,
+                  short_phones=short_phones)
+    lp = dict(common, needs=["clean_fp"], abstain_as="unknown", max_abstain=1.0, compare=cmp(0.02))
+    if content_langs:
+        lp["langs"] = list(content_langs)
+    return [_t("eos.empty", "eos", "empty", "genaudio", **dict(common, compare=cmp(0.02))),
+            _t("eos.last_phone_missing", "eos", "last_phone_missing", "phone_content", **lp),
+            _t("eos.cap_hit", "eos", "cap_hit", "genaudio",
+               **dict(common, abstain_as="unknown", max_abstain=1.0, compare=cmp(0.02))),
+            _t("eos.long_trail", "eos", "long_trail", "genaudio",
+               **dict(common, abstain_as="unknown", max_abstain=1.0, compare=cmp(0.05)))]
+
+
+def stratify(attempted: dict, short_phones: int = SHORT_PHONES) -> dict:
+    """A copy of the attempted universe with ``length`` = short | long from ``n_phones`` (None without a requested
+    IPA: such an item belongs to no stratum) (pure)."""
+    return {k: dict(v, **{STRATUM_FIELD: None if v.get("n_phones") is None else
+                          "short" if v["n_phones"] <= short_phones else "long"}) for k, v in attempted.items()}
+
+
+def parse_acquired(spec) -> list:
+    """Acquired contrasts ``[{lang, marked, unmarked}]`` from ``LANG:MARKED|UNMARKED,...`` or a list of dicts
+    (pure)."""
+    if not spec:
+        return []
+    if isinstance(spec, list):
+        out = [dict(x) for x in spec]
+    else:
+        out = []
+        for part in str(spec).split(","):
+            lang, _, pair = part.strip().partition(":")
+            mk, _, un = pair.partition("|")
+            out.append({"lang": lang, "marked": mk, "unmarked": un})
+    for x in out:
+        if not x.get("lang") or not x.get("marked") or not x.get("unmarked"):
+            raise ValueError(f"acquired contrast {x}: expected LANG:MARKED|UNMARKED (e.g. kab:ħ|h)")
+    return out
+
+
+def power(row: dict, t: dict) -> dict | None:
+    """Why an INCONCLUSIVE gate row is inconclusive (pure): ``low_power`` (the estimate is inside the pass region but
+    the interval is too wide or the evidence too small; ``units_needed`` = independent items at which, with the same
+    estimate and spread, the interval would close: approximate, scaling the half-width as 1 / sqrt(n)) or
+    ``possible_effect`` (the estimate itself is outside the pass region: more items may confirm a real effect).
+    None when neither applies (calibration, measurement contract, effect gates)."""
+    if t.get("expect") == "improvement" or row.get("measurement_contract", "ok") != "ok":
+        return None
+    parts = row.get("outcome_parts") or {}
+    c = row.get("compare") or {}
+    iv, m = c.get("interval95"), c.get("margin")
+    if parts.get("paired") == INCONCLUSIVE and iv and iv[0] is not None and m is not None \
+            and c.get("mean_change") is not None:
+        est, lo, hi, n = c["mean_change"], iv[0], iv[1], c.get("units") or 0
+        base = {"basis": "paired", "estimate": est, "interval95": iv, "margin": m, "units": n}
+        if est >= m:
+            return dict(base, status="possible_effect", note="the estimate is at or beyond the margin: not a "
+                        "low-power pass; more independent items may confirm a real worsening")
+        if hi <= m:                                   # under the margin, below the minimum evidence
+            return dict(base, status="low_power", units_needed=max(n, c.get("min_units") or 0),
+                        items_needed=c.get("min_items"), note="interval under the margin but below the minimum "
+                                                              "evidence")
+        if str(c.get("bound", "")).startswith("rule of three"):
+            need = -(-3 // m) if m > 0 else None
+            return dict(base, status="low_power", units_needed=int(need) if need else None,
+                        note="no unit changed: rule of three, 3 / margin items")
+        half = hi - est
+        need = int(-(-n * (half / (m - est)) ** 2 // 1)) if m > est and n else None
+        return dict(base, status="low_power", units_needed=need,
+                    note="approximate: same estimate and spread, half-width scaled as 1 / sqrt(n)")
+    if parts.get("absolute") == INCONCLUSIVE and row.get("rate_ci95") and t.get("max_rate") is not None:
+        k_n = row.get("rate_basis", "").split(" of ")
+        n = int(k_n[1].split()[0]) if len(k_n) > 1 else row.get("measured") or 0
+        lo, hi = row["rate_ci95"]
+        mx = t["max_rate"]
+        rate = round(int(k_n[0]) / n, 6) if len(k_n) > 1 and n else None
+        if rate is None:
+            return None
+        base = {"basis": "absolute", "estimate": rate, "interval95": [lo, hi], "max_rate": mx, "items": n}
+        if rate > mx:
+            return dict(base, status="possible_effect", note="the observed rate is above max_rate")
+        need = int(-(-3 // mx)) if rate == 0 and mx > 0 else \
+            int(-(-n * ((hi - rate) / (mx - rate)) ** 2 // 1)) if mx > rate else None
+        return dict(base, status="low_power", items_needed=need,
+                    note="approximate (rule of three at a zero rate, else the half-width scaled as 1 / sqrt(n))")
+    return None
+
+
+def _paired_ok(r: dict) -> bool:
+    return ((r.get("compare") or {}).get("interval95") or [None])[0] is not None
+
+
+def _requirement(d: str, conf: list, mine: list, base, acquired: list, attempted: dict | None,
+                 short_phones: int) -> str:
+    """'' when dimension ``d`` is measured, else why not (pure)."""
+    if d == "content_preservation":
+        if base is None:
+            return "no baseline system: paired preservation against the immutable baseline cannot be measured"
+        if not [r for r in conf if r.get("by", "lang") == "lang" and _paired_ok(r)]:
+            return "no per-language confirmatory row with a computed paired interval" if mine else ""
+    if d == "eos_calibration":
+        if base is None:
+            return "no baseline system: the stopping measures must be paired against the immutable baseline"
+        if attempted is not None and not any(v.get(STRATUM_FIELD) == "short" for v in attempted.values()):
+            return (f"no short-utterance stratum: no attempted item has at most {short_phones} requested phones "
+                    "(or no requested IPA to count them); the early-stop failure appears on short items only")
+        miss = []
+        for m in EOS_MEASURES:
+            ok = [r for r in conf if r.get("measure") == m and str(r.get("group")) == "short" and _paired_ok(r)]
+            if not ok:
+                got = [r for r in mine if r.get("measure") == m and str(r.get("group")) == "short"]
+                miss.append(f"{m} ({got[0].get('outcome')}: {str(got[0].get('reason', ''))[:120]})" if got
+                            else f"{m} (no gate / no short row)")
+        if miss:
+            return "short stratum not measured with a paired interval for: " + "; ".join(miss)
+    if d == "contrast_preservation" and acquired:
+        miss = []
+        for a in acquired:
+            ok = [r for r in conf if (r.get("twin") or {}).get("marked") == a["marked"]
+                  and (r.get("twin") or {}).get("unmarked") == a["unmarked"] and _paired_ok(r)
+                  and (r.get("by", "lang") != "lang" or str(r.get("group")) == a["lang"])]
+            if not ok:
+                miss.append(f"{a['lang']}: {a['unmarked']} judged {a['marked']}")
+        if miss:
+            return ("twin confusion of the acquired contrasts not measured (acquiring a marked phone must not raise "
+                    "the rate at which its unmarked twin is judged marked; a gate with \"twin\": {marked, unmarked} "
+                    "paired against the baseline): " + "; ".join(miss))
+    return ""
+
+
+def adaptation_rows(rows: list, base: str | None, acquired: list | None = None, attempted: dict | None = None,
+                    short_phones: int = SHORT_PHONES) -> list:
     """One row per required backbone-adaptation dimension (pure). A dimension is MEASURED when at least one
     confirmatory row of a gate of that dimension has attempted items, a usable calibration and a kept measurement
-    contract (its own outcome, PASS to INCONCLUSIVE, stays in its section and decides there); content preservation
-    also needs a baseline, a per-language gate and a computed PAIRED interval. An unmeasured dimension is
-    INCONCLUSIVE (NOT MEASURED), which keeps the whole readout from passing."""
+    contract; content preservation also needs a baseline, a per-language gate and a computed PAIRED interval;
+    eos_calibration needs a baseline, a short-utterance stratum and a paired row of every ``EOS_MEASURES`` measure in
+    it; contrast_preservation, when acquired contrasts are declared, needs a paired twin-confusion row for each. An
+    unmeasured dimension is INCONCLUSIVE (NOT MEASURED). A measured dimension's outcome is the worst outcome of its
+    confirmatory gate rows; an INCONCLUSIVE one says whether it is ``low_power`` (with the independent items needed)
+    or a ``possible_effect``."""
     out = []
     for d, what in ADAPTATION_DIMENSIONS.items():
         mine = [r for r in rows if r.get("dimension") == d]
         conf = [r for r in mine if r.get("role", "confirmatory") == "confirmatory" and r.get("attempted")
                 and r.get("outcome") != UNSUPPORTED and r.get("measurement_contract") == "ok"]
         expl = sorted({str(r.get("group")) for r in mine if r.get("role") == "exploratory"})
-        why = ""
-        if d == "content_preservation":
-            if base is None:
-                why = "no baseline system: paired preservation against the immutable baseline cannot be measured"
-            conf = [r for r in conf if r.get("by", "lang") == "lang"
-                    and ((r.get("compare") or {}).get("interval95") or [None])[0] is not None]
+        why = _requirement(d, conf, mine, base, acquired or [], attempted, short_phones)
         if not why and not mine:
             why = "no gate of this dimension in the spec / no observation for it"
         elif not why and not conf:
@@ -105,14 +253,36 @@ def adaptation_rows(rows: list, base: str | None) -> list:
                "role": "confirmatory", "attempted": len(mine), "what": what,
                "exploratory_groups": expl}
         if why:
-            row.update(outcome=INCONCLUSIVE, status=NOT_MEASURED, reason=f"NOT MEASURED: {what}: {why}; a "
-                       "backbone-adaptation readout without it cannot pass")
+            row.update(outcome=INCONCLUSIVE, status=NOT_MEASURED, reason_code="not_measured",
+                       reason=f"NOT MEASURED: {what}: {why}; a backbone-adaptation readout without it cannot pass")
         else:
             langs = sorted({str(r.get("group")) for r in conf})
-            row.update(outcome=OUT_PASS, status="MEASURED", measured_groups=langs,
-                       reason=f"requirement met: measured by {sorted({r['test'] for r in conf})} for {langs}"
-                              + (f"; exploratory (never decides): {expl}" if expl else "")
-                              + "; the gates' own outcomes are in their sections")
+            deciding = [r for r in mine if r.get("role", "confirmatory") == "confirmatory" and r.get("attempted")]
+            worst = max((r["outcome"] for r in deciding), key=lambda o: ORDER[o])
+            row.update(outcome=worst, status="MEASURED", measured_groups=langs,
+                       gate_outcomes={f"{r['test']}[{r.get('group')}]": r["outcome"] for r in deciding})
+            note = (f"measured by {sorted({r['test'] for r in conf})} for {langs}"
+                    + (f"; exploratory (never decides): {expl}" if expl else ""))
+            if worst == INCONCLUSIVE:
+                inc = [r for r in deciding if r["outcome"] == INCONCLUSIVE]
+                pw = [r.get("power") or {} for r in inc]
+                if pw and all(p.get("status") == "low_power" for p in pw):
+                    need = [p.get("units_needed") or p.get("items_needed") for p in pw]
+                    need = max([x for x in need if x] or [None], key=lambda x: x or 0)
+                    row.update(reason_code="low_power", units_needed=need)
+                    note = (f"INCONCLUSIVE (low_power): every undecided gate has its estimate inside the pass region "
+                            f"with an interval too wide; about {need} independent items (units) needed at the same "
+                            f"estimate and spread (approximate): more independent evaluation items, not more "
+                            f"training; " + note)
+                elif any(p.get("status") == "possible_effect" for p in pw):
+                    row["reason_code"] = "possible_effect"
+                    note = ("INCONCLUSIVE (possible_effect): an estimate is at or beyond its threshold; this is not "
+                            "low power; " + note)
+                else:
+                    row["reason_code"] = "inconclusive"
+            elif worst == OUT_FAIL:
+                row["reason_code"] = "effect"
+            row["reason"] = note + "; the gates' own outcomes are in their sections"
         out.append(row)
     return out
 
@@ -304,15 +474,28 @@ def outcome(row: dict, t: dict, cal: tuple | None) -> dict:
 
 
 def run(spec: dict, obs: list, attempted: dict, reg: dict | None, cand: str, base: str | None = None,
-        exploratory: bool = False, matching: dict | None = None, adaptation: str | None = None) -> dict:
+        exploratory: bool = False, matching: dict | None = None, adaptation: str | None = None,
+        short_phones: int | None = None, acquired=None, eos_content_langs: list | None = None) -> dict:
     """The regression report (pure). ``attempted``: ``stit.genaudio.attempted`` output. ``adaptation="backbone"``:
     the candidate changes backbone weights; every dimension of ``ADAPTATION_DIMENSIONS`` must be measured (else the
-    readout is INCONCLUSIVE), and language rows an evaluator has no usable cell for are exploratory (never decide)."""
+    readout is INCONCLUSIVE), and language rows an evaluator has no usable cell for are exploratory (never decide).
+    In backbone mode the default ``eos_gates`` are added when the spec has no ``eos_calibration`` gate;
+    ``short_phones`` sets the short stratum (default ``SHORT_PHONES``, or the spec's ``short_phones``);
+    ``acquired`` (``LANG:MARKED|UNMARKED,...`` or the spec's ``acquired`` list) makes a paired twin-confusion gate per
+    acquired contrast part of contrast preservation."""
     if adaptation not in (None,) + ADAPTATION_KINDS:
         raise ValueError(f"adaptation must be one of {ADAPTATION_KINDS}")
     backbone = adaptation == "backbone"
+    short_phones = int(short_phones or spec.get("short_phones") or SHORT_PHONES)
+    acq = parse_acquired(acquired or spec.get("acquired"))
+    attempted = stratify(attempted, short_phones)
+    tests = list(spec["tests"])
+    eos_source = "spec"
+    if backbone and not any(dimension(t) == "eos_calibration" for t in tests):
+        tests += eos_gates(short_phones, eos_content_langs)
+        eos_source = "default eos_gates (added for a backbone adaptation)"
     rows_out = []
-    for t in spec["tests"]:
+    for t in tests:
         if t.get("expect") == "improvement" and not t.get("needs"):
             raise ValueError(f"{t['id']}: an effect gate must declare the calibration tests it needs (needs): a "
                              "'no effect' conclusion from an uncalibrated evaluator is refused")
@@ -325,7 +508,7 @@ def run(spec: dict, obs: list, attempted: dict, reg: dict | None, cand: str, bas
             continue
         sel = [o for o in obs if o["item"] in uni]
         tt = {k: v for k, v in t.items() if k not in ("section", "kinds", "chance", "absolute", "expect",
-                                                         "dimension")}
+                                                         "dimension", "twin", "short_phones")}
         try:
             rows = S.run_test(tt, sel, sel if base else None, uni, reg, cand, base)
         except ValueError as e:
@@ -339,7 +522,9 @@ def run(spec: dict, obs: list, attempted: dict, reg: dict | None, cand: str, bas
         for r in rows:
             r["section"] = t.get("section", "generation")
             by = t.get("by", "lang")
-            items = [k for k, v in uni.items() if (by == "all" or str(v.get(by) or "?") == r["group"])]
+            lsel = t.get("langs") or ["*"]
+            items = [k for k, v in uni.items() if (by == "all" or str(v.get(by) or "?") == r["group"])
+                     and ("*" in lsel or v.get("lang") in lsel)]
             langs = sorted({uni[k].get("lang") for k in items}, key=str) if by != "lang" else [r["group"]]
             cond = r["group"] if by == "condition" else t.get("condition")
             cal = _cal_outcome(reg, mine, t, langs, cond) if r.get("attempted") else None
@@ -350,7 +535,13 @@ def run(spec: dict, obs: list, attempted: dict, reg: dict | None, cand: str, bas
                           "calibration)" if others else " (no runner, or no input such as a voice prompt or a "
                                                          "recognition record)") + ": the gate cannot be evaluated")
             outcome(r, t, cal)
-            r["dimension"], r["by"] = dimension(t), by
+            r["dimension"], r["by"], r["measure"] = dimension(t), by, t["measure"]
+            if t.get("twin"):
+                r["twin"] = dict(t["twin"])
+            if r["outcome"] == INCONCLUSIVE:
+                pw = power(r, t)
+                if pw:
+                    r["power"], r["reason_code"] = pw, pw["status"]
             if backbone and by == "lang" and t.get("needs") and r["outcome"] == UNSUPPORTED:
                 r["role"] = "exploratory"
                 r["reason"] = f"{EXPLORATORY_NOTE}; {r.get('reason', '')}"
@@ -362,7 +553,7 @@ def run(spec: dict, obs: list, attempted: dict, reg: dict | None, cand: str, bas
                     r["chance_n"] = len(ch)
             rows_out.append(r)
     if backbone:
-        rows_out += adaptation_rows(rows_out, base)
+        rows_out += adaptation_rows(rows_out, base, acq, attempted, short_phones)
     secs = {}
     for r in rows_out:
         if r.get("role", "confirmatory") != "confirmatory":
@@ -374,7 +565,12 @@ def run(spec: dict, obs: list, attempted: dict, reg: dict | None, cand: str, bas
            "candidate": cand, "baseline": base, "exploratory": exploratory, "matching": matching,
            "adaptation": {"kind": adaptation or "none", "required": list(ADAPTATION_DIMENSIONS) if backbone else [],
                           "missing": [r["dimension"] for r in rows_out if r.get("section") == "adaptation"
-                                      and r.get("status") == NOT_MEASURED]},
+                                      and r.get("status") == NOT_MEASURED],
+                          "low_power": [r["dimension"] for r in rows_out if r.get("section") == "adaptation"
+                                        and r.get("reason_code") == "low_power"],
+                          "short_phones": short_phones, "eos_gates": eos_source if backbone else None,
+                          "acquired": acq,
+                          "short_stratum_items": sum(v.get(STRATUM_FIELD) == "short" for v in attempted.values())},
            "sections": {s: secs[s] for s in SECTIONS if s in secs}, "would_be": overall, "rows": rows_out,
            "counts": {o: sum(r["outcome"] == o for r in rows_out) for o in ORDER},
            "findings": [], "verdict": "INFO" if exploratory else TO_LEVEL[overall]}
@@ -400,10 +596,14 @@ def text_lines(rep: dict, T) -> list:
     out += T(rows, ["section", "gate", "group", "n", "rate", "ci95", "paired", "chance", "outcome"])
     for r in rep["rows"]:
         if r["outcome"] != OUT_PASS:
-            out.append(f"  {r['outcome']:<12} {r['test']} [{r.get('group')}]: {r.get('reason', '')[:300]}")
+            pw = r.get("power") or {}
+            tag = f" ({pw['status']}, units needed ~{pw.get('units_needed') or pw.get('items_needed')})" \
+                if pw.get("status") == "low_power" else f" ({pw['status']})" if pw else ""
+            out.append(f"  {r['outcome']:<12} {r['test']} [{r.get('group')}]{tag}: {r.get('reason', '')[:300]}")
     ad = rep.get("adaptation") or {}
     if ad.get("kind") == "backbone":
         out.append(f"backbone adaptation: required dimensions {ad['required']}; NOT MEASURED: {ad['missing'] or 'none'}"
-                   "; voice similarity and cap rate alone never pass")
+                   f"; low power: {ad.get('low_power') or 'none'}; short stratum <= {ad.get('short_phones')} phones: "
+                   f"{ad.get('short_stratum_items')} items; voice similarity and cap rate alone never pass")
     out.append(f"sections: {rep['sections']}; would be: {rep['would_be']}")
     return out

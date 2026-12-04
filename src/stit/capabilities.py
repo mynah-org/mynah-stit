@@ -123,9 +123,21 @@ CAPABILITIES = [
        "UNSUPPORTED; hard integrity separate; --exploratory", "generation manifest, recognition records, extra "
        "observations, gate spec, registry", "report JSON", "content / speaker gates need registry cells; the paired "
        "interval method is NOT CALIBRATED; --adaptation backbone (or settings.adaptation) requires content "
-       "preservation (paired, per language), contrast preservation, completeness, prompt leakage and speaker "
-       "similarity, else INCONCLUSIVE, and makes uncalibrated languages exploratory", module="stit.regress",
+       "preservation (paired, per language), contrast preservation (with a paired twin-confusion gate per contrast "
+       "declared with --acquired), completeness, prompt leakage, speaker similarity and EOS calibration (empty, last "
+       "phone not reached, cap, long trail, paired, with a mandatory short-utterance stratum, --eos-short-phones), "
+       "else INCONCLUSIVE, and makes uncalibrated languages exploratory; an undecided gate or dimension says "
+       "low_power (with the independent items needed) or possible_effect", module="stit.regress",
        docs="docs/regression.md"),
+    _c("coverage-loss", "command", EXPERIMENTAL, "what a manifest clean-up removed, per language: rows, unique "
+       "(unweighted) hours, speakers, phone inventory, tokens per phone, marked / unmarked contrast pairs (default "
+       "from the segmentation contract, plus --pair), segments that leave the vocabulary; FAIL / WARNING thresholds "
+       "configurable (default FAIL > 50 % unique hours lost or any language / phone / contrast member / vocabulary "
+       "segment lost, WARNING > 20 %)", "two JSONL manifests (before / after), durations in the rows or audio",
+       "report JSON + table; exit 1 on FAIL / NOT_MEASURED", "label counts and declared durations, not acoustics; "
+       "thresholds are engineering defaults; that a loss harmed a retrained model is a hypothesis",
+       invoke="stit coverage-loss BEFORE.jsonl AFTER.jsonl [--pair 'ħ|h'] [--manifest-only] [--config CFG.json]",
+       module="stit.coverage_loss", docs="docs/recipes-acquisition.md"),
     _c("training-contract", "command", EXPERIMENTAL, "prompt-target relation of every row of a voice-prompted TTS "
        "manifest (overlapping / continuation / independent_same_speaker / different_speaker / reversed_segments / "
        "no_prompt / unknown), continuation boundaries (gap, prompt duration, cut inside speech: energy estimate), "
@@ -223,6 +235,9 @@ CAPABILITIES = [
        "content measures, real-speech calibration", "stit.recognition/0", "observations / cells"),
     _c("stit.regress", "module", EXPERIMENTAL, "outcome mapping of suite rows to PASS / WARN / FAIL / INCONCLUSIVE / "
        "UNSUPPORTED", "suite rows", "report"),
+    _c("stit.coverage_loss", "module", EXPERIMENTAL, "per-language coverage before / after a manifest clean-up "
+       "(reuses stit.atlas and the segmentation contract)", "two JSONL manifests", "report",
+       docs="docs/recipes-acquisition.md"),
     _c("stit.training_contract", "module", EXPERIMENTAL, "prompt-target relation classes, boundaries, transcript "
        "heuristics, speaker identity and role composition of a voice-prompted TTS manifest", "JSONL manifest",
        "report + per-row classes", docs="docs/case-study-replay-prompt-contract.md"),
@@ -348,6 +363,22 @@ CAPABILITIES = [
        "uncalibrated languages are exploratory", "generation manifest + observations + registry",
        "regress rows (section adaptation)", invoke="pytest tests/test_training_contract.py -k adapter_readout",
        docs="docs/case-study-replay-prompt-contract.md"),
+    _c("case:post-adaptation-eos-short-utterances", "case", EXPERIMENTAL, "an adapter on a backbone whose EOS head "
+       "stays frozen moves the states the head reads: 1-2-frame (empty) outputs on SHORT items only, diluted in "
+       "per-language rates; the eos_calibration dimension reads empty / last phone / cap / long trail paired on a "
+       "mandatory short stratum; a missing stratum or measure is INCONCLUSIVE", "generation manifest (frames, ipa) + "
+       "observations", "regress rows (sections eos, adaptation)", invoke="pytest tests/test_adaptation_gate.py -k eos",
+       docs="docs/recipes-acquisition.md"),
+    _c("case:twin-confusion-after-acquisition", "case", EXPERIMENTAL, "acquiring a marked phone (e.g. a pharyngeal "
+       "fricative) raised the rate at which its unmarked twin (plain h) is judged marked; with --acquired, contrast "
+       "preservation needs a paired twin-confusion gate per contrast; a wide interval with the estimate in the pass "
+       "region is INCONCLUSIVE low_power with the items needed, apart from a possible effect",
+       "twin-cell observations from a calibrated probe", "regress rows (contrast_preservation)",
+       invoke="pytest tests/test_adaptation_gate.py -k 'twin or low_power'", docs="docs/recipes-acquisition.md"),
+    _c("case:cleaning-coverage-loss", "case", EXPERIMENTAL, "a conditioning clean-up that split recordings into prompt "
+       "and target removed a third of the hours overall, three quarters in one low-resource language, and rare "
+       "segments: coverage-loss FAILs it before training", "two manifests (fixture cases/coverage_loss/)",
+       "coverage-loss FAIL", invoke="pytest tests/test_coverage_loss.py", docs="docs/recipes-acquisition.md"),
     _c("case:cwd-relative-manifest", "case", STABLE, "relative audio paths that only resolve from one working "
        "directory", "manifest", "integrity FAIL", invoke="pytest tests/test_regress.py -k cwd", docs="docs/cases.md"),
 ]

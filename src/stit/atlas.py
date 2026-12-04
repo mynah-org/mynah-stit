@@ -196,9 +196,10 @@ def build(rows, weights: dict | None = None, lang_min: int = 100, thin: int = 20
             "verdict": "INFO"}
 
 
-def stream(manifest: str, rule=None, unique: bool = False):
-    """Rows {lang, ipa, key, seconds} streamed from a JSONL manifest, keeping only what the atlas needs (alignments
-    and other fields are dropped line by line, so a large manifest never sits in memory) (reads the manifest)."""
+def stream(manifest: str, rule=None, unique: bool = False, speaker_field: str = "speaker"):
+    """Rows {lang, ipa, key, seconds, start, speaker, has_duration} streamed from a JSONL manifest, keeping only what
+    the atlas and the coverage-loss audit need (alignments and other fields are dropped line by line, so a large
+    manifest never sits in memory) (reads the manifest)."""
     from .manifest import GroupRule
     rule = rule or GroupRule()
     seen = set()
@@ -217,7 +218,8 @@ def stream(manifest: str, rule=None, unique: bool = False):
                     continue
                 seen.add(k)
             yield {"lang": rule.lang(d, p), "ipa": d.get("transcript") or "", "key": p,
-                   "seconds": float(d.get("duration") or 0.0)}
+                   "seconds": float(d.get("duration") or 0.0), "start": d.get("start") or 0.0,
+                   "speaker": d.get(speaker_field), "has_duration": d.get("duration") is not None}
 
 
 def compare(a: dict, b: dict) -> dict:

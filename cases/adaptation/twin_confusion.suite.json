@@ -1,0 +1,39 @@
+{
+ "schema": "stit.suite/0",
+ "name": "twin confusion after acquiring a marked phone (synthetic language aa)",
+ "acquired": [
+  {
+   "lang": "aa",
+   "marked": "ħ",
+   "unmarked": "h"
+  }
+ ],
+ "tests": [
+  {
+   "id": "twin.aa.h_judged_ħ",
+   "section": "content",
+   "measure": "twin_judged_marked:ħ|h",
+   "evaluator": "probe",
+   "by": "lang",
+   "langs": [
+    "aa"
+   ],
+   "needs": [
+    "real_speech"
+   ],
+   "dimension": "contrast_preservation",
+   "twin": {
+    "marked": "ħ",
+    "unmarked": "h"
+   },
+   "absolute": false,
+   "min_n": 10,
+   "compare": {
+    "margin": 0.05,
+    "alpha": 0.05,
+    "min_units": 10,
+    "min_items": 20
+   }
+  }
+ ]
+}

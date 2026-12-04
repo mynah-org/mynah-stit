@@ -107,6 +107,17 @@ most), speaker identity, and the relation classes of every role per language (a 
 differently is flagged). Policy backbone: overlapping and different_speaker FAIL; unknown NOT_MEASURED."""
 
 
+COVERAGE_LOSS_NOTE = """coverage lost by a manifest clean-up (read-only; label counts and declared durations).
+
+Per language, BEFORE vs AFTER: rows, distinct rows, UNIQUE hours (distinct (path, start) rows, never weighted),
+speakers, phone inventory and tokens per phone (segmentation contract stit.ipa-seg/1), contrast pairs (default:
+marked phones whose plain base is in the inventory; plus --pair), and segments that leave the vocabulary.
+Defaults (stit.coverage_loss.CFG, engineering values, --config to change): FAIL when a language loses > 50 % of its
+unique hours, a language / phone / contrast member / vocabulary segment disappears; WARNING > 20 % hours or speakers
+lost, a contrast member under 20 tokens, a phone losing > 50 % of its tokens. Hours without a duration in the rows
+and no audio access are NOT MEASURED. Run it before any training on a cleaned manifest."""
+
+
 def _sub(sub, name: str, help: str, description: str | None = None) -> argparse.ArgumentParser:
     return sub.add_parser(name, help=help, description=description or help, epilog=EPILOG,
                           formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -392,8 +403,16 @@ def build_parser() -> argparse.ArgumentParser:
                       "comma list); recorded in the report header")
     rg.add_argument("--adaptation", choices=["backbone", "table", "none"], help="what the candidate changed. "
                     "backbone (also read from the candidate's settings.adaptation): content preservation (paired, "
-                    "per language, vs the baseline), contrast preservation, completeness, prompt leakage and speaker "
-                    "similarity must all be measured, else INCONCLUSIVE; uncalibrated languages are exploratory")
+                    "per language, vs the baseline), contrast preservation, completeness, prompt leakage, speaker "
+                    "similarity and EOS calibration (short-utterance stratum) must all be measured, else "
+                    "INCONCLUSIVE; uncalibrated languages are exploratory")
+    rg.add_argument("--eos-short-phones", type=int, help="backbone adaptation: items of at most this many requested "
+                    "phones form the mandatory short stratum of the EOS check (default 16, or the spec's "
+                    "short_phones)")
+    rg.add_argument("--eos-content-langs", help="comma list: restrict the default last-phone gate of the EOS check to "
+                    "these languages (the recogniser's calibrated ones)")
+    rg.add_argument("--acquired", help="acquired contrasts LANG:MARKED|UNMARKED,... (e.g. kab:ħ|h): contrast "
+                    "preservation then requires a paired twin-confusion gate per contrast (\"twin\" in the spec)")
     _output(rg)
 
     oas = _sub(sub, "observe-asr", "EXPERIMENTAL: orthographic ASR observations (WER, CER, gross, empty, inserted "
@@ -516,6 +535,22 @@ def build_parser() -> argparse.ArgumentParser:
     _output(pf)
     _grouping(pf)
 
+    cl = _sub(sub, "coverage-loss", "EXPERIMENTAL: what a manifest clean-up removed, per language: rows, unique "
+              "hours, speakers, phone inventory, tokens per phone, contrast pairs, segments leaving the vocabulary",
+              COVERAGE_LOSS_NOTE)
+    cl.add_argument("before", help="manifest before the clean-up (JSONL)")
+    cl.add_argument("after", help="manifest after the clean-up (JSONL)")
+    cl.add_argument("--speaker-field", default="speaker")
+    cl.add_argument("--pair", action="append", help="contrast pair MARKED|UNMARKED to audit in every language that "
+                    "has both members before (repeatable, or a comma list), e.g. 'ħ|h'")
+    cl.add_argument("--no-default-pairs", action="store_true", help="do not derive marked / unmarked pairs from the "
+                    "inventory (tˤ|t, kʰ|k, aː|a, ...)")
+    cl.add_argument("--manifest-only", action="store_true", help="read no audio: rows without a duration leave their "
+                    "language's hours NOT MEASURED")
+    cl.add_argument("--config", help="JSON overrides of stit.coverage_loss.CFG (thresholds, floors, levels)")
+    _output(cl)
+    _grouping(cl)
+
     tc = _sub(sub, "training-contract", "EXPERIMENTAL: prompt-target training contract of a voice-prompted TTS "
               "manifest", TRAINING_CONTRACT_NOTE)
     tc.add_argument("manifest", help="JSONL training or evaluation manifest")
@@ -572,7 +607,7 @@ def _inputs(a) -> list:
             "phoible", "orthography", "tokmap", "exposure",
             "tokenizer", "file", "lock", "proposal", "records", "batches", "items", "attempted", "rows",
             "suite_file", "tokens", "plan", "readouts", "evidence", "inventory_reference", "results", "per",
-            "vocab")
+            "vocab", "before", "after")
     flt = getattr(a, "filter", None)
     keys = keys + (("filter",) if flt and Path(flt).exists() else ())
     out = []
@@ -902,6 +937,13 @@ def _run(a) -> int:
         KIND_TEXT.setdefault("preflight", PF.text_lines)
         code = _emit(rep, a)
         return 1 if rep["hard_fail"] else code
+    if a.cmd == "coverage-loss":
+        from . import coverage_loss as CL
+        cfg = json.loads(Path(a.config).read_text()) if a.config else None
+        rep = CL.run(a.before, a.after, _rule(a), a.speaker_field, audio=not a.manifest_only,
+                     pairs=CL.parse_pairs(a.pair), use_default_pairs=not a.no_default_pairs, cfg=cfg)
+        KIND_TEXT.setdefault("coverage_loss", CL.text_lines)
+        return _emit(rep, a)
     if a.cmd == "training-contract":
         from . import training_contract as tcm
         fm = dict(x.split("=", 1) for x in (a.fields or "").split(",") if "=" in x)
@@ -1136,7 +1178,9 @@ def _genaudio(a) -> int:
     if adaptation not in (None,) + regress.ADAPTATION_KINDS:
         raise ValueError(f"settings.adaptation {adaptation!r}: expected one of {regress.ADAPTATION_KINDS}")
     rep = regress.run(spec, [x for x in o if x["system"] in systems], uni, reg, a.candidate_system,
-                      a.baseline_system, a.exploratory, genaudio.matching(rows_s, systems), adaptation)
+                      a.baseline_system, a.exploratory, genaudio.matching(rows_s, systems), adaptation,
+                      a.eos_short_phones, a.acquired,
+                      a.eos_content_langs.split(",") if a.eos_content_langs else None)
     rep["comparison"] = {"type": "cross-backbone (declared)" if a.cross_backbone else "same backbone"
                          if any(bases.values()) else "base model not recorded", "base_models": bases,
                          "filter": sorted(only)[:50] if only is not None else None,

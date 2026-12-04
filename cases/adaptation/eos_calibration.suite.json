@@ -1,0 +1,84 @@
+{
+ "schema": "stit.suite/0",
+ "name": "post-adaptation EOS calibration (default gates, short stratum <= 16 phones)",
+ "short_phones": 16,
+ "tests": [
+  {
+   "id": "eos.empty",
+   "section": "eos",
+   "measure": "empty",
+   "evaluator": "genaudio",
+   "by": "length",
+   "dimension": "eos_calibration",
+   "absolute": false,
+   "min_n": 10,
+   "short_phones": 16,
+   "compare": {
+    "margin": 0.02,
+    "alpha": 0.05,
+    "min_units": 10,
+    "min_items": 20
+   }
+  },
+  {
+   "id": "eos.last_phone_missing",
+   "section": "eos",
+   "measure": "last_phone_missing",
+   "evaluator": "phone_content",
+   "by": "length",
+   "dimension": "eos_calibration",
+   "absolute": false,
+   "min_n": 10,
+   "short_phones": 16,
+   "needs": [
+    "clean_fp"
+   ],
+   "abstain_as": "unknown",
+   "max_abstain": 1.0,
+   "compare": {
+    "margin": 0.02,
+    "alpha": 0.05,
+    "min_units": 10,
+    "min_items": 20
+   }
+  },
+  {
+   "id": "eos.cap_hit",
+   "section": "eos",
+   "measure": "cap_hit",
+   "evaluator": "genaudio",
+   "by": "length",
+   "dimension": "eos_calibration",
+   "absolute": false,
+   "min_n": 10,
+   "short_phones": 16,
+   "abstain_as": "unknown",
+   "max_abstain": 1.0,
+   "compare": {
+    "margin": 0.02,
+    "alpha": 0.05,
+    "min_units": 10,
+    "min_items": 20
+   }
+  },
+  {
+   "id": "eos.long_trail",
+   "section": "eos",
+   "measure": "long_trail",
+   "evaluator": "genaudio",
+   "by": "length",
+   "dimension": "eos_calibration",
+   "absolute": false,
+   "min_n": 10,
+   "short_phones": 16,
+   "abstain_as": "unknown",
+   "max_abstain": 1.0,
+   "compare": {
+    "margin": 0.05,
+    "alpha": 0.05,
+    "min_units": 10,
+    "min_items": 20
+   }
+  }
+ ]
+}

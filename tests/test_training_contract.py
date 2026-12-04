@@ -198,14 +198,28 @@ EV = {"phone": {"name": "phone_content", "version": "1"}, "spk": {"name": "spk",
       "probe": {"name": "probe", "version": "1"}}
 
 
-def _readout(n=80, cand_gross=0.0, langs=("aa", "zz")):
-    """Observations of a backbone-adaptation readout for a calibrated language (aa) and an uncalibrated one (zz)."""
+def _readout(n=320, cand_gross=0.0, langs=("aa", "zz"), short=160, cand_empty_short=0, twin=None):
+    """Observations of a backbone-adaptation readout for a calibrated language (aa) and an uncalibrated one (zz):
+    items i < ``short`` are short (6 requested phones), the others long (30). ``cand_empty_short``: short items the
+    candidate stops at once (empty, last phone missing). ``twin``: (base_rate, cand_rate) of the unmarked twin judged
+    marked in aa (measure twin_judged_marked:ħ|h)."""
     obs, uni = [], {}
     for lg in langs:
         for i in range(n):
             k = f"{lg}{i}#s1"
-            uni[k] = {"lang": lg, "condition": "sentence", "unit": f"{lg}{i}", "kind": "sentence"}
+            uni[k] = {"lang": lg, "condition": "sentence", "unit": f"{lg}{i}", "kind": "sentence",
+                      "n_phones": 6 if i < short else 30}
             for sy in ("base", "cand"):
+                stop = sy == "cand" and i < min(cand_empty_short, short)
+                for m in ("empty", "cap_hit", "long_trail"):
+                    obs.append(O.make(k, sy, {"name": "genaudio", "version": "1"}, m, stop and m == "empty",
+                                      lang=lg, cluster=f"{lg}{i}") if m != "cap_hit" else None)
+                obs = [x for x in obs if x is not None]
+                obs.append(O.make(k, sy, EV["phone"], "last_phone_missing", stop, lang=lg, cluster=f"{lg}{i}"))
+                if twin and lg == "aa":
+                    rate = twin[0] if sy == "base" else twin[1]
+                    obs.append(O.make(k, sy, EV["probe"], "twin_judged_marked:ħ|h", i < rate * n, lang=lg,
+                                      cluster=f"{lg}{i}"))
                 bad = sy == "cand" and i < cand_gross * n
                 obs.append(O.make(k, sy, EV["phone"], "gross_content", bad, lang=lg, cluster=f"{lg}{i}"))
                 obs.append(O.make(k, sy, EV["phone"], "content_missing", False, lang=lg, cluster=f"{lg}{i}"))
@@ -220,6 +234,9 @@ def _readout(n=80, cand_gross=0.0, langs=("aa", "zz")):
         calibration.cell(EV["phone"], "content_missing", {"clean_fp": ok, "chance": {"pass": True, "gap": 0.5}},
                          lang="aa"),
         calibration.cell(EV["phone"], "prompt_leak_flag", {"clean_fp": ok}, lang="aa"),
+        calibration.cell(EV["phone"], "last_phone_missing", {"clean_fp": ok}, lang="aa"),
+        calibration.cell(EV["probe"], "twin_judged_marked:ħ|h", {"real_speech": {"pass": True, "auc": 0.95}},
+                         lang="aa"),
         calibration.cell(EV["spk"], "speaker_sim", {"real_speech": {"pass": True, "auc": 0.99}}, lang="aa"),
         calibration.cell(EV["probe"], "contrast_lost", {"real_speech": {"pass": True, "auc": 0.95}}, lang="aa")])
     return obs, uni, reg
@@ -238,6 +255,7 @@ def _full_spec():
                   "needs": ["real_speech"], "dimension": "contrast_preservation",
                   "compare": {"margin": 0.05, "alpha": 0.05, "min_units": 10, "min_items": 20,
                               "calibrated_by": "synthetic test"}})
+    tests += regress.eos_gates(content_langs=["aa"])
     return {"schema": spec["schema"], "name": "backbone adaptation readout", "tests": tests}
 
 
@@ -251,7 +269,7 @@ def test_case_adapter_readout_without_preservation_is_inconclusive():
     rep = regress.run(voice_only, obs, uni, reg, "cand", "base", adaptation="backbone")
     assert rep["would_be"] == "INCONCLUSIVE" and rep["verdict"] == "NOT_MEASURED"
     assert set(rep["adaptation"]["missing"]) == {"content_preservation", "contrast_preservation", "completeness",
-                                                 "prompt_leakage"}
+                                                 "prompt_leakage", "eos_calibration"}
     assert all("NOT MEASURED" in r["reason"] for r in rep["rows"] if r["section"] == "adaptation"
                and r["outcome"] != "PASS")
     full = regress.run(_full_spec(), obs, uni, reg, "cand", "base", adaptation="backbone")

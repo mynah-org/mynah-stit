@@ -13,12 +13,14 @@ A generation manifest is JSONL, one row per generated file:
      "settings": {"cfg": 3.0},           # inference settings (recorded, never interpreted)
      "voice_prompt": "voices/sw.wav",    # optional voice prompt (prompt checks, output-vs-prompt level)
      "hit_cap": false,                   # optional: generation stopped at its frame cap (from the generator)
+     "frames": 41,                       # optional: generated frame count (from the generator)
      "observations": [{"measure": "voice_cos", "value": 0.98, "evaluator": {"name": "...", "version": "1"}}]}
 
 What this module measures (evaluator ``genaudio`` v1, over ``stit.acoustic`` v1 measures; energy estimates):
 
     integrity   audio_missing, audio_unreadable, audio_nonfinite (hard integrity: never statistical)
-    level       empty (active speech < ``empty_active_s``), near_silent (active level < -45 dBFS), very_quiet
+    level       empty (active speech < ``empty_active_s``, or ``frames`` <= ``empty_max_frames`` when the generator
+                reports its frame count: a stop at frame 1-2), near_silent (active level < -45 dBFS), very_quiet
                 (< -32 dBFS), clipped (clip share > 0.001)
     timing      long_lead (> 0.4 s), long_trail (> 0.5 s), internal_pause (> 0.3 s for <= 12 phones, else 0.6 s),
                 premature_end (< 0.045 s of active speech per requested phone), overlong (> 0.22 s per phone),
@@ -48,7 +50,8 @@ from .verdict import FAIL, INFO, Finding
 
 SCHEMA = "stit.generation/0"
 NAME, VERSION = "genaudio", "1"
-CFG = {"empty_active_s": 0.15, "near_silent_dbfs": -45.0, "quiet_dbfs": -32.0, "clip_frac": 0.001,
+CFG = {"empty_active_s": 0.15, "empty_max_frames": 2, "near_silent_dbfs": -45.0, "quiet_dbfs": -32.0,
+       "clip_frac": 0.001,
        "long_lead_s": 0.4, "long_trail_s": 0.5, "pause_short_s": 0.3, "pause_long_s": 0.6, "short_phones": 12,
        "premature_s_per_phone": 0.045, "overlong_s_per_phone": 0.22, "prompt_window_s": None,
        "prompt_level_dbfs": [-30.0, -14.0], "prompt_snr_db": 25.0, "prompt_near_silent_dbfs": -45.0}
@@ -140,13 +143,15 @@ def load(path: str, root: str | None = None, only: set | None = None) -> tuple:
 
 
 def attempted(rows: list) -> dict:
-    """The attempted universe for ``stit.suite`` ({key: {lang, condition, unit, kind}}), with the systems that
-    attempted each key (pure). Every key attempted by any system is in it, so an item one system lost stays in that
-    system's denominator."""
+    """The attempted universe for ``stit.suite`` ({key: {lang, condition, unit, kind, n_phones}}), with the systems
+    that attempted each key (pure). Every key attempted by any system is in it, so an item one system lost stays in
+    that system's denominator. ``n_phones``: requested phone count (``nphones`` of the row's ``ipa``; None without
+    one), used for the short-utterance stratum of the backbone-adaptation EOS check."""
     out = {}
     for r in rows:
         u = out.setdefault(r["key"], {"lang": r.get("lang"), "condition": r.get("condition"), "unit": str(r["item"]),
-                                      "kind": r.get("kind"), "systems": []})
+                                      "kind": r.get("kind"), "n_phones": nphones(r["ipa"]) if r.get("ipa") else None,
+                                      "systems": []})
         u["systems"].append(r["system"])
     return out
 
@@ -170,7 +175,9 @@ def flags(m: dict | None, row: dict, prompt: dict | None, cfg: dict | None = Non
         return out
     n = nphones(row.get("ipa") or "") if row.get("ipa") else None
     act = m.get("active_s_est") or 0.0
-    empty = bool(m.get("silent")) or act < c["empty_active_s"]
+    fr = row.get("frames")
+    empty = bool(m.get("silent")) or act < c["empty_active_s"] or (
+        isinstance(fr, (int, float)) and not isinstance(fr, bool) and fr <= c["empty_max_frames"])
     lvl = m.get("active_level_dbfs")
     out.update(empty=empty, near_silent=empty or lvl is None or lvl < c["near_silent_dbfs"],
                very_quiet=empty or lvl is None or lvl < c["quiet_dbfs"],

@@ -33,6 +33,9 @@ scripts:
     first_phone_bad   the best window does not start with the target's first phone (by ``condition`` = position)
     extra_material    transcript >= 1.6 x the requested phones for <= 12 requested phones (continuation)
     per / gross_content   phone error rate against the requested IPA (``stit.phonetics``) / per > 0.5
+    last_phone_missing  the output stopped before the last requested phone (truncation reading: some optimal
+                      alignment deletes it; a substitution counts as reached): the content-end measure of the
+                      backbone-adaptation EOS check
     prompt_leak       share of the transcript's phone 3-grams found in the voice prompt's transcript and not in the
                       requested text (needs a recognition record of the prompt, system "prompt");
                       prompt_leak_flag = prompt_leak > 0.2
@@ -222,6 +225,20 @@ def evaluator(recogniser: dict, cfg: dict | None = None) -> dict:
             "upstream": [recogniser_id(recogniser)]}
 
 
+def _dist(a: list, b: list) -> int:
+    c = P.error_rates(P.align(a, b))
+    return c["sub"] + c["del"] + c["ins"]
+
+
+def last_phone_missing(expected: list, observed: list) -> bool | None:
+    """True when the output stopped before the last expected phone, read as a truncation (pure): some optimal
+    alignment deletes that phone, i.e. dropping it from the reference lowers the edit distance by exactly one. A
+    substitution in last position counts as reached. None without an expected phone."""
+    if not expected:
+        return None
+    return _dist(expected[:-1], observed) == _dist(expected, observed) - 1
+
+
 def observe(rows: list, records: list, cfg: dict | None = None, equiv: dict | None = None) -> list:
     """Content observations of generation rows (``stit.genaudio.load`` rows) from recognition records (pure).
 
@@ -243,7 +260,8 @@ def observe(rows: list, records: list, cfg: dict | None = None, equiv: dict | No
         ev = evaluator(x["recogniser"], cfg)
         sc = dict(lang=r.get("lang"), condition=r.get("condition"), cluster=str(r["item"]))
         target, ipa = r.get("target_ipa") or r.get("ipa"), r.get("ipa")
-        names = ["content_dist", "content_missing", "first_phone_bad", "extra_material", "per", "gross_content"]
+        names = ["content_dist", "content_missing", "first_phone_bad", "extra_material", "per", "gross_content",
+                 "last_phone_missing"]
         if x.get("status", "MEASURED") != "MEASURED" or not target:
             why = x.get("reason") or "no requested IPA"
             st = x.get("status") if x.get("status", "MEASURED") != "MEASURED" else obs.ABSTAINED
@@ -255,9 +273,11 @@ def observe(rows: list, records: list, cfg: dict | None = None, equiv: dict | No
         n_hyp = len(hyp_segments(hyp)[0])
         cmp_ = compare(ipa or target, x)
         per = cmp_["counts"]["per"]
+        last = last_phone_missing(cmp_["expected_g2p"], cmp_["observed_recognition"])
         vals = {"content_dist": d, "content_missing": d > c["missing_dist"], "first_phone_bad": not first,
                 "extra_material": bool(n_hyp and n_hyp >= c["extra_ratio"] * n_req and n_req <= c["extra_max_phones"]),
-                "per": per, "gross_content": None if per is None else per > c["gross_per"]}
+                "per": per, "gross_content": None if per is None else per > c["gross_per"],
+                "last_phone_missing": last}
         for q in names:
             v = vals[q]
             out.append(obs.make(r["key"], r["system"], ev, q, v, obs.MEASURED if v is not None else obs.ABSTAINED,
@@ -377,7 +397,7 @@ def calibrate(real_rows: list, records: list, max_fp: float = 0.1, min_chance_ga
         by.setdefault((x["scope"]["lang"], x["measure"]), []).append(x["value"])
     cells = []
     for lang in sorted({k[0] for k in by}, key=str):
-        for m in ("content_missing", "first_phone_bad", "extra_material", "gross_content"):
+        for m in ("content_missing", "first_phone_bad", "extra_material", "gross_content", "last_phone_missing"):
             v = by.get((lang, m), [])
             ch = by.get((lang, f"{m}@chance"))
             tests = {}
