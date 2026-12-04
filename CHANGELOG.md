@@ -13,6 +13,18 @@ All notable changes to this project are documented here. The format follows
   leakage and speaker similarity, else INCONCLUSIVE; uncalibrated languages are exploratory. Cases
   `case:replay-self-prompt`, `case:mixed-relation-in-role`, `case:adapter-readout-without-preservation`;
   docs/case-study-replay-prompt-contract.md.
+- `stit regress --adaptation backbone`: a sixth required dimension, `eos_calibration` (empty outputs, last phone not
+  reached, frame cap, long trailing silence, paired against the baseline with a mandatory short-utterance stratum,
+  `--eos-short-phones`, `--eos-content-langs`; default gates added when the spec has none); twin confusion of every
+  acquired contrast (`--acquired LANG:MARKED|UNMARKED`, gates with `"twin"`) required inside contrast preservation;
+  undecided gates and dimensions report `low_power` (with the independent items needed) or `possible_effect`; a
+  dimension row carries the worst outcome of its gates. `genaudio`: `frames` <= 2 marks an output empty; the attempted
+  universe records `n_phones`. `recognition`: new measure `last_phone_missing` (truncation reading).
+- `stit coverage-loss` (`stit.coverage_loss`): what a manifest clean-up removed per language (rows, unique hours,
+  speakers, phones, tokens per phone, contrast pairs, segments leaving the vocabulary), configurable FAIL / WARNING
+  thresholds, manifest-only mode. Cases `case:post-adaptation-eos-short-utterances`,
+  `case:twin-confusion-after-acquisition`, `case:cleaning-coverage-loss`; docs/recipes-acquisition.md; case study 3
+  root cause now SUPPORTED by the matched correction.
 - `stit capabilities`: discovery of every command, module, runner, schema, suite and regression case (status,
   inputs, outputs, optional dependencies, required calibration); a test keeps it complete.
 - Generated-audio regression: `stit observe-audio`, `stit observe-recognition`, `stit calibrate-recognition`,

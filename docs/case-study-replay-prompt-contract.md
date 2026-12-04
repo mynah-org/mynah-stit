@@ -26,15 +26,37 @@ The first readouts reported voice similarity and the frame-cap rate only. Both l
 promotable. The damage appeared only when the readout added a PAIRED per-language phone error against the immutable
 baseline (same items, same seeds, base model vs adapted model) for every language, not just the new one.
 
-## Root cause: PROBABLE, to be confirmed
+## Root cause: SUPPORTED by a matched correction
 
 The backbone's training contract is: prompt = the START of a recording (its first few seconds), target = the REST of
 that recording (a continuation), or an independent recording of the same speaker. A `self_prompt` replay row gives the
 whole recording as prompt and the same whole recording as target, so the model is trained to reproduce its prompt.
-That this caused the damage is PROBABLE (the split by language matches the split by row construction, and the
-replay-only control isolates the replay rows), not VERIFIED: the confirming run (replay rebuilt as prompt = start,
-target = rest, against the same baseline) had not finished when this page was written. Until it has, keep the cause
-labelled PROBABLE.
+
+The first reading was PROBABLE (the split by language matched the split by row construction, and the replay-only
+control isolated the replay rows). The correction run then rebuilt the defective replay rows as prompt = start of the
+recording, target = the rest, kept the new-language data, the base model and the recipe, and read the result against
+the same immutable base model with paired per-language phone error on the other languages:
+
+| arm | defective replay rows | corrected replay rows |
+|---|---|---|
+| adapter with replay | +.068 [.048, .087] | −.021 [−.037, −.006] |
+| replay-only control | +.225 | +.007 [−.009, +.024] |
+
+With the rows corrected, the damage is gone in both arms and the new sounds are still acquired. The root cause is
+therefore SUPPORTED, with these limits stated:
+
+- evidence is a phone recogniser (calibrated for content in a few languages; the others are exploratory) and
+  hidden-state probes; **nobody listened** to the audio;
+- the comparison is not a single-variable change in every respect: the corrected evaluation also used rebuilt,
+  contract-compliant prompts (the defective evaluation rows had a window of the target as prompt), and the corrected
+  arms were first read at 1,500 training steps against 4,000 for the defective ones (earlier 1,500-step replications
+  of the defective recipe showed the same damage; a 4,000-step corrected adapter also preserved content);
+- one training seed per arm.
+
+Later readouts of the same adaptations with the full gate (below) found two further, unrelated issues that the
+content-only reading could not see: early stops on short items (`case:post-adaptation-eos-short-utterances`) and a
+twin confusion in a second acquired language (`case:twin-confusion-after-acquisition`); see
+[recipes-acquisition.md](recipes-acquisition.md).
 
 ## The two gates
 
@@ -65,19 +87,22 @@ identity (prompt speaker == target speaker when both are known; rows without bot
 ### After training: `stit regress --adaptation backbone`
 
 A candidate that changed backbone weights (declared with `--adaptation backbone`, or with `settings.adaptation:
-"backbone"` in its generation rows, which `--adaptation` cannot switch off) must measure five dimensions:
+"backbone"` in its generation rows, which `--adaptation` cannot switch off) must measure six dimensions:
 
 | dimension | measured by (default gate ids; or any gate with `"dimension"`) |
 |---|---|
 | content_preservation | `preservation.existing_languages` / `preservation.sentences`, per language, with a computed PAIRED interval against the baseline |
-| contrast_preservation | a gate with `"dimension": "contrast_preservation"` (a calibrated probe or recogniser cell) |
+| contrast_preservation | a gate with `"dimension": "contrast_preservation"` (a calibrated probe or recogniser cell); with `--acquired LANG:MARKED\|UNMARKED`, also a paired twin-confusion gate (`"twin"`) per acquired contrast |
 | completeness | `content.missing`, `asr.missing_tail` |
 | prompt_leakage | `content.prompt_leak`, `asr.prompt_leak` |
 | speaker_similarity | `speaker.preservation` |
+| eos_calibration | `eos.empty`, `eos.last_phone_missing`, `eos.cap_hit`, `eos.long_trail` (added by default), paired, with a mandatory short-utterance stratum (`--eos-short-phones`, default 16) |
 
 A dimension without a measured confirmatory row is an `adaptation.<dimension>` row with outcome INCONCLUSIVE
 (NOT MEASURED): the readout cannot pass, whatever voice similarity and cap rate say. Language rows whose evaluator has
 no usable calibration cell are `exploratory`: reported, never deciding, and never enough to measure a dimension.
+A measured dimension's row carries the worst outcome of its gates; an undecided one says whether it is `low_power`
+(estimate inside the pass region, interval too wide; with the independent items needed) or a `possible_effect`.
 
 ## Recovery procedure
 
@@ -88,12 +113,12 @@ no usable calibration cell are `exploratory`: reported, never deciding, and neve
 3. Re-run `stit training-contract`: no `overlapping` row, no mixed role, and the transcript heuristics read.
 4. Re-run the replay-only control against the IMMUTABLE baseline (the base model, never a previous adapter), with
    paired per-language content preservation on every existing language.
-5. Gate before promoting: `stit regress --adaptation backbone` with all five dimensions measured on the calibrated
+5. Gate before promoting: `stit regress --adaptation backbone` with all six dimensions measured on the calibrated
    languages. Do not promote on voice similarity and cap rate.
-6. When the confirming run is in, record its outcome next to this page's PROBABLE label (confirmed or not), in the
-   project that owns the data.
+6. Record the confirming run's outcome in the project that owns the data (here: SUPPORTED, see above).
 
 ## Permanent cases
 
-`case:replay-self-prompt`, `case:mixed-relation-in-role`, `case:adapter-readout-without-preservation`
+`case:replay-self-prompt`, `case:mixed-relation-in-role`, `case:adapter-readout-without-preservation`, and the later
+`case:post-adaptation-eos-short-utterances`, `case:twin-confusion-after-acquisition`, `case:cleaning-coverage-loss`
 ([cases.md](cases.md)); synthetic fixtures in `cases/training_contract/` and `cases/adaptation/`.

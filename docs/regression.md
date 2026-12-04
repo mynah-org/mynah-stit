@@ -188,6 +188,32 @@ deciding, never enough to measure a dimension. The mode is set by `--adaptation 
 `settings.adaptation` in the candidate's rows; a declared backbone adaptation cannot be switched off (exit 3).
 Voice similarity and cap rate alone never pass ([case-study-replay-prompt-contract.md](case-study-replay-prompt-contract.md)).
 
+Three later additions, each from a failure the first version of the gate could not see:
+
+- `eos_calibration` (sixth dimension; section `eos`). Default gates `eos.empty`, `eos.last_phone_missing`,
+  `eos.cap_hit`, `eos.long_trail` (`regress.eos_gates`, `cases/adaptation/eos_calibration.suite.json`), added in
+  backbone mode when the spec has no gate of this dimension. Each is grouped by length stratum (`by: "length"`:
+  `short` = at most `--eos-short-phones` requested phones, default 16, from the attempted universe's `n_phones`;
+  `long` = more) and is PAIRED only (margins .02 / .02 / .02 / .05, engineering defaults; with no changed unit the
+  bound is the rule of three, so 150 short items are needed to PASS at .02). The dimension needs a baseline, a short
+  stratum and a paired short row of every measure; otherwise INCONCLUSIVE (NOT MEASURED). `empty` is true for a
+  generator `frames` count <= 2 (`genaudio.CFG.empty_max_frames`) or near-zero active speech (energy estimate);
+  `last_phone_missing` is recogniser-based (some optimal alignment deletes the last requested phone; a substitution
+  counts as reached) and needs a clean false-positive cell for every language in the pooled row
+  (`--eos-content-langs` restricts it to the calibrated ones).
+- Twin confusion. `--acquired LANG:MARKED|UNMARKED,...` (or `"acquired"` in the spec) declares the contrasts the
+  adaptation acquired; contrast preservation then also needs, per contrast, a paired gate declaring
+  `"twin": {"marked": ..., "unmarked": ...}` whose measure is true when the unmarked twin is judged as the marked member
+  (`cases/adaptation/twin_confusion.suite.json`). A rise beyond the margin FAILs, even when the marked phone itself was
+  acquired.
+- Low power. An INCONCLUSIVE gate row gets `power`: `low_power` when its estimate is inside the pass region and the
+  interval (or the minimum evidence) is what keeps it open, with `units_needed` (independent items at the same estimate
+  and spread: approximate, half-width scaled as 1/√n; rule of three at a zero rate), or `possible_effect` when the
+  estimate is at or beyond the threshold. A measured dimension's row carries the worst outcome of its confirmatory
+  gates, with `reason_code` `low_power` (every undecided gate low-powered; `units_needed`), `possible_effect`,
+  `effect` (FAIL) or `inconclusive`; `adaptation.low_power` lists the low-powered dimensions. Low power calls for more
+  independent evaluation items with the rule unchanged, not more training.
+
 ## 13. Prompt-target training contract (`stit training-contract`)
 
 ```bash
@@ -208,3 +234,21 @@ overlapping and different_speaker FAIL, reversed WARNING, no_prompt INFO, unknow
 different speaker is INFO. Thresholds (`CFG`: gap 1.0 s, prompt 2-10 s, target ≥ 0.5 s, rate factor 1.6 over at
 least 8 rows per language) are engineering defaults, not calibrated. Manifest-only mode lists every check it did not
 measure (a WARNING, never a silent pass).
+
+## 14. Coverage lost by a manifest clean-up (`stit coverage-loss`)
+
+```bash
+stit coverage-loss before.jsonl after.jsonl [--pair 'ħ|h'] [--no-default-pairs] [--speaker-field speaker] \
+    [--manifest-only] [--config cfg.json] [--field-map path=audio,transcript=ipa] --out coverage.json
+```
+
+Per language, before vs after: rows, distinct (path, start) rows, UNIQUE hours (durations of the distinct rows, from
+the `duration` field or, with audio access, the file; never weighted; prompts not counted), speakers, phone inventory
+and tokens per phone (segmentation contract, counted by `stit.atlas` on the distinct rows), contrast pairs (default:
+every phone with marks whose plain base is in the language's inventory before, plus `--pair`), and the segments that
+leave the whole vocabulary. `CFG` defaults: FAIL above 50 % unique hours or speakers lost, and when a language, a phone
+(>= 1 token before), a contrast member or a vocabulary segment disappears; WARNING above 20 %, for a contrast member
+falling under 20 tokens, and for a phone losing more than half of its tokens (with >= 20 before). Rows without a
+duration in manifest-only mode leave that language's hours NOT MEASURED. Label counts, not acoustics: a loss is a
+reason to fix the builder before training, and its harm to a retrained model is a hypothesis per case
+([recipes-acquisition.md](recipes-acquisition.md) section 5).

@@ -185,6 +185,7 @@ One JSON object per line:
 | `observe-asr`, `calibrate-asr`, `asr-cascade`, `asr-consistency` | EXPERIMENTAL: orthographic ASR measures (WER / CER, endings, inserted material, prompt leak), their per-language calibration with planted faults, a two-model cascade, manifest transcript consistency (`stit.asr/0`) | text-level checks of generated or training audio |
 | `contrast-validate` | EXPERIMENTAL: validates an acoustic cue or probe score on real speech as calibration cells | evaluator validity |
 | `scan`, `atlas` | EXPERIMENTAL: cached, resumable acoustic-quality scan of training audio; phonetic exposure atlas with three coverage levels kept apart (label / acoustic in the training audio / generative) | training-data audits |
+| `coverage-loss` | EXPERIMENTAL: what a manifest clean-up removed, per language (rows, unique hours, speakers, phones, tokens per phone, contrast pairs, segments leaving the vocabulary); docs/recipes-acquisition.md | before training on a cleaned or re-split manifest |
 | `training-contract` | EXPERIMENTAL: prompt-target relation of every row of a voice-prompted TTS manifest (overlapping / continuation / same or different speaker / unknown), continuation boundaries, transcript heuristics, speaker identity, relation classes per role and language; docs/case-study-replay-prompt-contract.md | before training or adapting a voice-prompted backbone |
 | `preflight` | EXPERIMENTAL: a training-job preflight: hard integrity fails the job; labels, exposure and the calibration state of the job's readouts are reported | queued training jobs |
 | `capabilities` | lists every capability with status, inputs, outputs and required calibration | before writing a new check |
@@ -301,7 +302,11 @@ The numbers match the source project's reference tools exactly on real manifests
 - [docs/case-study-eos-recovery.md](docs/case-study-eos-recovery.md): case study 1, capability recovery (two negative results,
   one checkpoint-level correction) and the accounting checks it produced.
 - [docs/case-study-replay-prompt-contract.md](docs/case-study-replay-prompt-contract.md): case study 3, replay rows
-  that broke the prompt-target contract of a backbone adaptation, and the two gates it produced (root cause PROBABLE).
+  that broke the prompt-target contract of a backbone adaptation, and the two gates it produced (root cause SUPPORTED
+  by a matched correction).
+- [docs/recipes-acquisition.md](docs/recipes-acquisition.md): reusable acquisition recipes with their validation
+  status (corrected replay, balanced twin exposure, contrastive twin margin, post-adaptation EOS check, coverage-loss
+  audit, frozen gates, low power).
 - [docs/inventory.md](docs/inventory.md): which source tools were extracted, adapted or left out.
 - [docs/validation.md](docs/validation.md): tests, parity checks and real-data runs.
 - [docs/regression.md](docs/regression.md), [docs/cases.md](docs/cases.md),

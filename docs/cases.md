@@ -23,6 +23,9 @@ no data), a rule or fixture under `cases/` where one is needed, a calibration ce
 | `case:replay-self-prompt` | TRAINING CONTRACT (data defect) | `tests/test_training_contract.py::test_case_replay_self_prompt_and_rebuilt_rows` | replay rows whose prompt is the target recording are `overlapping`: FAIL under `--policy backbone`; the same rows rebuilt as prompt = start, target = rest are `continuation` |
 | `case:mixed-relation-in-role` | TRAINING CONTRACT (composition) | `tests/test_training_contract.py::test_case_mixed_relation_classes_inside_one_role` | a role whose languages are built with different relation classes is `composition.mixed_relation_in_role`, naming the languages of each class (FAIL when a class fails, else WARNING) |
 | `case:adapter-readout-without-preservation` | regression gate (readout contract) | `tests/test_training_contract.py::test_case_adapter_readout_without_preservation_is_inconclusive` | a backbone-adaptation readout with voice similarity and cap rate only is INCONCLUSIVE (NOT MEASURED dimensions), never PASS; uncalibrated languages are exploratory |
+| `case:post-adaptation-eos-short-utterances` | regression gate (EOS calibration) | `tests/test_adaptation_gate.py::test_case_post_adaptation_eos_short_utterances` | backbone mode: empty outputs, last phone not reached, cap and long trail, paired on a mandatory short stratum (≤ N phones); 1-2-frame stops on short items FAIL there while per-language rates stay inside their gates; a missing stratum or measure is INCONCLUSIVE |
+| `case:twin-confusion-after-acquisition` | regression gate (contrast preservation) | `tests/test_adaptation_gate.py::test_case_twin_confusion_after_acquisition` | with `--acquired`, a paired twin-confusion gate per acquired contrast is required; a rise of the unmarked twin judged marked FAILs; a wide interval with the estimate in the pass region is INCONCLUSIVE `low_power` with the items needed |
+| `case:cleaning-coverage-loss` | coverage audit (data defect) | `tests/test_coverage_loss.py::test_case_cleaning_coverage_loss` | a clean-up that removes most of a low-resource language's unique hours, a phone, a contrast member or a vocabulary segment FAILs `stit coverage-loss` |
 | `case:cwd-relative-manifest` | integrity | `tests/test_regress.py::test_case_cwd_relative_manifest` | relative paths that exist only from the working directory: `integrity.path_cwd_only` FAIL; from the manifest's directory: nothing |
 
 Two further cases are covered by the generated-audio tests: missing generated audio is a hard integrity FAIL that
@@ -145,7 +148,9 @@ contract segment at the target index must be checked before a target or control 
 An adapter on a frozen multilingual backbone was trained with replay rows of the existing languages; in 16 of 23
 languages those rows used the same recording as voice prompt and as target (`self_prompt`), while the backbone's
 contract is prompt = start of a recording, target = the rest (or an independent recording of the speaker). Only those
-16 languages degraded (root cause PROBABLE; [case-study-replay-prompt-contract.md](case-study-replay-prompt-contract.md)).
+16 languages degraded. Root cause SUPPORTED by a matched correction: with the rows rebuilt as prompt = start, target =
+rest, the other languages' paired phone error was −.02 (adapter) and +.007 (replay-only) instead of +.07 / +.22
+(recogniser evidence, no listening; [case-study-replay-prompt-contract.md](case-study-replay-prompt-contract.md)).
 
 ```bash
 stit training-contract $DATA/adapt_train.jsonl --policy backbone --rows-out $OUT/contract_rows.jsonl \
@@ -168,3 +173,43 @@ an INCONCLUSIVE `adaptation.*` row. The defective readout's gate set is `cases/a
 stit regress $OUT/gen.jsonl --candidate-system adapted --baseline-system base --adaptation backbone \
     --existing-langs $LANGS --recognition $OUT/rec.jsonl --observations $OUT/speaker.jsonl --registry $OUT/reg.json
 ```
+
+## case:post-adaptation-eos-short-utterances
+
+An adapter trained on a backbone whose end-of-speech head the trainer keeps frozen (and leaves out of the delta) moved
+the states that head reads. On a few SHORT items the adapted model stopped at frame 1-2 (an empty output) where the
+base model spoke normally: in the recorded case 6 of 46 items of at most 16 requested phones, none of 366 longer ones.
+Per-language rates diluted it below their gates and a bounded phone error barely saw it. `stit regress --adaptation
+backbone` now requires the `eos_calibration` dimension: `eos.empty` (≤ 2 frames from the generator's `frames`, or
+near-zero active speech: an energy estimate), `eos.last_phone_missing` (recogniser, calibrated languages), `eos.cap_hit`
+and `eos.long_trail`, each paired against the baseline on the short and long strata. The default gates
+(`cases/adaptation/eos_calibration.suite.json`) are added when the spec has none.
+
+```bash
+stit regress $OUT/gen.jsonl --candidate-system adapted --baseline-system base --adaptation backbone \
+    --eos-short-phones 16 --eos-content-langs $CALIBRATED --recognition $OUT/rec.jsonl --registry $OUT/reg.json
+```
+
+Whether such stops come from the head (they disappear when the first frames' stop decision is suppressed) or from a
+short-text prompt regime of the base model is decided outside stit; see
+[recipes-acquisition.md](recipes-acquisition.md) section 4.
+
+## case:twin-confusion-after-acquisition
+
+An adapter that acquired a pharyngeal fricative pulled the plain glottal fricative towards it: plain h was judged as
+the pharyngeal by a validated probe more often than in the base model, and more with every training step, while every
+other twin cell improved. A content-only gate passed it. With `--acquired LANG:MARKED|UNMARKED` (or `"acquired"` in the
+spec), contrast preservation requires a paired gate declaring `"twin": {"marked", "unmarked"}` per contrast
+(`cases/adaptation/twin_confusion.suite.json`); its measure is "the unmarked twin judged marked" (true = the confusion).
+A balanced exposure of the twin removed the drift in the recorded case, but the 22-sentence cell left the gate
+INCONCLUSIVE: such a row is reported `low_power` with the independent items needed, apart from a real effect.
+
+## case:cleaning-coverage-loss
+
+A conditioning clean-up that split recordings into a voice prompt (start) and a target (rest) dropped every row it
+could not split. It removed a third of the affected hours, three quarters in one low-resource language, and six rare
+segments from the corpus; the model retrained on it was worse in that language (exploratory recogniser). `stit
+coverage-loss BEFORE AFTER` compares the two manifests per language (rows, unique hours, speakers, phone inventory,
+tokens per phone, contrast pairs, segments leaving the vocabulary) and FAILs such a clean-up before any training.
+Fixture: `cases/coverage_loss/{before,after}_clean_split.jsonl` (placeholder paths, durations in the rows; run with
+`--manifest-only`).
