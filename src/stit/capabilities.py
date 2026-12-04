@@ -194,6 +194,13 @@ CAPABILITIES = [
        "expected IPA + recognised phones", "cells / comparison", "real-speech recall and J per language x feature"),
     _c("stit.ctc_tail", "module", DEVCAL, "CTC prefix-end posterior and edit scores (acoustic tail verifier)",
        "recogniser log-posteriors", "observations", "frozen confirmation on read speech"),
+    _c("stit.speech_bounds", "module", EXPERIMENTAL, "level-independent speech-boundary estimates per clip: speech "
+       "start / end, effective speech duration, leading / trailing silence (noise- and peak-relative threshold, no "
+       "absolute level floor)", "mono audio", "stit.speech_bounds/0 measures",
+       "validate per use domain against recogniser end times (early-cut rate, final consonants, quiet speech) "
+       "before a gate uses it", invoke="python -c 'from stit import speech_bounds'", docs="docs/cases.md"),
+    _c("stit.speech_bounds/0", "schema", EXPERIMENTAL, "speech-boundary measures (total_s, speech_start_s_est, "
+       "speech_end_s_est, effective_speech_s_est, lead_s_est, trail_s_est, speech_found)", "-", "-"),
     _c("stit.content", "module", DEVCAL, "text tail error rate, prefix truncation, tail repeat", "ASR rows",
        "observations", "selftest-text cells"),
     _c("stit.gross", "module", DEVCAL, "gross content failure (CER >= .5) rows and per-language decision", "CER rows",
@@ -379,6 +386,16 @@ CAPABILITIES = [
        "and target removed a third of the hours overall, three quarters in one low-resource language, and rare "
        "segments: coverage-loss FAILs it before training", "two manifests (fixture cases/coverage_loss/)",
        "coverage-loss FAIL", invoke="pytest tests/test_coverage_loss.py", docs="docs/recipes-acquisition.md"),
+    _c("case:quiet-output-counted-as-silence", "case", EXPERIMENTAL, "an absolute level floor (-55 dBFS) counted "
+       "complete but quiet generated outputs (output level follows the voice prompt) as all silence, so their "
+       "trailing silence equalled their duration; stit.speech_bounds finds the speech at any gain",
+       "mono audio", "speech_bounds measures", invoke="pytest tests/test_speech_bounds.py -k quiet",
+       docs="docs/cases.md"),
+    _c("case:trailing-silence-is-not-length", "case", EXPERIMENTAL, "a length-preservation gate on total frames "
+       "penalised an adapted model for removing the reference's trailing silence; length is compared on effective "
+       "speech duration, total frames kept as an efficiency measure; truncation still shortens effective speech",
+       "paired outputs", "effective-speech ratio", invoke="pytest tests/test_speech_bounds.py -k length",
+       docs="docs/cases.md"),
     _c("case:cwd-relative-manifest", "case", STABLE, "relative audio paths that only resolve from one working "
        "directory", "manifest", "integrity FAIL", invoke="pytest tests/test_regress.py -k cwd", docs="docs/cases.md"),
 ]

@@ -6,6 +6,9 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added (experimental)
+- `stit.speech_bounds` (schema `stit.speech_bounds/0`): level-independent speech-boundary estimates (speech start / end,
+  effective speech duration, leading / trailing silence) with a peak- and noise-relative threshold and no absolute
+  level floor. Cases `case:quiet-output-counted-as-silence`, `case:trailing-silence-is-not-length`.
 - `stit training-contract` (`stit.training_contract`): prompt-target relation class of every row of a voice-prompted
   TTS manifest, continuation boundaries, transcript heuristics, speaker identity, relation classes per role and
   language; manifest-only mode. `stit regress --adaptation backbone` (or `settings.adaptation`): a backbone-adaptation

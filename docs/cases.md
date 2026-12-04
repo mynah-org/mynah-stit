@@ -27,6 +27,8 @@ no data), a rule or fixture under `cases/` where one is needed, a calibration ce
 | `case:twin-confusion-after-acquisition` | regression gate (contrast preservation) | `tests/test_adaptation_gate.py::test_case_twin_confusion_after_acquisition` | with `--acquired`, a paired twin-confusion gate per acquired contrast is required; a rise of the unmarked twin judged marked FAILs; a wide interval with the estimate in the pass region is INCONCLUSIVE `low_power` with the items needed |
 | `case:cleaning-coverage-loss` | coverage audit (data defect) | `tests/test_coverage_loss.py::test_case_cleaning_coverage_loss` | a clean-up that removes most of a low-resource language's unique hours, a phone, a contrast member or a vocabulary segment FAILs `stit coverage-loss` |
 | `case:cwd-relative-manifest` | integrity | `tests/test_regress.py::test_case_cwd_relative_manifest` | relative paths that exist only from the working directory: `integrity.path_cwd_only` FAIL; from the manifest's directory: nothing |
+| `case:quiet-output-counted-as-silence` | evaluator limitation (boundary estimate) | `tests/test_speech_bounds.py::test_case_quiet_output_counted_as_silence` | an absolute level floor calls a quiet but complete clip silent; `stit.speech_bounds` finds the same speech end at any gain |
+| `case:trailing-silence-is-not-length` | regression gate (length preservation) | `tests/test_speech_bounds.py::test_case_trailing_silence_is_not_length` | a candidate with the same speech and less trailing silence keeps its effective-speech ratio near 0 while total length drops; a truncated candidate loses effective speech |
 
 Two further cases are covered by the generated-audio tests: missing generated audio is a hard integrity FAIL that
 stays in every denominator (`test_missing_generated_audio_is_a_hard_integrity_failure`), and a recogniser-based gate
@@ -213,3 +215,27 @@ coverage-loss BEFORE AFTER` compares the two manifests per language (rows, uniqu
 tokens per phone, contrast pairs, segments leaving the vocabulary) and FAILs such a clean-up before any training.
 Fixture: `cases/coverage_loss/{before,after}_clean_split.jsonl` (placeholder paths, durations in the rows; run with
 `--manifest-only`).
+
+## case:quiet-output-counted-as-silence
+
+Generated speech follows the level of its voice prompt. With an absolute activity floor (`stit.acoustic`, -55 dBFS),
+complete outputs whose speech sits around -55 to -60 dBFS were measured as all silence: no speech, and a "trailing
+silence" equal to the whole clip. Any length or trailing-silence measure built on that floor is wrong for those
+outputs. `stit.speech_bounds` sets its threshold from the clip's own robust peak and noise floor (99th / 10th
+percentile frame levels), so a gain change does not move the boundaries. Its estimates still need a validation on
+the audio they are applied to (recogniser end times as the reference; early-cut rate overall and on final voiceless
+consonants; quiet copies with added noise; known truncated outputs) before a gate may use them.
+
+```bash
+python -c "from stit import speech_bounds as SB; print(SB.measure_file('$OUT/clip.wav'))"
+```
+
+## case:trailing-silence-is-not-length
+
+A length-preservation check compared total generated frames of an adapted model against its reference. The
+reference appended seconds of trailing silence to many outputs; the adapted model did not, and the check read the
+removed silence as lost content. Trailing silence carries no content: compare length on effective speech duration
+(`effective_speech_s_est`, speech end minus speech start), report total frames as an efficiency measure, and keep the
+content checks (last phone reached, empty output) unchanged. A truncated output still loses effective speech, and an
+output with no speech found counts as a complete loss.
+
