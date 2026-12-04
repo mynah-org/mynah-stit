@@ -104,3 +104,59 @@ def measure_file(path: str, cfg: dict | None = None) -> dict:
     import soundfile as sf
     x, sr = sf.read(str(path), dtype="float64", always_2d=True)
     return measure(x.mean(axis=1), sr, cfg)
+
+
+HYBRID_CFG = {"ext_margin_db": 6.0, "noise_pct": 10.0}
+
+
+def hybrid_evaluator(cfg: dict | None = None) -> dict:
+    c = {**CFG, **HYBRID_CFG, **(cfg or {})}
+    return {"name": "speech_bounds_hybrid", "version": "0",
+            "config_sha256": hashlib.sha256(json.dumps(c, sort_keys=True).encode()).hexdigest(), "weights_sha256": None}
+
+
+def measure_hybrid(x: np.ndarray, sr: int, content_start_s: float | None, content_end_s: float | None,
+                   cfg: dict | None = None) -> dict:
+    """Content-aware speech boundaries (pure; the content span comes from an external recogniser runner).
+
+    ``content_start_s`` / ``content_end_s``: start of the first and end of the last frame in which a phone recogniser
+    emitted a non-blank phone (None when it emitted nothing). Rule: speech end = the later of the content end (a) and
+    the energy end of ``measure`` (b), but (b) may extend (a) only through CONTIGUOUS frames above
+    ``noise + ext_margin_db``, where noise = the ``noise_pct`` percentile of the clip's own frame levels:
+    end = max(a, min(b, end of the contiguous above-floor run starting at a)). The start is symmetric:
+    start = min(a_start, max(b_start, start of the contiguous run ending at a_start)). No recognised content gives
+    ``speech_found`` False (the output counts as empty). Energy alone can no longer cut inside recognised content, and
+    noise added after the content cannot move the end beyond the contiguous run.
+    """
+    c = {**CFG, **HYBRID_CFG, **(cfg or {})}
+    x = np.asarray(x, dtype=np.float64)
+    m = measure(x, sr, {k: v for k, v in c.items() if k in CFG})
+    total = m["total_s"]
+    out = {**m, "content_start_s": content_start_s, "content_end_s": content_end_s, "boundary": "hybrid"}
+    if content_end_s is None or content_start_s is None:
+        out.update(speech_found=False, speech_start_s_est=None, speech_end_s_est=None, effective_speech_s_est=0.0,
+                   lead_s_est=round(total, 3), trail_s_est=round(total, 3))
+        return out
+    fs = c["frame_s"]
+    e = frame_levels(x, sr, fs)
+    a_s, a_e = max(0.0, float(content_start_s)), min(total, float(content_end_s))
+    if len(e):
+        thr = float(np.percentile(e, c["noise_pct"])) + c["ext_margin_db"]
+        k = int(np.ceil(a_e / fs - 1e-9))
+        while k < len(e) and e[k] > thr:
+            k += 1
+        run_end = k * fs
+        j = int(np.floor(a_s / fs + 1e-9)) - 1
+        while j >= 0 and e[j] > thr:
+            j -= 1
+        run_start = (j + 1) * fs
+    else:
+        run_end, run_start = a_e, a_s
+    b_e = m["speech_end_s_est"] if m["speech_found"] else a_e
+    b_s = m["speech_start_s_est"] if m["speech_found"] else a_s
+    end = min(total, max(a_e, min(b_e, run_end)))
+    start = max(0.0, min(a_s, max(b_s, run_start)))
+    out.update(speech_found=True, speech_start_s_est=round(start, 3), speech_end_s_est=round(end, 3),
+               effective_speech_s_est=round(end - start, 3), lead_s_est=round(start, 3),
+               trail_s_est=round(max(0.0, total - end), 3))
+    return out

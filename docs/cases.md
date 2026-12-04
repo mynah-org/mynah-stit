@@ -239,3 +239,12 @@ removed silence as lost content. Trailing silence carries no content: compare le
 content checks (last phone reached, empty output) unchanged. A truncated output still loses effective speech, and an
 output with no speech found counts as a complete loss.
 
+### Content-aware boundary (`measure_hybrid`)
+
+An energy boundary alone cut final quiet consonants and moved with added noise. `stit.speech_bounds.measure_hybrid`
+anchors the boundary on recognised content: given the first / last frame in which an external phone recogniser
+emitted a non-blank token, speech ends at the later of that content end and the energy end, but the energy end may
+extend the content end only through contiguous frames above the clip's own noise floor (10th-percentile frame level
++ 6 dB); the start is symmetric. A clip without recognised content has no speech. The recogniser runs outside stit;
+validate the combination against an independent reference (for example a neural VAD) before a gate uses it.
+

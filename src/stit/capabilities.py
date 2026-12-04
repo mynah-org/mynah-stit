@@ -196,7 +196,8 @@ CAPABILITIES = [
        "recogniser log-posteriors", "observations", "frozen confirmation on read speech"),
     _c("stit.speech_bounds", "module", EXPERIMENTAL, "level-independent speech-boundary estimates per clip: speech "
        "start / end, effective speech duration, leading / trailing silence (noise- and peak-relative threshold, no "
-       "absolute level floor)", "mono audio", "stit.speech_bounds/0 measures",
+       "absolute level floor); measure_hybrid anchors them on a recogniser's content span", "mono audio (+ content "
+       "span from a recogniser runner)", "stit.speech_bounds/0 measures",
        "validate per use domain against recogniser end times (early-cut rate, final consonants, quiet speech) "
        "before a gate uses it", invoke="python -c 'from stit import speech_bounds'", docs="docs/cases.md"),
     _c("stit.speech_bounds/0", "schema", EXPERIMENTAL, "speech-boundary measures (total_s, speech_start_s_est, "

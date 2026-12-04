@@ -68,3 +68,34 @@ def test_deterministic_and_config_hash():
     x = _clip(0.2, 1.0, 0.5)
     assert SB.measure(x, SR) == SB.measure(x, SR)
     assert SB.config_sha256() == SB.config_sha256({}) != SB.config_sha256({"rel_range_db": 40.0})
+
+
+def _content(lead, speech):
+    return lead, lead + speech
+
+
+def test_hybrid_end_is_anchored_on_recognised_content():
+    x = _clip(0.3, 2.0, 1.5)
+    m = SB.measure_hybrid(x, SR, *_content(0.3, 1.9))           # recogniser's last phone frame a little early
+    assert m["speech_found"] and abs(m["speech_end_s_est"] - 2.3) <= 0.04   # extended by the contiguous energy
+
+
+def test_hybrid_added_noise_does_not_move_the_end():
+    x = _clip(0.3, 2.0, 1.5, level_db=-45.0)
+    y = x + np.random.default_rng(9).standard_normal(len(x)) * 10 ** (-70 / 20)
+    a, b = SB.measure_hybrid(x, SR, 0.3, 2.25), SB.measure_hybrid(y, SR, 0.3, 2.25)
+    assert abs(a["speech_end_s_est"] - b["speech_end_s_est"]) <= 0.10
+
+
+def test_hybrid_energy_never_cuts_inside_content_and_no_content_is_empty():
+    x = _clip(0.3, 2.0, 1.5, tail=0.3)                           # quiet tail the energy floor may drop
+    m = SB.measure_hybrid(x, SR, 0.3, 2.55)
+    assert m["speech_end_s_est"] >= 2.55
+    assert SB.measure_hybrid(x, SR, None, None)["speech_found"] is False
+
+
+def test_hybrid_does_not_extend_through_a_pause_into_noise():
+    x = np.concatenate([_noise(0.3, seed=5), _speech(1.0), _noise(0.5, seed=6), _fricative(0.5, -50),
+                        _noise(1.0, seed=7)])
+    m = SB.measure_hybrid(x, SR, 0.3, 1.3)                       # content ends at 1.3 s; a later burst is not content
+    assert m["speech_end_s_est"] <= 1.36
