@@ -177,6 +177,29 @@ cost is per 10 s of audio on CPU, order of magnitude.
 | Perceptual quality | any | MOS proxies via the VERSA runner | reported, never a gate | not calibrated on these languages | ~1 s |
 | Truncation, early stop, trailing material | any | `stit.speech_bounds`, `ctc_tail`, `eos_margin` | development-calibrated | read-speech confirmation only | ~1 s |
 
+### 7.1 ZIPA small (CTC, non-"ns", ONNX, CPU) on the same 666 real recordings (MEASURED 2026-12-09)
+
+Run with `examples/runners/zipa_onnx_runner.py`, cells from `stit.phonetics.calibrate` with the unchanged
+thresholds (recall >= .70, J >= .50, >= 30 marked tokens). All 666 files measured; observed inventory 128 phones.
+
+- **Real-speech PER against the G2P references** (espeak-style labels; ZIPA writes broad IPA, so part of this is
+  convention, not error): es .17, rw .22, sw .23, it .25, zu .26, en .28, sn .30, xh .30, lg .36, nl .37, ha .40,
+  de .42, et .42, fr .46, pl .48, cs .52, tr .52, pt .54, ru .56, hi .59, am .60, yo .61, ko .66. With a .40
+  floor, eleven languages can carry a PER comparison; Czech passes with the current recogniser (.21) and fails here.
+- **USABLE cells:** rhotic in am, cs, de, en, es, hi, it, ko, nl, pl, pt, ru, rw, sn (recall .71 - 1.00);
+  length and vowel length in de (.84 / .85) and nl (.89 / .94); open-mid vowels in en (.86), fr (.87), nl (.88);
+  front rounded vowels in de (.81) and fr (.75); nasal vowels in fr (.76); palatalised consonants in pl (.83).
+- **UNRELIABLE:** length in cs (.14), en (.06), it (.33), hi (.67), et (.40); geminates in it (.30), hi (.14),
+  et (.30); open-mid in it (.18), de (.26), pt (.38), pl; nasal vowels in pt (.00); aspiration in hi (.10);
+  retroflex in hi (.51); palatalised in ru (.37); rhotic in ha (.63).
+- **NOT_MEASURED by construction:** affricates everywhere (no tie bar in the output: an affricate is two
+  phones), ejectives (am), implosives (sn), velarised (ko): the inventory does not emit them.
+- **Reading.** The two recognisers are complementary rather than redundant: the current one gives Czech and
+  Italian affricates and nothing on vowels; ZIPA gives rhotics, German / Dutch quantity and several vowel-quality
+  cells and no affricates. Neither measures clicks, aspiration, ejectives, implosives or Italian quantity. The
+  cells of one are never used to validate the other. NOT DONE: speaker-disjoint split, fault controls,
+  synthetic-domain validation; until then these cells are development-calibrated.
+
 ## 8. Order of work and open items
 
 1. Independent phone recogniser: ZIPA (non-"ns", ONNX, CPU) runner -> `stit.recognition/0`; calibrate on the same
