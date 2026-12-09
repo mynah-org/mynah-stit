@@ -206,6 +206,12 @@ CAPABILITIES = [
        "before a gate uses it", invoke="python -c 'from stit import speech_bounds'", docs="docs/cases.md"),
     _c("stit.speech_bounds/0", "schema", EXPERIMENTAL, "speech-boundary measures (total_s, speech_start_s_est, "
        "speech_end_s_est, effective_speech_s_est, lead_s_est, trail_s_est, speech_found)", "-", "-"),
+    _c("stit.continuation", "module", EXPERIMENTAL, "what a generation does after its content: complete, complete "
+       "plus silence, repeated vowel, repeated speech, extra content, incomplete content (from a phone transcript, "
+       "the expected phones and a speech-end estimate)", "expected phones, recogniser phones (+ times), duration, "
+       "speech end", "stit.continuation/0 class and measures",
+       "validate per recogniser and language on real recordings with constructed tails before a gate uses it",
+       invoke="python -c 'from stit import continuation'", docs="docs/research/phonetic-backends.md"),
     _c("stit.content", "module", DEVCAL, "text tail error rate, prefix truncation, tail repeat", "ASR rows",
        "observations", "selftest-text cells"),
     _c("stit.gross", "module", DEVCAL, "gross content failure (CER >= .5) rows and per-language decision", "CER rows",
