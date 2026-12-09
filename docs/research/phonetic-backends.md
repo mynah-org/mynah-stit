@@ -200,6 +200,48 @@ thresholds (recall >= .70, J >= .50, >= 30 marked tokens). All 666 files measure
   cells of one are never used to validate the other. NOT DONE: speaker-disjoint split, fault controls,
   synthetic-domain validation; until then these cells are development-calibrated.
 
+### 7.2 Allophant (kgnlp/allophant, CPU) on the same 666 real recordings (MEASURED 2026-12-09)
+
+Run with `examples/runners/allophant_runner.py`; same cells, same thresholds. Lineage: fine-tuned from XLS-R 300M,
+so it is RELATED (not independent) for any system trained against XLS-R features (`stit.independence`).
+Environment caveat: runs with newer pandas / setuptools than the release pins; a three-file smoke passed, the
+authors' pinned environment was not reproduced.
+
+**Inventory from the model's own database (language code only).** 413 of 666 files measured; 253 ABSTAINED with
+"empty inventory" (am, ha, ko, lg, rw, sn, xh, yo, zu: the database has no inventory under these codes; whether
+another code form resolves them is NOT CHECKED).
+- Real-speech PER: sw .22, es .27, it .31, cs .32, et .38, fr .41, de .43, en .45, ru .48, nl .49, pt .52,
+  tr .53, pl .57, hi .63.
+- **USABLE:** it geminate (.75, J .71, 260 tokens) and it length (.70, J .68): the first instrument here that
+  measures Italian consonant quantity (the current recogniser .20, ZIPA .30 / .33); hi retroflex (.71);
+  cs vowel length (.71, J .60); de length (.70); de open-mid (.84), it open-mid (.79); fr front rounded (.89);
+  ru palatalised (.88); rhotic in cs, es, it, pl, pt, ru (.87 - .98).
+- **UNRELIABLE:** hi aspiration (.25); hi geminate (.22); en length (.19); et length (.23) and geminate (.50);
+  it vowel length (.45); nl length (.55); fr nasal vowels (.47), pt nasal vowels (.62, just under); cs affricate
+  (.54); de vowel length (.695, just under the unchanged .70).
+
+**Inventory taken from the expected phones (weaker evidence: the recogniser is told what to expect).**
+First run INVALID for clicks, ejectives and tie-bar affricates: ADAPTER DEFECT, not a model limit. The runner
+tested membership against the training-language subset and in our spelling; the database spells clicks with
+their accompaniment (`kǁ`, `ŋǁ`), affricates without tie bars, and holds ejectives only in the full table. Those
+phones were dropped from the inventory and could never be emitted ("NOT_MEASURED" in that run means exactly this).
+Fixed in the runner (full table, two one-to-one spelling rules undone on output, tests); after the fix a Xhosa
+smoke emits `ǁ` where the reference has it. The corrected calibration is recorded below when it completes.
+From the first run only the cells the defect cannot touch are kept: sn implosive USABLE (.97, J .85, 31 tokens:
+the minimum count), de length / vowel length (.84), en open-mid (.82), fr open-mid (.70), ru palatalised (.83).
+
+**Attribute tiers (utterance level, exploratory: no calibrated cell yet).** `spreadGlottis` fires in 71 % of
+Hindi utterances that contain an aspirate or h (78 "+" for 199 expected tokens), 5 % in Xhosa and 0 % in Zulu;
+`loweredLarynxImplosive` in 67 % of Shona utterances with an implosive, 17 % of those without (6 utterances);
+`long` fires in 100 % of Italian utterances with length and in 3 of the 4 without. `click` and
+`raisedLarynxEjective` never produced "+" on Xhosa (38 utterances with clicks) or Amharic (20 with ejectives),
+also after the inventory fix on the smoke: the composed phone tier can emit a click, the click attribute tier
+does not. A tier is a separate CTC decode, not aligned with the phones: per-token calibration of tiers needs an
+alignment that does not exist yet (open item).
+
+**Evaluator weakness found:** `stit.phonemes.phones` splits a prenasalised click (`ᵑǀ`) into `ᵑ` + `ǀ`; the
+reference side of a click cell is therefore wrong for nasal clicks. To become a regression case.
+
 ## 8. Order of work and open items
 
 1. Independent phone recogniser: ZIPA (non-"ns", ONNX, CPU) runner -> `stit.recognition/0`; calibrate on the same
