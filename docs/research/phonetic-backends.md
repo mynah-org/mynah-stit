@@ -62,7 +62,7 @@ what the calibration cells will say.
 
 | Project | Output | Code | Weights | Training data | Runtime | Fit / next step |
 |---|---|---|---|---|---|---|
-| **Allophant** (kgnlp/allophant) | phones plus one CTC decode per articulatory attribute (PHOIBLE-based feature set via Allophoible); baseline checkpoints are phone-only | MIT (VERIFIED) | NOT STATED on the repository page | 34 languages of read speech; licence NOT STATED | `pip install allophant`, Python >= 3.10, CPU example documented | **First candidate for feature-level recognition**: the only one that emits features directly, so an unseen phone can still be judged by its attributes. Next: runner writing phones and feature tiers; calibrate per feature; ask upstream for the weights licence |
+| **Allophant** (kgnlp/allophant) | phones plus one CTC decode per articulatory attribute (PHOIBLE-based feature set via Allophoible); baseline checkpoints are phone-only | MIT (VERIFIED) | Apache-2.0 on the model card (VERIFIED for `kgnlp/allophant`; the repository page itself does not state it) | 34 languages of read speech; licence NOT STATED | `pip install allophant`, Python >= 3.10, CPU example documented | **First candidate for feature-level recognition**: the only one that emits features directly, so an unseen phone can still be judged by its attributes. Next: runner writing phones and feature tiers; calibrate per feature. Built on XLS-R 300M: declare that lineage (section 5) |
 | **ZIPA** (lingjzhu/zipa) | IPA phones (CTC or transducer, 64M / 300M) | MIT (VERIFIED) | CC BY 4.0 for the non-"ns" models; **CC BY-NC-SA 4.0 for the "ns" models** (VERIFIED) | IPAPack++ (licence NOT STATED); "ns" adds non-commercial pseudo-labelled data | ONNX export (onnxruntime), no pip package; torch path needs icefall + k2 | **First candidate for an independent phone recogniser**: small, CPU, weights unrelated to the wav2vec2 family. Use only non-"ns" checkpoints. Next: ONNX runner, calibration against the existing set |
 | **POWSM / POWSM-CTC** (espnet) | phones, plus ASR, audio-guided G2P and P2G | ESPnet recipe (NOT VERIFIED on the model page) | CC BY 4.0 (VERIFIED) | IPAPack++ | espnet + espnet_model_zoo; example on GPU, CPU NOT STATED | Second independent recogniser; audio-guided G2P is a way to check expected IPA. Heavy environment: isolated runner only |
 | **WhIPA** (jshrdt/whipa) | IPA text from fine-tuned Whisper (base, large-v2; LoRA variants) | MIT (VERIFIED) | NOT STATED | about 1k utterances each of 7 Common Voice languages + 2 more | transformers + peft; CPU NOT STATED | Narrow diacritics; autoregressive, so it can hallucinate fluent IPA: needs the chance controls of `stit.recognition.calibrate` before any use |
@@ -135,6 +135,9 @@ use no learned model (`stit.dsp_features`, Praat); (4) listening. Fine-tunes of 
 
 ## 6. Added in this track (code)
 
+- `examples/runners/zipa_onnx_runner.py`: ZIPA CTC through ONNX on CPU -> `stit.recognition/0`; refuses the
+  non-commercial "ns" checkpoints by default; joins modifier pieces to their phone and keeps the raw pieces.
+  Pure parts tested in `tests/test_zipa_runner.py`; calibration cells: section 7 once measured.
 - `stit.independence` (section 5).
 - `stit.phonetics` feature predicates: `vowel_length` and `geminate` (the existing `length` is their union and
   keeps its meaning), `labialized`, `palatalized`, `pharyngealized`, `velarized`, `breathy`, `creaky`, `rhotic`.
@@ -179,7 +182,7 @@ cost is per 10 s of audio on CPU, order of magnitude.
 1. Independent phone recogniser: ZIPA (non-"ns", ONNX, CPU) runner -> `stit.recognition/0`; calibrate on the same
    real-speech set; report cells next to the current recogniser's; never merge the two into one score.
 2. Feature-level recogniser: Allophant runner with feature tiers; per-feature two-sided calibration; the round-trip
-   mapping test of section 4. Blocked for anything but research on the weights licence (NOT STATED).
+   mapping test of section 4.
 3. A real-speech set with labels no recogniser produced (VoxAngeles or equivalent), licence checked first; without
    it every recogniser cell rests on G2P labels.
 4. Speaker-disjoint re-validation of the cells that changed between calibration sets (Czech length).
