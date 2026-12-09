@@ -29,11 +29,17 @@ DEFAULT_EQUIV = {"g": "ɡ", ":": "ː", "ʦ": "t\u0361s", "ʧ": "t\u0361ʃ", "ʤ"
 # against (None: every phone without the feature).
 IMPLOSIVE, CLICK, RETRO = set("ɓɗʄɠʛ"), set("ǀǃǁǂʘ"), set("ʈɖɳʂʐɻɭɽ")
 VOWEL = set("aeiouyɑɐɒæɛɜəɘɪɨɔøœɵʉʊʌɯɤɞɶ")
+RHOTIC = set("rɾɹɻʀɽ")
 AFFR = ("ts", "dz", "tʃ", "dʒ", "tɕ", "dʑ", "tʂ", "dʐ", "pf", "tɬ", "dɮ")
 
 
 def _base(p: str) -> str:
     return p[0] if p else ""
+
+
+def _is_consonant(p: str) -> bool:
+    b = _base(p)
+    return bool(b) and b.isalpha() and b not in VOWEL
 
 
 FEATURES = {
@@ -48,8 +54,28 @@ FEATURES = {
     "front_rounded": lambda p: _base(p) in set("yøœʏ"),
     "open_mid": lambda p: _base(p) in set("ɛɔ"),
     "affricate": lambda p: p.startswith(AFFR),
+    # quantity split by segment class (``length`` above stays the union: existing cells keep their meaning)
+    "vowel_length": lambda p: _base(p) in VOWEL and "ː" in p,
+    "geminate": lambda p: _is_consonant(p) and "ː" in p,
+    # secondary articulation and phonation, as written on the phone
+    "labialized": lambda p: _is_consonant(p) and "ʷ" in p,
+    "palatalized": lambda p: _is_consonant(p) and "ʲ" in p,
+    "pharyngealized": lambda p: _is_consonant(p) and "ˤ" in p,
+    "velarized": lambda p: _is_consonant(p) and ("ˠ" in p or _base(p) == "ɫ"),
+    "breathy": lambda p: "\u0324" in unicodedata.normalize("NFD", p),
+    "creaky": lambda p: "\u0330" in unicodedata.normalize("NFD", p),
+    "rhotic": lambda p: _base(p) in RHOTIC,
 }
 PLAIN = {
+    "vowel_length": lambda p: _base(p) in VOWEL and "ː" not in p,
+    "geminate": lambda p: _is_consonant(p) and "ː" not in p,
+    "labialized": lambda p: _is_consonant(p) and "ʷ" not in p,
+    "palatalized": lambda p: _is_consonant(p) and "ʲ" not in p,
+    "pharyngealized": lambda p: _is_consonant(p) and "ˤ" not in p,
+    "velarized": lambda p: _is_consonant(p) and "ˠ" not in p and _base(p) != "ɫ",
+    "breathy": lambda p: _base(p) in VOWEL and "\u0324" not in unicodedata.normalize("NFD", p),
+    "creaky": lambda p: _base(p) in VOWEL and "\u0330" not in unicodedata.normalize("NFD", p),
+    "rhotic": lambda p: _base(p) in set("lɫɭʎdjw"),
     "length": lambda p: "ː" not in p,
     "aspiration": lambda p: _base(p) in set("ptkcqbdɡɟʈɖ") and "ʰ" not in p and "ʱ" not in p,
     "ejective": lambda p: _base(p) in set("ptkcqs") and "ʼ" not in p,

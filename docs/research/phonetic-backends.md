@@ -1,0 +1,189 @@
+# Phonetic, articulatory, acoustic and prosodic backends: projects, rules, coverage (research track)
+
+Status: RESEARCH. This page is the working list of external projects that could widen what STIT can measure, the
+rules they enter under, and the coverage matrix they are judged by. It is a plan with evidence attached, not a
+survey: every entry says what was checked, what was measured and what is still open. Nothing here changes an
+existing calibration threshold.
+
+Evidence labels: VERIFIED (read on the upstream page on the date given), MEASURED (run here, numbers below),
+NOT STATED (the upstream page does not say), NOT VERIFIED (not checked yet), HYPOTHESIS (design reasoning).
+
+## 1. Rules
+
+1. **STIT's core stays numpy + soundfile + stdlib and permissively licensed.** A model or a toolkit is an optional
+   backend behind a runner that writes `stit.recognition/0` or `stit.observation/0` from its own environment. STIT
+   never imports it. A copyleft or non-commercial tool can only ever be a separate process a user installs.
+2. **Three licences per backend, recorded separately:** code, released weights, training data. "NOT STATED" for
+   weights means research use only until the authors answer; it is never read as permissive.
+3. **A backend is believed only through calibration cells on real speech** (`stit calibrate-recognition`,
+   `stit.phonetics.calibrate`, `stit contrast-validate`): two-sided (the marked member is kept AND the plain member
+   is not marked), per language, with the token count. Thresholds are the existing ones.
+4. **Agreement between recognisers is not correctness.** Models trained on overlapping data with G2P labels share
+   their label errors. Agreement is reported as agreement; a cell becomes usable only on real speech with labels the
+   recogniser did not produce.
+5. **Independence before decision** (`stit.independence`, section 5). An evaluator that shares weights with a
+   training signal of the system under test is UNSUPPORTED for that system.
+6. **Abstention is a result.** Each cell of the matrix is USABLE, UNRELIABLE (measured below the bar),
+   NOT_MEASURED (too few tokens, or the inventory cannot emit the phone) or UNSUPPORTED (circular, licence, not
+   run), always with the reason.
+7. **Validation ladder for a new cell:** real speech, speaker-disjoint split; controlled acoustic faults
+   (`stit.faults`: truncation, level, clipping, inserted silence) must not create the feature; false-positive
+   controls on languages without the contrast; then synthetic-domain validation (codec-reconstructed real speech,
+   then generated speech with a text-rewrite ceiling) before the cell is used on generated audio.
+
+## 2. What STIT already has (audit, so nothing is built twice)
+
+| Need | Existing piece | State |
+|---|---|---|
+| Recogniser output contract, raw tokens kept, times and confidences | `stit.recognition/0`, `examples/runners/phone_recognizer_runner.py` | in STIT; any new phone recogniser is a new runner, not a new schema |
+| Per-language content calibration, chance controls, unemittable phones | `stit.recognition.calibrate`, `emission_cells`, `unsupported_cells`, `case:unemittable-phones` | in STIT |
+| Feature-level two-sided calibration and paired comparison | `stit.phonetics.calibrate / compare` | in STIT (research); features extended in this track (section 6) |
+| Expected vs observed phone alignment with times | `stit align-phones` | in STIT (experimental) |
+| Acoustic cue validation on real speech, minimal pairs | `stit contrast-validate`, `stit.contrast`, `stit.dsp_features` | in STIT (research) |
+| Hidden-state probes at aligned phones | `examples/runners/hidden_state_probe_runner.py`, `case:heldout-config-selection` | in STIT (experimental) |
+| Orthographic ASR backend (content, omissions, repetitions, prompt leak) | `examples/runners/omni_asr_runner.py`, `stit.asrtext`, `stit.content`, `stit.gross` | in STIT |
+| Speaker similarity, MOS proxies, MCD / F0 | `examples/runners/versa_runner.py` with a licence whitelist | in STIT (runner) |
+| Speech boundaries, EOS margin, truncation | `stit.speech_bounds`, `stit.eos_margin`, `stit.ctc_tail` | in STIT |
+| Voice activity | `examples/runners/vad_runner.py` | in STIT (runner) |
+| Controlled acoustic faults | `stit.faults` | in STIT |
+| Segmentation contract | `stit.segmentation` (`stit.ipa-seg/1`), `stit segmenter-check` | in STIT |
+
+Lesson recorded from this track's first use (MEASURED): feeding `stit.phonetics` phone lists that another tool had
+already re-segmented (affricates split in two, the length mark as its own token) made every affricate cell read
+"0 marked tokens" and distorted length. With the recogniser's own vocabulary tokens the same data gives usable
+affricate cells. A backend's tokens go into STIT unmodified; segmentation is STIT's job.
+
+## 3. Candidate projects
+
+Licences read on the upstream pages on 2026-12-09. "Fit" is the role in STIT, not a quality judgement: quality is
+what the calibration cells will say.
+
+### Phone and feature recognisers
+
+| Project | Output | Code | Weights | Training data | Runtime | Fit / next step |
+|---|---|---|---|---|---|---|
+| **Allophant** (kgnlp/allophant) | phones plus one CTC decode per articulatory attribute (PHOIBLE-based feature set via Allophoible); baseline checkpoints are phone-only | MIT (VERIFIED) | NOT STATED on the repository page | 34 languages of read speech; licence NOT STATED | `pip install allophant`, Python >= 3.10, CPU example documented | **First candidate for feature-level recognition**: the only one that emits features directly, so an unseen phone can still be judged by its attributes. Next: runner writing phones and feature tiers; calibrate per feature; ask upstream for the weights licence |
+| **ZIPA** (lingjzhu/zipa) | IPA phones (CTC or transducer, 64M / 300M) | MIT (VERIFIED) | CC BY 4.0 for the non-"ns" models; **CC BY-NC-SA 4.0 for the "ns" models** (VERIFIED) | IPAPack++ (licence NOT STATED); "ns" adds non-commercial pseudo-labelled data | ONNX export (onnxruntime), no pip package; torch path needs icefall + k2 | **First candidate for an independent phone recogniser**: small, CPU, weights unrelated to the wav2vec2 family. Use only non-"ns" checkpoints. Next: ONNX runner, calibration against the existing set |
+| **POWSM / POWSM-CTC** (espnet) | phones, plus ASR, audio-guided G2P and P2G | ESPnet recipe (NOT VERIFIED on the model page) | CC BY 4.0 (VERIFIED) | IPAPack++ | espnet + espnet_model_zoo; example on GPU, CPU NOT STATED | Second independent recogniser; audio-guided G2P is a way to check expected IPA. Heavy environment: isolated runner only |
+| **WhIPA** (jshrdt/whipa) | IPA text from fine-tuned Whisper (base, large-v2; LoRA variants) | MIT (VERIFIED) | NOT STATED | about 1k utterances each of 7 Common Voice languages + 2 more | transformers + peft; CPU NOT STATED | Narrow diacritics; autoregressive, so it can hallucinate fluent IPA: needs the chance controls of `stit.recognition.calibrate` before any use |
+| **MultIPA** (ctaguchi/multipa) | IPA text (wav2vec2 XLSR CTC) | MIT (VERIFIED) | NOT STATED | 7 Common Voice languages, about 9 h | transformers | Same backbone family as the current recogniser: adds little independence (section 5) |
+| wav2vec2 XLSR-53 espeak (current) | phones, espeak inventory (392 tokens) | — | check model card (NOT VERIFIED here) | Common Voice + espeak labels | transformers, CPU feasible | Reference instrument; blind to clicks and aspiration in the languages measured so far |
+| Allosaurus | phones over a universal inventory | NOT VERIFIED | NOT VERIFIED | — | CPU, small | Tried earlier for vowel quantity through segment durations: at chance (fixed-width segments). Phone identity not yet calibrated here |
+| **phonetic-eval** (allan-valin) | benchmark of ten speech-to-IPA configurations, PER and feature error rate, narrow and broad | NOT STATED (no licence file) | fetched from upstreams | VoxAngeles (audited narrow IPA, 95 languages), FLEURS + G2P | per-model virtual environments, CPU-only | **Reference design, not a code source** (no licence: do not copy). Reuse the ideas: per-model isolated environments, narrow-vs-broad folding as an explicit operation, and VoxAngeles as a real-speech set whose labels no recogniser produced (its licence must be checked first) |
+
+### Aligners
+
+| Project | Output | Code | Weights | Fit / next step |
+|---|---|---|---|---|
+| **Montreal Forced Aligner** | word and phone intervals from text | MIT (VERIFIED) | per-model, in a separate repository (NOT VERIFIED) | Timing for `stit.tokens` spans and timed acoustic cues where a pretrained model exists. Forced: it places the expected phones, so it cannot detect a substitution |
+| **Bournemouth Forced Aligner** | phone start / end, confidence, TextGrid / JSON; fast on CPU | **GPLv3** (VERIFIED) | NOT STATED | Subprocess runner only. Attractive for speed and its per-phone confidence; same forced-alignment caveat |
+| CTC segmentation with the existing recogniser | frame spans of the expected phones | — | — | Already available through the recogniser runner's times; the baseline to beat |
+
+### Acoustic, articulatory and prosodic measures
+
+| Project | Output | Code | Weights | Fit / next step |
+|---|---|---|---|---|
+| **Praat / Parselmouth** | formants, F0, intensity, voice quality (HNR, jitter, shimmer, spectral tilt) | **GPLv3+** (VERIFIED) | none | Subprocess runner feeding `stit contrast-validate`: vowel quality (F1 / F2), phonation (H1-H2, HNR), F0 for tone and intonation. STIT's own `dsp_features` stays the default; Praat is the cross-check |
+| **openSMILE** | eGeMAPS and other functionals | open-source version **not for commercial products** (VERIFIED) | none | Research-only runner; excluded from any default path |
+| **SPARC** (Speech Articulatory Coding) | 12 EMA-like articulatory channels at 50 Hz, pitch, loudness, speaker embedding | NOT STATED | NOT STATED | Interesting for articulatory trajectories of clicks, gemination and secondary articulation; **blocked on licence**; note it is itself built on an SSL encoder (section 5) |
+| **VERSA** | many metrics behind one scorer | Apache-2.0 LICENSE file, README says MIT (recorded discrepancy) | per metric | Already integrated as a runner with a whitelist; extend the whitelist only metric by metric with both licences recorded |
+| Orthographic ASR (existing backend, 300M / 1B / 3B) | text, for content, omissions, repetitions | see `docs/oss-components.md` | see there | In STIT; the independent content backend when the phone recogniser is circular |
+
+## 4. Can feature-level recognition map onto a compositional feature schema?
+
+Question from the downstream project: can attribute decodes (PHOIBLE-style ternary features) be mapped onto a
+place / manner / modifier schema with two articulatory events per segment, tone lanes and explicit
+known / applicable state, without a lossy or ambiguous mapping?
+
+HYPOTHESIS, from reading both definitions (not yet tested by code):
+
+- **Through phone identity: lossless where the recogniser's inventory contains the phone.** Recognised phone ->
+  the schema's own parser. Nothing is mapped feature to feature. Limit: the inventory (no clicks, no aspiration in
+  some recognisers).
+- **Feature to feature: lossless only for a subset.** Nasal, lateral, click, long, ejective, implosive, trill /
+  tap have one-to-one counterparts. Ambiguous or lossy:
+  - place: class features (coronal, anterior, distributed, dorsal, high, back) define a place only through an
+    inventory lookup; several places share a bundle and some bundles name no place of the schema;
+  - affricates and doubly articulated stops: one "delayed release" bit against two ordered events;
+  - spread glottis covers aspiration and breathy voice; constricted glottis covers creaky voice and glottalisation;
+  - secondary articulation is recoverable for labialisation (labial + round on a consonant), ambiguous for
+    pharyngealisation against uvular / emphatic bundles;
+  - tone: one binary feature against five levels in three positions;
+  - the state channel (known / applicable) has no counterpart: the feature set's zero means inapplicable only.
+- **Consequence:** the mapping to implement is a declared, partial table with three outcomes per target feature
+  (EXACT, AMBIGUOUS with the candidates, NO_COUNTERPART), and an exhaustive round-trip test over both inventories
+  (every pair of segments the schema keeps apart must stay apart after the mapping, or the pair is listed as a
+  collision). Until that test exists the mapping is NOT VERIFIED and no gate uses it.
+
+## 5. Independence: the circular-measurement case
+
+MEASURED case that motivated `stit.independence`: a training run added an alignment loss between a TTS backbone's
+hidden states and layer 12 of an SSL phone recogniser, and the same run was to be scored by phone error rate from
+that very recogniser (same weights file). A gain of that arm on that metric cannot separate "more intelligible"
+from "closer to the recogniser's own features". The arm trained on time-shuffled targets is circular too.
+
+Rule implemented (`stit.independence`, tests in `tests/test_independence.py`): identities carry `weights_sha256`
+and `derived_from`; the relation of an evaluator to each training signal of a system is CIRCULAR (same weights),
+RELATED (one derives from the other, or common ancestor), UNKNOWN (lineage not declared, never read as
+independent) or INDEPENDENT. A CIRCULAR evaluator yields NOT_MEASURED for that system; RELATED / UNKNOWN is a
+warning that it must not be the only evidence.
+
+Practical order of independent backends for an SSL-supervised run: (1) orthographic ASR with unrelated weights for
+content; (2) a phone recogniser from another architecture and training set (ZIPA, POWSM); (3) acoustic cues that
+use no learned model (`stit.dsp_features`, Praat); (4) listening. Fine-tunes of the same SSL checkpoint
+(MultIPA and the current recogniser both start from XLSR-53) are RELATED, not independent.
+
+## 6. Added in this track (code)
+
+- `stit.independence` (section 5).
+- `stit.phonetics` feature predicates: `vowel_length` and `geminate` (the existing `length` is their union and
+  keeps its meaning), `labialized`, `palatalized`, `pharyngealized`, `velarized`, `breathy`, `creaky`, `rhotic`.
+  They follow the same two-sided real-speech rule; a predicate existing does not make a cell usable.
+
+## 7. Coverage matrix, version 0
+
+Rows are what a TTS evaluation needs to measure; cells say what can be measured today and with what. "current
+recogniser" = wav2vec2 XLSR-53 espeak, greedy CTC. Recall / J are real-speech values from the calibration runs
+recorded so far (MEASURED on 666 read-speech recordings in 23 languages unless a different source is named);
+cost is per 10 s of audio on CPU, order of magnitude.
+
+| Dimension | Language / contrast | Evaluator | Status | Evidence, uncertainty, reason for abstention | Cost |
+|---|---|---|---|---|---|
+| Phone content (PER, omissions, extra material) | languages whose real-speech PER passes the floor | current recogniser | USABLE per language | real-speech floor per language; 3 of 8 panel languages failed the floor and are exploratory | ~1 s |
+| Content, omissions, repetitions | any language of the ASR backend | orthographic ASR runner | USABLE where `selftest-text` cells exist | independent weights; orthography hides phone-level errors | ~1-3 s |
+| Affricates | Czech, Italian | current recogniser | USABLE | recall .87 (37 tokens) / .90 (131); J .86 / .90; small token counts: only large changes detectable | — |
+| Affricates | English | current recogniser | UNRELIABLE | recall .66 | — |
+| Affricates | Swahili, Xhosa | current recogniser | NOT_MEASURED | 10-11 real tokens | — |
+| Vowel / consonant length | Czech, English, Italian, Xhosa | current recogniser | UNRELIABLE | recall .52 / .60 / .20 / .36; an earlier larger Czech set gave .73: the cell is set-dependent, speaker-disjoint check NOT DONE | — |
+| Gemination | Italian, Luganda | gap-duration cue | UNRELIABLE / development only | class-blind validation weak; forced-alignment spans one frame | — |
+| Open-mid vowels | English, Italian | current recogniser | UNRELIABLE | recall .53 / .12 | — |
+| Vowel quality | — | formant cue (DSP, Praat cross-check) | NOT_MEASURED | no validated cell; formants on generated speech uncalibrated | ~0.1 s |
+| Clicks | Xhosa, Zulu | current recogniser | UNSUPPORTED | inventory never emits a click (recall .00 on 61 tokens) | — |
+| Clicks, presence | Xhosa, Zulu | acoustic burst cue | development only | separates presence, not type; false-positive language control failed | ~0.1 s |
+| Aspiration | Hindi, Zulu, Xhosa | current recogniser | UNRELIABLE | 0 kept on real speech | — |
+| Aspiration | — | VOT extractor | missing (design only) | — | — |
+| Ejectives, implosives | Amharic, Hausa, Zulu ... | any | NOT_MEASURED | not calibrated; candidates: Allophant attributes, burst / glottal cues | — |
+| Secondary articulation (labialised, palatalised, pharyngealised) | Shona, Kabyle, Arabic ... | probes on real speech (project-specific) | partly validated, lab-only | false-alarm cells validated for a subset; predicates now in `stit.phonetics` | — |
+| Phonation (breathy, creaky) | — | any | NOT_MEASURED | candidates: H1-H2 / HNR via Praat | — |
+| Rhotics | Czech raised r | recogniser + spectral centroid cue | partly validated | recall .71 on a larger set, 18 tokens in the current one | — |
+| Stop voicing | Spanish, Italian, Portuguese; one field corpus | positional recogniser rate; acoustic window evaluator | partly validated | two-speaker limit for the acoustic evaluator | — |
+| Lexical stress | — | any | NOT_MEASURED | recognisers do not emit stress; needs duration / F0 / intensity prominence with real-speech validation | — |
+| Tone | Yoruba and other tone languages | any | NOT_MEASURED | earlier F0-contour cue development only | — |
+| Intonation, rhythm, speaking style | — | F0 / duration statistics, VERSA metrics | descriptive only | no decision threshold calibrated | — |
+| Speaker preservation | any | speaker-verification embedding via the VERSA runner | USABLE as a reported measure | thresholds per corpus; embedding models are themselves SSL-based: check independence | ~1 s |
+| Perceptual quality | any | MOS proxies via the VERSA runner | reported, never a gate | not calibrated on these languages | ~1 s |
+| Truncation, early stop, trailing material | any | `stit.speech_bounds`, `ctc_tail`, `eos_margin` | development-calibrated | read-speech confirmation only | ~1 s |
+
+## 8. Order of work and open items
+
+1. Independent phone recogniser: ZIPA (non-"ns", ONNX, CPU) runner -> `stit.recognition/0`; calibrate on the same
+   real-speech set; report cells next to the current recogniser's; never merge the two into one score.
+2. Feature-level recogniser: Allophant runner with feature tiers; per-feature two-sided calibration; the round-trip
+   mapping test of section 4. Blocked for anything but research on the weights licence (NOT STATED).
+3. A real-speech set with labels no recogniser produced (VoxAngeles or equivalent), licence checked first; without
+   it every recogniser cell rests on G2P labels.
+4. Speaker-disjoint re-validation of the cells that changed between calibration sets (Czech length).
+5. Acoustic cues for what no recogniser emits: clicks (type), aspiration (VOT), phonation, stress, tone; each
+   through `stit contrast-validate` with false-positive languages and `stit.faults` controls.
+6. Not planned: copying code from unlicensed repositories; bundling GPL or non-commercial tools; using a
+   backend's agreement with another backend as its calibration.

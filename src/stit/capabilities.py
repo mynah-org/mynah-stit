@@ -189,6 +189,10 @@ CAPABILITIES = [
     _c("stit.observation", "module", EXPERIMENTAL, "the observation schema", "-", "-"),
     _c("stit.contrast", "module", RESEARCH, "cue validation on real speech and paired minimal-pair comparison",
        "tokens", "registry / comparison", "validated cells per context"),
+    _c("stit.independence", "module", EXPERIMENTAL, "evaluator independence: CIRCULAR / RELATED / UNKNOWN / "
+       "INDEPENDENT relation between an evaluator and the models a system was trained against (weights sha256, "
+       "declared lineage)", "evaluator and training-signal identities", "relation + findings",
+       docs="docs/research/phonetic-backends.md"),
     _c("stit.phonetics", "module", RESEARCH, "phonetic round-trip core: segmentation, alignment, per-feature "
        "recogniser calibration on real speech (USABLE / UNRELIABLE / NOT_MEASURED: inventory cannot emit)",
        "expected IPA + recognised phones", "cells / comparison", "real-speech recall and J per language x feature"),

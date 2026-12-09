@@ -6,6 +6,12 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added (experimental)
+- `stit.independence`: relation between an evaluator and the models a system was trained against (CIRCULAR on equal
+  weights, RELATED on shared lineage, UNKNOWN when lineage is not declared, INDEPENDENT otherwise); a circular
+  evaluator is NOT_MEASURED for that system. `stit.phonetics`: feature predicates `vowel_length`, `geminate`,
+  `labialized`, `palatalized`, `pharyngealized`, `velarized`, `breathy`, `creaky`, `rhotic` (same two-sided
+  real-speech rule; `length` unchanged). docs/research/phonetic-backends.md: candidate backends with code / weights /
+  data licences, rules, coverage matrix v0.
 - `stit.speech_bounds` (schema `stit.speech_bounds/0`): level-independent speech-boundary estimates (speech start / end,
   effective speech duration, leading / trailing silence) with a peak- and noise-relative threshold and no absolute
   level floor. Cases `case:quiet-output-counted-as-silence`, `case:trailing-silence-is-not-length`.
