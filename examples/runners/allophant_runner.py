@@ -13,6 +13,8 @@ CTC decodes: they are not aligned to ``phones`` position by position, and nothin
 ``inventory_source`` in each record says where the inventory came from: the model's own database for the language
 code, or the phones of the manifest's expected IPA that the database knows (``--inventory-from-reference``; the
 phones it does not know are listed in ``inventory_dropped`` and can never be emitted: UNSUPPORTED for those).
+The database spells phones its own way (no tie bars, clicks with their accompaniment as a base letter); the two
+spelling rules of ``to_database`` are applied on the way in and undone on the way out, nothing else.
 An inventory taken from the reference tells the recogniser which phones to expect: a hit is then weaker evidence
 than with a language-level inventory, and the record says which was used.
 
@@ -35,14 +37,40 @@ from pathlib import Path
 SCHEMA = "stit.recognition/0"
 
 
+CLICKS = "ǀǁǃǂʘ"
+TIES = "͜͡"
+CLICK_ACCOMPANIMENT = {"": "k", "ᵑ": "ŋ", "ᶢ": "ɡ"}
+
+
+def to_database(phone: str) -> str:
+    """Our IPA spelling -> the spelling convention of the model's phone database (PHOIBLE style), pure.
+
+    Only two spelling rules, both one-to-one on the phones they touch: tie bars are not written (t͡s -> ts), and a
+    click carries its velar accompaniment as a base letter (ǁ -> kǁ, ᵑǁ -> ŋǁ, ᶢǁ -> ɡǁ, ǃʰ -> kǃʰ). Whether the
+    database then knows the result is checked by the caller; nothing is guessed for a phone it does not know.
+    """
+    p = "".join(c for c in phone if c not in TIES)
+    for i, c in enumerate(p):
+        if c in CLICKS:
+            if p[:i] in CLICK_ACCOMPANIMENT:
+                p = CLICK_ACCOMPANIMENT[p[:i]] + p[i:]
+            break
+    return p
+
+
 def reference_inventory(ipa_phones: list, known) -> tuple:
-    """Split the expected phones into those the database knows and those it does not (pure)."""
-    seen, keep, drop = set(), [], []
-    for p in ipa_phones:
-        if p in seen:
-            continue
-        seen.add(p)
-        (keep if p in known else drop).append(p)
+    """Expected phones -> (ours -> database spelling for the ones the database knows, dropped phones), pure.
+
+    A phone is dropped when the database does not know its spelling, or when its database spelling is already
+    taken by another expected phone (the way back would be ambiguous)."""
+    keep, drop, taken = {}, [], set()
+    for p in dict.fromkeys(ipa_phones):
+        d = to_database(p)
+        if d in known and d not in taken:
+            keep[p] = d
+            taken.add(d)
+        else:
+            drop.append(p)
     return keep, drop
 
 
@@ -79,6 +107,8 @@ def main() -> int:
     torch.set_num_threads(a.threads)
     model, indexer = Estimator.restore(a.model, device="cpu")
     features = list(indexer.feature_names)
+    table = indexer.full_attributes                 # every phone of the database, not only the training languages
+    known = set(table.phonemes)
     recogniser = {"name": a.model.split("/")[-1], "version": "hf", "decoder": "ctc-greedy-compositional",
                   "derived_from": ["facebook/wav2vec2-xls-r-300m"], "tiers": features}
     segment = None
@@ -117,18 +147,13 @@ def main() -> int:
                 if a.inventory_from_reference:
                     words = str(r[a.ipa_field]).split()
                     expected = [p for w in words for p in segment(w)]
-                    inventory, dropped = [], []
-                    for p in dict.fromkeys(expected):
-                        try:
-                            indexer.attributes.subset([p])
-                            inventory.append(p)
-                        except Exception:
-                            dropped.append(p)
+                    mapping, dropped = reference_inventory(expected, known)
+                    inventory, back = list(mapping.values()), {d: p for p, d in mapping.items()}
                     source = "reference"
                 else:
                     if lang not in lang_inv:
                         lang_inv[lang] = list(indexer.phoneme_inventory(lang))
-                    inventory, dropped, source = lang_inv[lang], [], f"database:{lang}"
+                    inventory, dropped, source, back = lang_inv[lang], [], f"database:{lang}", {}
                 if not inventory:
                     raise ValueError("empty inventory")
                 x, sr = sf.read(str(r[a.audio_field]), dtype="float32", always_2d=True)
@@ -139,7 +164,7 @@ def main() -> int:
                 batch = Batch(audio, torch.tensor([audio.shape[1]]), torch.zeros(1))
                 with torch.no_grad():
                     outputs = model.predict(batch.to("cpu"), indexer.composition_feature_matrix(inventory).to("cpu"))
-                inv_indexer = indexer.attributes.subset(inventory)
+                inv_indexer = table.subset(inventory)
                 decoders = predictions.feature_decoders(inv_indexer, feature_names=features)
                 tiers = {}
                 for name, decoder in decoders.items():
@@ -148,6 +173,8 @@ def main() -> int:
                     tiers[name] = [str(v) for v in vals]
                 phones = tiers.pop("phoneme", None)
                 phones = tiers.pop("phonemes", phones)          # the tier name differs between checkpoints
+                if phones is not None:
+                    phones = [back.get(p, p) for p in phones]   # back to the manifest's spelling
                 rec.update(phones=phones, tiers=tiers, inventory_source=source,
                            inventory_size=len(inventory), inventory_dropped=dropped)
                 if rec["phones"] is None:
