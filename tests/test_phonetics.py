@@ -75,3 +75,14 @@ def test_compare_scores_only_calibrated_cells_and_flags_a_paired_loss():
     assert out["xx|length"]["status"] == "WARNING" and out["xx|length"]["only_base"] == 30
     assert out["yy|length"]["status"] == "NOT_MEASURED"                     # never calibrated: not judged
     assert out["xx|PER"]["real_speech_floor"] == 0.0
+
+
+from stit import phonetics as _P
+
+
+def test_segment_prefix_keeps_click_accompaniment_and_default_is_unchanged():
+    assert _P.segment("liᵑǀi ᶢǃa") == ["l", "i", "ᵑ", "ǀ", "i", "ᶢ", "ǃ", "a"]
+    assert _P.segment("liᵑǀi ᶢǃa", prefix=True) == ["l", "i", "ᵑǀ", "i", "ᶢǃ", "a"]
+    rows = [{"lang": "xh", "ref": "liᵑǀi", "hyp": ["l", "i", "ᵑǀ", "i"]}] * 40
+    cal = _P.calibrate(rows, features=["click"], inventory=["l", "i", "ᵑǀ"], prefix=True)
+    assert cal["cells"]["xh|click"]["recall"] == 1.0

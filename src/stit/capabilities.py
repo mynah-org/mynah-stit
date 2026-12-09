@@ -266,6 +266,17 @@ CAPABILITIES = [
        "and confidences from a wav2vec2 CTC phone model", "generation manifest", "stit.recognition/0",
        "calibrate-recognition per language; phones outside its vocabulary are UNSUPPORTED",
        deps=("torch", "transformers", "scipy"), invoke="python examples/runners/phone_recognizer_runner.py --help"),
+    _c("examples/runners/zipa_onnx_runner.py", "runner", RESEARCH, "phone transcripts from a ZIPA Zipformer CTC "
+       "ONNX model on filterbanks (no self-supervised encoder): a second, independent phone recogniser; CPU",
+       "manifest with audio", "stit.recognition/0", "its own calibration cells per language, never merged with "
+       "another recogniser's; no tie-bar affricates; non-commercial checkpoints refused unless asked for",
+       deps=("onnxruntime", "torch", "lhotse", "scipy"), invoke="python examples/runners/zipa_onnx_runner.py --help"),
+    _c("examples/runners/allophant_runner.py", "runner", RESEARCH, "phone transcripts composed from articulatory "
+       "attribute classifiers for a given inventory (clicks, ejectives, implosives where the inventory has them) plus "
+       "the attribute tiers; CPU", "manifest with audio, language or expected IPA", "stit.recognition/0",
+       "calibrate per language; RELATED to XLS-R systems (stit.independence); an inventory taken from the reference "
+       "is weaker evidence; attribute tiers are unaligned and uncalibrated",
+       deps=("allophant", "torch", "scipy"), invoke="python examples/runners/allophant_runner.py --help"),
     _c("examples/runners/hidden_state_probe_runner.py", "runner", EXPERIMENTAL, "a linear probe on a CTC model's "
        "hidden states at forced-aligned phone positions (e.g. Tamil retroflex vs alveolar)", "manifest of real or "
        "generated speech + probe weights", "contrast tokens JSONL (for contrast-validate) or scores",

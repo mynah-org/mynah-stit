@@ -146,7 +146,7 @@ def main() -> int:
                 lang = str(r.get(a.lang_field) or "")
                 if a.inventory_from_reference:
                     words = str(r[a.ipa_field]).split()
-                    expected = [p for w in words for p in segment(w)]
+                    expected = [p for w in words for p in segment(w, prefix=True)]   # ᵑǀ is one phone
                     mapping, dropped = reference_inventory(expected, known)
                     inventory, back = list(mapping.values()), {d: p for p, d in mapping.items()}
                     source = "reference"
