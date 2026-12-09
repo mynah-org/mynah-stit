@@ -226,7 +226,7 @@ tested membership against the training-language subset and in our spelling; the 
 their accompaniment (`kǁ`, `ŋǁ`), affricates without tie bars, and holds ejectives only in the full table. Those
 phones were dropped from the inventory and could never be emitted ("NOT_MEASURED" in that run means exactly this).
 Fixed in the runner (full table, two one-to-one spelling rules undone on output, tests); after the fix a Xhosa
-smoke emits `ǁ` where the reference has it. The corrected calibration is recorded below when it completes.
+smoke emits `ǁ` where the reference has it. The corrected calibration is recorded below.
 From the first run only the cells the defect cannot touch are kept: sn implosive USABLE (.97, J .85, 31 tokens:
 the minimum count), de length / vowel length (.84), en open-mid (.82), fr open-mid (.70), ru palatalised (.83).
 
@@ -239,8 +239,32 @@ also after the inventory fix on the smoke: the composed phone tier can emit a cl
 does not. A tier is a separate CTC decode, not aligned with the phones: per-token calibration of tiers needs an
 alignment that does not exist yet (open item).
 
-**Evaluator weakness found:** `stit.phonemes.phones` splits a prenasalised click (`ᵑǀ`) into `ᵑ` + `ǀ`; the
-reference side of a click cell is therefore wrong for nasal clicks. To become a regression case.
+**Corrected reference-inventory run (third run, MEASURED 2026-12-09; the first two are superseded).** Full phone
+table, database spelling bridge, prefix segmentation on the reference side (`prefix=True`). 666 of 666 measured.
+Still dropped from inventories because the database has no such phone: stress marks, `ä`, `ᵻ`, nasal `ĩ ã ũ`,
+`r̝̊`, `ɫʲ`, `t͡ʃʼ`.
+- Real-speech PER: sw .14, es .15, it .15, fr .19, cs .19, pl .22, sn .23, en .27, ru .29, lg .30, et .31,
+  tr .32, zu .33, xh .34, rw .37, pt .37, de .38, nl .39, ha .39, hi .42, am .49, ko .52, yo .53.
+  These floors are flattered by the reference inventory and are NOT comparable with the other recognisers' floors.
+- **USABLE (reference-conditioned):** am ejective (.73, false .11, J .62, 44 tokens); sn implosive (.97, false
+  .00, 31 tokens); affricates in cs (.84), it (.96), pl (.93), sn (.97); it geminate (.76) and length (.71);
+  de length / vowel length (.84); fr nasal vowels (.77), front rounded (.92), open-mid (.83); en open-mid (.82);
+  ru palatalised (.87); rhotics in cs, es, it, pl, pt, ru, sn.
+- **UNRELIABLE:** xh click (recall .20 on 61 tokens, false .001): the model emits a click for one expected click
+  in five even when told the click is in the inventory; aspiration in hi (.40), xh (.27), zu (.23); hi retroflex
+  (.62, against .71 with the model's own inventory); affricates in am (.69, just under), en (.63), yo (.66),
+  de (.31); geminates in hi (.22), et (.50), yo (.07).
+- **Tiers after the fix:** unchanged. `click` and `raisedLarynxEjective` never say "+"; the ejective is carried
+  by the composed phone tier only.
+- **Use.** Reference-conditioned cells answer "given that this phone was requested, did the audio carry it rather
+  than its plain twin", which is the question of a contrast gate; they do not license free transcription.
+  Before any of them gates a model: speaker-disjoint split, plain-twin substitution faults (specificity under
+  the same inventory), and a synthetic-domain check. Clicks stay UNSUPPORTED on every instrument tried so far
+  (current recogniser .00, ZIPA none, Allophant .20).
+
+**Segmentation note (corrected):** the split of `ᵑǀ` into `ᵑ` + `ǀ` was not a defect of `stit.phonemes`: its
+`prefix` option and the segmentation contract already keep the accompaniment with the click. The phonetics cells
+did not use it; `segment`, `calibrate` and `compare` now take `prefix` (off by default, existing cells unchanged).
 
 ## 8. Order of work and open items
 
