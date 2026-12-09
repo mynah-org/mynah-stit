@@ -202,8 +202,12 @@ thresholds (recall >= .70, J >= .50, >= 30 marked tokens). All 666 files measure
 
 ### 7.2 Allophant (kgnlp/allophant, CPU) on the same 666 real recordings (MEASURED 2026-12-09)
 
-Run with `examples/runners/allophant_runner.py`; same cells, same thresholds. Lineage: fine-tuned from XLS-R 300M,
-so it is RELATED (not independent) for any system trained against XLS-R features (`stit.independence`).
+Run with `examples/runners/allophant_runner.py`; same cells, same thresholds. Lineage: fine-tuned from XLS-R 300M.
+Correction (2026-12-09, independent review): an earlier version of this line said `stit.independence` reports
+RELATED against XLS-R-trained systems. It does not: the tool compares declared ancestors by name, XLS-R 300M and
+XLSR-53 are different checkpoints, and the verdict is INDEPENDENT. They are the same model family with overlapping
+pre-training data, so treat Allophant as a second wav2vec2-family instrument, not as an independent architecture
+(ZIPA is the independent one). A family-level relation in `stit.independence` is an open item.
 Environment caveat: runs with newer pandas / setuptools than the release pins; a three-file smoke passed, the
 authors' pinned environment was not reproduced.
 
@@ -256,9 +260,14 @@ Still dropped from inventories because the database has no such phone: stress ma
   de (.31); geminates in hi (.22), et (.50), yo (.07).
 - **Tiers after the fix:** unchanged. `click` and `raisedLarynxEjective` never say "+"; the ejective is carried
   by the composed phone tier only.
-- **Use.** Reference-conditioned cells answer "given that this phone was requested, did the audio carry it rather
-  than its plain twin", which is the question of a contrast gate; they do not license free transcription.
-  Before any of them gates a model: speaker-disjoint split, plain-twin substitution faults (specificity under
+- **Use (corrected 2026-12-09, independent review; verified in the runner).** The reference inventory is built
+  PER UTTERANCE from that utterance's expected phones. When the utterance does not also contain the plain twin
+  (an ejective without its plain stop, an implosive without its plain stop), the recogniser cannot emit the twin
+  at all, so a hit is not evidence that the audio carried the marked phone "rather than its plain twin". The
+  earlier wording of this bullet claimed exactly that and is withdrawn. Every reference-conditioned cell above is
+  therefore INVALID as contrast evidence and may only be read as "the marked phone is emitted when it is almost
+  the only option". The replacement is a language-level inventory that always holds both members of each
+  contrast, followed by plain-twin substitution faults under that same inventory. Before any cell gates a model: speaker-disjoint split, plain-twin substitution faults (specificity under
   the same inventory), and a synthetic-domain check. Clicks stay UNSUPPORTED on every instrument tried so far
   (current recogniser .00, ZIPA none, Allophant .20).
 
