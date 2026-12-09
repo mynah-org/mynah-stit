@@ -212,6 +212,8 @@ CAPABILITIES = [
        "speech end", "stit.continuation/0 class and measures",
        "validate per recogniser and language on real recordings with constructed tails before a gate uses it",
        invoke="python -c 'from stit import continuation'", docs="docs/research/phonetic-backends.md"),
+    _c("stit.continuation/0", "schema", EXPERIMENTAL, "continuation class and measures (content_error, "
+       "final_missing, tail_phones, tail_start_s, trailing_silence_s, tail shares, tail_repeat_error)", "-", "-"),
     _c("stit.content", "module", DEVCAL, "text tail error rate, prefix truncation, tail repeat", "ASR rows",
        "observations", "selftest-text cells"),
     _c("stit.gross", "module", DEVCAL, "gross content failure (CER >= .5) rows and per-language decision", "CER rows",
