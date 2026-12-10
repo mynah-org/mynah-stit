@@ -397,6 +397,19 @@ CAPABILITIES = [
        "speech duration, total frames kept as an efficiency measure; truncation still shortens effective speech",
        "paired outputs", "effective-speech ratio", invoke="pytest tests/test_speech_bounds.py -k length",
        docs="docs/cases.md"),
+    _c("case:trainable-loss-weight", "case", EXPERIMENTAL, "a learned weight of the objective (log-variance, zero at "
+       "release) was left in the optimiser: it drifted linearly, lowered every logged loss and dominated the clipped "
+       "gradient norm; stit.loss_audit.trainable_objective_weights FAILs any trainable parameter of the objective "
+       "that is not declared", "trainable parameter names", "findings",
+       invoke="pytest tests/test_loss_audit.py -k trainable", module="stit.loss_audit", docs="docs/cases.md"),
+    _c("case:common-loss-drift", "case", EXPERIMENTAL, "conditional, unconditional and unseen-data losses falling "
+       "along lines of the same slope: a shared additive term moves, the series are not a quality measure; "
+       "stit.loss_audit.common_linear_drift gives a statistical WARNING", "(step, value) series", "findings",
+       invoke="pytest tests/test_loss_audit.py -k drift", module="stit.loss_audit", docs="docs/cases.md"),
+    _c("case:report-missing-key", "case", EXPERIMENTAL, "a readout averaged a field the scorer never writes and "
+       "printed zero in every cell; stit.loss_audit.missing_report_keys FAILs a key present in no record and counts "
+       "records that lack a key as not measured", "records + required keys", "findings",
+       invoke="pytest tests/test_loss_audit.py -k report", module="stit.loss_audit", docs="docs/cases.md"),
     _c("case:cwd-relative-manifest", "case", STABLE, "relative audio paths that only resolve from one working "
        "directory", "manifest", "integrity FAIL", invoke="pytest tests/test_regress.py -k cwd", docs="docs/cases.md"),
 ]

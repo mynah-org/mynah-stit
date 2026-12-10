@@ -29,6 +29,9 @@ no data), a rule or fixture under `cases/` where one is needed, a calibration ce
 | `case:cwd-relative-manifest` | integrity | `tests/test_regress.py::test_case_cwd_relative_manifest` | relative paths that exist only from the working directory: `integrity.path_cwd_only` FAIL; from the manifest's directory: nothing |
 | `case:quiet-output-counted-as-silence` | evaluator limitation (boundary estimate) | `tests/test_speech_bounds.py::test_case_quiet_output_counted_as_silence` | an absolute level floor calls a quiet but complete clip silent; `stit.speech_bounds` finds the same speech end at any gain |
 | `case:trailing-silence-is-not-length` | regression gate (length preservation) | `tests/test_speech_bounds.py::test_case_trailing_silence_is_not_length` | a candidate with the same speech and less trailing silence keeps its effective-speech ratio near 0 while total length drops; a truncated candidate loses effective speech |
+| `case:trainable-loss-weight` | training objective | `tests/test_loss_audit.py::test_case_trainable_loss_weight` | a trainable parameter that belongs to the objective (outside the model prefixes, or named like a loss weight) FAILs `objective.trainable_loss_weight` unless declared |
+| `case:common-loss-drift` | telemetry (statistical) | `tests/test_loss_audit.py::test_case_common_linear_drift_of_logged_losses` | three or more logged loss series moving linearly with the same slope give a WARNING `loss.common_linear_drift`; bending or diverging curves pass |
+| `case:report-missing-key` | reporting | `tests/test_loss_audit.py::test_case_report_reads_a_key_the_scorer_never_writes` | aggregating a key present in no record FAILs `report.missing_key`; a key missing in some records is counted as not measured |
 
 Two further cases are covered by the generated-audio tests: missing generated audio is a hard integrity FAIL that
 stays in every denominator (`test_missing_generated_audio_is_a_hard_integrity_failure`), and a recogniser-based gate
@@ -248,3 +251,29 @@ extend the content end only through contiguous frames above the clip's own noise
 + 6 dB); the start is symmetric. A clip without recognised content has no speech. The recogniser runs outside stit;
 validate the combination against an independent reference (for example a neural VAD) before a gate uses it.
 
+
+## case:trainable-loss-weight, case:common-loss-drift
+
+A flow-matching objective carried a small learned network giving the log-variance of each loss term. It was zero in
+the released model and was trained with the backbone at a low learning rate: only its last bias moved, linearly with
+the step count. Three consequences, none visible in a loss curve: every logged loss fell by the same amount per step
+whatever the model did (conditional, unconditional and unseen-language series alike); losses of runs with different
+step counts, or with and without that parameter in the trainable set, were not comparable; and the weight's
+gradient was the largest component of the clipped gradient norm.
+
+```python
+from stit import loss_audit
+loss_audit.trainable_objective_weights(names_given_to_the_optimiser, model_prefixes=("model.backbone.",))
+loss_audit.common_linear_drift({"dev": [(step, value), ...], "dev_uncond": [...], "unseen": [...]}, after_step=2000)
+```
+
+The first check is a hard finding: freeze the weight at a documented reference value, keep it out of the optimiser,
+of the clipped groups and of any weight average, and log the unweighted terms. The second is statistical: it says
+where to look. Free-running measures (recognition, probes, listening) are not affected by this defect.
+
+## case:report-missing-key
+
+A summary table averaged `deletion_rate` over a scorer's items; the scorer wrote the deletion count and the reference
+length instead. With a fall-back of zero for an absent value the table printed `0.000` in every cell and hid the
+column for a day. Call `loss_audit.missing_report_keys(records, required)` before aggregating; report records that
+lack a value as not measured and keep them out of the mean.

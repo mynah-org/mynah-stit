@@ -6,6 +6,9 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added (experimental)
+- `stit.loss_audit`: checks on what a trainer optimises and logs (trainable parameters of the objective, common
+  linear drift of logged loss series, report keys the scorer never writes). Cases `case:trainable-loss-weight`,
+  `case:common-loss-drift`, `case:report-missing-key`.
 - `stit.speech_bounds` (schema `stit.speech_bounds/0`): level-independent speech-boundary estimates (speech start / end,
   effective speech duration, leading / trailing silence) with a peak- and noise-relative threshold and no absolute
   level floor. Cases `case:quiet-output-counted-as-silence`, `case:trailing-silence-is-not-length`.
