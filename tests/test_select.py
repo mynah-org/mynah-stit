@@ -445,6 +445,9 @@ def test_case_small_gains_keep_their_order_at_any_scale():
         assert [r["id"] for r in S.greedy(rows, 10.0, weights="uniform", context=False)["rows"]] == ["b"], scale
 
 
-def test_case_equal_gains_still_go_to_the_smaller_id_at_small_scale():
-    rows = [{"id": i, "ipa": "pa", "duration": 10.0, "speaker": "s", "quality": 3e-11} for i in ("c", "a", "b")]
+def test_case_gains_equal_up_to_rounding_noise_go_to_the_smaller_id_at_small_scale():
+    """"a" is smaller than the others by one part in 1e14 — rounding noise, not a difference. With the gains compared
+    at twelve significant digits the three are equal and the smallest id wins; compared raw, "b" would."""
+    rows = [{"id": i, "ipa": "pa", "duration": 10.0, "speaker": "s", "quality": 3e-11 * (1 - 1e-14 if i == "a" else 1.0)} for i in ("c", "a", "b")]
+    assert rows[1]["quality"] < rows[0]["quality"]  # the perturbation is representable
     assert [r["id"] for r in S.greedy(rows, 10.0, weights="uniform", context=False)["rows"]] == ["a"]
