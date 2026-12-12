@@ -24,3 +24,16 @@ kept in UPB (`docs/ECOSYSTEM.md`, the canonical copy) and in mynah-s2s (`docs/re
   code. Historical pins of earlier experiments are kept as they are; a metric change is a new version and old
   verdicts stand.
 - STIT does not train, hold checkpoints or serve models.
+
+## Cross-repository development workflow
+A change that touches more than one project is made as separate, independently reviewed commits, in this order:
+1. **Measurement first.** A reusable evaluator, calibration or integrity check is added to STIT with fixtures, a
+   calibration record and a case; STIT's own tests pass without the other two repositories.
+2. **Research second.** UPB raises its recorded STIT commit, re-runs the affected readouts and appends the new
+   verdicts beside the old ones (a metric change is a new version; old verdicts stand).
+3. **Release third.** UPB publishes a versioned release (inference export, model card, inference example, input
+   contract). Research checkpoints never cross the boundary.
+4. **Runtime last.** mynah-s2s adds or updates a loader against the published release tag only.
+Rules: no import from a sibling checkout; no copied implementation (a second copy is a defect: move it and pin
+it); every cross-project reference is a commit or a tag, never "latest"; each repository's tests and documents
+must make sense to an agent that has only that repository.
