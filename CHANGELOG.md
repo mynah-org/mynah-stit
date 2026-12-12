@@ -5,6 +5,19 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed (follow-up review of the fixes, 2026-12-13: selector version 4, identity version 3)
+- `stit.select`: the termination guard of version 3 counted every pop and refused valid selections on pools whose
+  rows share their phones; near-ties among three rows could still go to a larger id; a copy of the retention
+  profile without units to protect ran as an ordinary profile. Gains are now compared after rounding to nine
+  decimals, so ties are exact and the heap's own (gain, id) order decides; the guard counts requeues without
+  progress; bare strings and non-finite or negative settings are refused.
+- `stit.identity`: the joint count required the object `True` while the marked count used truth values (tables
+  that store 1 / 0 gave a joint count of zero); `account` and `evidence` disagreed on a row without a `decoded`
+  field; a threshold could be infinite in a stored cell; `judge` / `joint` accepted an older pair-mode cell.
+- Tests added for mutations that the first fix's tests let live (controls named but not tested, misses dropped
+  from the threshold fit, repeats merely deduplicated). One invariant is stated as NOT proven by a test: the cap
+  on the post-target step is not observable through the lazy loop.
+
 ### Fixed (selector version 3)
 - `stit.select` version 2 could loop for ever: a row requeued for the smaller-id tie-break kept its own gain, and
   when that was smaller than the next row's by rounding noise it returned to the top of the heap each time. A

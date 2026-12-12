@@ -31,7 +31,7 @@ from __future__ import annotations
 import hashlib
 import math
 
-NAME, VERSION, SCHEMA = "identity", "2", "stit.identity/0"  # version 2: independent review of 2026-12-13
+NAME, VERSION, SCHEMA = "identity", "3", "stit.identity/0"  # 3: follow-up review of 2026-12-13
 MIN_PER_HALF, AUC_GATE, BACC_GATE, MAX_CONTROL_FA = 20, 0.90, 0.85, 0.05
 VALIDATED, REJECTED, NOT_TESTED, INCONCLUSIVE = "validated", "rejected", "not_tested", "INCONCLUSIVE"
 ONE_VS_REST, PAIR = "one_vs_rest", "pair"
@@ -44,7 +44,7 @@ def account(tokens: list) -> dict:
     for t in tokens:
         c = out.setdefault(str(t["target"]), {"n": 0, "correct": 0, "substituted": 0, "deleted": 0, "decoded": {}})
         c["n"] += 1
-        if t.get("op") == "del" or t.get("decoded") is None:  # the same tokens have no evidence (`deleted`)
+        if deleted(t):  # the same tokens have no evidence (`deleted`)
             c["deleted"] += 1
             continue
         d = str(t["decoded"])
@@ -61,8 +61,9 @@ def _symbols(x, what: str) -> set:
 
 
 def deleted(token: dict) -> bool:
-    """The expected segment has no realisation: an alignment deletion, or a row that says nothing was decoded."""
-    return token.get("op") == "del" or ("decoded" in token and token["decoded"] is None)
+    """The expected segment has no realisation: an alignment deletion, or nothing decoded (a missing `decoded`
+    field counts as nothing decoded). `account`, `evidence` and through it every judgment use this one test."""
+    return token.get("op") == "del" or token.get("decoded") is None
 
 
 def evidence(token: dict, positive, mode: str = ONE_VS_REST, negative=()):
@@ -78,10 +79,13 @@ def evidence(token: dict, positive, mode: str = ONE_VS_REST, negative=()):
         return None
     floor = token.get("floor")
     floor = 0.001 if floor is None else float(floor)
-    if not floor > 0:
-        raise ValueError(f"the extraction floor must be positive, got {floor!r}")
-    vals = {k: float(v) for k, v in post.items()}
-    if any(not math.isfinite(v) for v in vals.values()):
+    if not (math.isfinite(floor) and floor > 0):
+        raise ValueError(f"the extraction floor must be a positive finite number, got {floor!r}")
+    try:
+        vals = {k: float(v) for k, v in post.items()}
+    except (TypeError, ValueError):
+        return None
+    if any(not math.isfinite(v) or v < 0 for v in vals.values()):  # one bad posterior makes the whole window unreadable
         return None
     p = max([vals.get(s, 0.0) for s in pos] + [0.0])
     if p < floor:
@@ -124,11 +128,11 @@ def _threshold(pos: list, neg: list):
     if not any(v is not None for v in pos):
         return None
     best = (-1.0, math.inf)
-    for t in finite + [math.inf]:  # +inf = "nothing is positive": allowed to win
+    for t in finite:
         s = sum(_is_pos(v, t) for v in pos) / len(pos) + sum(not _is_pos(v, t) for v in neg) / len(neg)
         if s > best[0]:
             best = (s, t)
-    return best[1]
+    return best[1] if math.isfinite(best[1]) else None  # always a finite number (a cell is stored as JSON) or nothing
 
 
 def calibrate(
@@ -264,7 +268,9 @@ def calibrate(
 
 def judge(token: dict, cell: dict):
     """True / False for a VALIDATED cell (False without evidence); None when the cell may not be used (pure)."""
-    if cell.get("status") != VALIDATED:
+    if (
+        cell.get("status") != VALIDATED or cell.get("mode") != ONE_VS_REST
+    ):  # a pair-mode cell of an older version is not identity
         return None
     return _is_pos(
         evidence(token, cell["positive_symbols"], cell["mode"], cell.get("negative_symbols") or ()), cell["threshold"]
@@ -283,6 +289,11 @@ def joint(tokens: list, target: str, twin: str, cell: dict) -> dict:
         raise ValueError("target and twin are the same segment")
     tg = [t for t in tokens if str(t["target"]) == target]
     tw = [t for t in tokens if str(t["target"]) == twin]
+    for t in (
+        tg + tw
+    ):  # the probe's judgment is a truth value or absent: 1 / 0 from a table are accepted, anything else refused
+        if t.get("marked") is not None and t["marked"] not in (True, False, 0, 1):
+            raise ValueError(f"marked must be true, false or absent, got {t['marked']!r}")
     probed = [t for t in tg if t.get("marked") is not None]
     out = {
         "schema": SCHEMA,
@@ -300,8 +311,8 @@ def joint(tokens: list, target: str, twin: str, cell: dict) -> dict:
     def inconclusive(reason):
         return {**out, "status": INCONCLUSIVE, "reason": reason, "claim": claim({**out, "status": INCONCLUSIVE})}
 
-    if cell.get("status") != VALIDATED:
-        return inconclusive(f"identity cell {cell.get('name')!r} is {cell.get('status')}")
+    if cell.get("status") != VALIDATED or cell.get("mode") != ONE_VS_REST:
+        return inconclusive(f"identity cell {cell.get('name')!r} is {cell.get('status')} in mode {cell.get('mode')}")
     if target not in cell.get("positive_targets", ()):
         raise ValueError(
             f"the cell {cell.get('name')!r} was calibrated for {cell.get('positive_targets')}, not for {target!r}"
@@ -317,7 +328,9 @@ def joint(tokens: list, target: str, twin: str, cell: dict) -> dict:
             "identity": sum(ident),
             "without_evidence": sum(v is None for v in ev),
             "identity_on_probed": sum(i for i, t in zip(ident, tg) if t.get("marked") is not None),
-            "marked_and_identity": sum(i and t.get("marked") is True for i, t in zip(ident, tg)),
+            "marked_and_identity": sum(
+                i and bool(t.get("marked")) for i, t in zip(ident, tg)
+            ),  # the same truth test as `marked`
             "twin_judged_positive": sum(_is_pos(v, cell["threshold"]) for v in tw_ev),
             "twin_without_evidence": sum(v is None for v in tw_ev),
         }

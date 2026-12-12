@@ -341,3 +341,83 @@ def test_case_ties_within_rounding_noise_terminate():
         out = S.greedy(rows, 1800.0, speaker_cap_s=150.0, weights=weights)
         assert 0 < out["coverage"]["seconds"] <= 1800.0
     assert S.greedy(rows, 900.0, profile="depth")["coverage"]["rows"] > 0
+
+
+# --- follow-up review of 2026-12-13: defects of the fixes themselves and mutations that survived ----------------------
+def test_case_a_dense_pool_does_not_trip_the_progress_guard():
+    """The first termination guard counted every pop: a valid selection on rows that share their phones needs many
+    more pops than rows and was refused."""
+    rows = [{"id": f"r{i:04d}", "ipa": "a", "duration": 1.0, "speaker": "s0"} for i in range(200)]
+    out = S.greedy(rows, 150.0, weights="uniform")
+    assert out["coverage"]["rows"] == 150
+
+
+def test_case_ties_among_three_rows_go_to_the_smallest_id():
+    rows = [
+        {"id": k, "ipa": "p t", "duration": 1.0 + e, "speaker": "s"}
+        for k, e in (("c", 0.0), ("b", 1e-15), ("a", 2e-15))
+    ]
+    assert [r["id"] for r in S.greedy(rows, 1.0 + 1e-9, context=False, weights="uniform")["rows"]] == ["a"]
+    rows = [{"id": k, "ipa": "p t", "duration": 1.0, "speaker": "s"} for k in ("c", "b", "a")] + [
+        {"id": "0", "ipa": "p k", "duration": 1.0, "speaker": "s"}
+    ]
+    prof = {"utility": "target", "target": 1, "residual": 0.0, "weights": "uniform"}
+    assert [r["id"] for r in S.greedy(rows, 2.0, context=False, profile=prof)["rows"]] == ["0", "a"]
+
+
+def test_case_the_retention_profile_fails_closed_also_as_a_copy_and_bad_values_are_refused():
+    rows = corpus()
+    for bad in (
+        {**S.PROFILES["retention"]},
+        {**S.PROFILES["retention"], "protect": "zˤ"},
+        {"residual": float("nan")},
+        {"context_weight": -1.0},
+        {**S.PROFILES["retention"], "protect": ["θ"], "other_weight": -0.1},
+    ):
+        try:
+            S.greedy(rows, 60.0, profile=bad)
+            raise AssertionError(f"accepted {bad}")
+        except (ValueError, TypeError):
+            pass
+    for bad_rows in ([{**rows[0], "quality": -1.0}], [{**rows[0], "quality": float("nan")}]):
+        try:
+            S.greedy(bad_rows + rows[1:], 60.0)
+            raise AssertionError("accepted a bad quality")
+        except ValueError:
+            pass
+    for bad_ex in ({"speakers": "s1"}, {"ids": None}):
+        try:
+            S.admissible(rows, bad_ex)
+            raise AssertionError("accepted a bare value in exclude")
+        except TypeError:
+            pass
+
+
+def test_case_the_step_after_the_target_never_pays_more_than_the_step_before_it():
+    """Invariant: an example beyond the target is taken after every example up to a target. (The cap that keeps the
+    post-target step from exceeding the pre-target step — 0.02 · log 2 = 0.0139 against 0.01 here — protects the
+    lazy evaluation's assumption that gains only shrink; removing it does not change this order, because a gain
+    that RISES is never recomputed by a lazy greedy. Stated so that nobody reads this test as proof of the cap.)"""
+    seen_p = [
+        {"id": f"p{i:03d}", "ipa": "p", "duration": 1.0, "speaker": "s"} for i in range(100)
+    ]  # p reaches its target of 100
+    seen_t = [{"id": f"t{i:03d}", "ipa": "t", "duration": 1.0, "speaker": "s"} for i in range(100)]
+    extra = [{"id": "zz_more_p", "ipa": "p", "duration": 1.0, "speaker": "s"}]
+    prof = {"utility": "target", "target": 100, "residual": 0.02, "weights": "uniform"}
+    order = [r["id"] for r in S.greedy(seen_p + seen_t + extra, 201.0, context=False, profile=prof)["rows"]]
+    assert (
+        len(order) == 201 and order[-1] == "zz_more_p"
+    )  # the example beyond the target comes after every example up to a target
+
+
+def test_case_repeats_are_counted_not_merely_deduplicated():
+    """ "pa pa" holds two examples of p and of a: with a target of two it must beat "pa" per second — a selector that
+    only deduplicated units inside a row would see them as equal and take the smaller id."""
+    rows = [
+        {"id": "a_single", "ipa": "pa", "duration": 1.0, "speaker": "s"},
+        {"id": "b_double", "ipa": "pa pa", "duration": 1.0, "speaker": "s"},
+    ]
+    prof = {"utility": "target", "target": 2, "residual": 0.0, "weights": "uniform"}
+    assert [r["id"] for r in S.greedy(rows, 1.0, context=False, profile=prof)["rows"]] == ["b_double"]
+    d = S.describe([{"id": "z", "ipa": "p", "duration": 0.0, "speaker": "s"}], [])
+    assert d["largest_speaker_share"] is None  # no division by a zero total

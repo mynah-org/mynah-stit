@@ -49,7 +49,7 @@ from collections import Counter
 
 from . import phonetics
 
-NAME, VERSION, SCHEMA = "select", "3", "stit.selection/0"  # 3: tie requeue that could not terminate (2026-12-13)
+NAME, VERSION, SCHEMA = "select", "4", "stit.selection/0"  # 4: exact ties, progress guard (2026-12-13)
 
 
 PROFILE_KEYS = {
@@ -83,6 +83,7 @@ PROFILES = {
         "weights": "uniform",
         "speaker_bonus": 1.0,
         "speaker_target": 5,
+        "other_weight": 0.05,
     },
 }
 
@@ -106,6 +107,8 @@ def admissible(rows: list, exclude: dict | None = None, min_s: float = 0.0, max_
     bad = set(ex) - {"ids", "speakers", "texts"}
     if bad:  # a misspelled key would silently exclude nothing
         raise ValueError(f"unknown exclude keys {sorted(bad)} (ids, speakers, texts)")
+    if any(isinstance(v, str) or v is None for v in ex.values()):  # a bare string would be split into characters
+        raise TypeError("exclude values must be collections (lists) of ids, speakers or texts")
     ids, spk = set(map(str, ex.get("ids", ()))), set(map(str, ex.get("speakers", ())))
     txt = {" ".join(str(t).lower().split()) for t in ex.get("texts", ())}  # the same normalisation as the rows'
     keep, why = [], Counter()
@@ -162,6 +165,8 @@ def greedy(
     pool, removed = admissible(rows, exclude, min_s, max_s)
     us = [units_of(r["ipa"], context) for r in pool]
     w = _weights(us, weights)
+    if isinstance(prof.get("protect"), str):
+        raise TypeError("protect must be a collection of units, not a string")
     protect = set(prof.get("protect") or ())
     if profile == "retention" and not protect:
         raise ValueError("the retention profile needs protect: pass {**PROFILES['retention'], 'protect': [...]}")
@@ -176,10 +181,18 @@ def greedy(
     if utility not in ("log", "target"):
         raise ValueError(f"unknown utility {utility!r} (log, target)")
     targets = [x for t in (t_phone, t_ctx) for x in (t.values() if isinstance(t, dict) else [t])]
-    if any(not x >= 1 for x in targets) or residual < 0 or bonus < 0 or spk_target < 0:
-        raise ValueError("targets must be >= 1; residual, speaker_bonus and speaker_target must be >= 0")
+    ow = float(prof.get("other_weight", 0.05))
+    if (
+        any(not x >= 1 for x in targets)
+        or spk_target < 0
+        or any(not (math.isfinite(x) and x >= 0) for x in (residual, bonus, cw, ow))
+    ):
+        raise ValueError("targets must be >= 1; residual, speaker_bonus, context_weight, other_weight finite and >= 0")
     if "other_weight" in prof and not protect:
         raise ValueError("other_weight without protect: a retention profile needs the units to protect")
+    quality = [1.0 if r.get("quality") is None else float(r["quality"]) for r in pool]
+    if any(not (math.isfinite(q) and q >= 0) for q in quality):
+        raise ValueError("a row's quality must be a finite number >= 0 (or absent)")
     us_counts = [sorted(Counter(u).items()) for u in us]  # (unit, occurrences in the row): repeats count as repeats
     cnt: Counter = Counter()
     per_spk: Counter = Counter()
@@ -202,32 +215,36 @@ def greedy(
             g += w[u] * sum(step(u, cnt[u] + k) for k in range(n))
             if bonus and len(unit_spk.get(u, ())) < spk_target and sp not in unit_spk.get(u, ()):
                 g += w[u] * bonus
-        q = pool[i].get("quality")
-        return g * (1.0 if q is None else float(q)) / float(pool[i]["duration"])
+        return g * quality[i] / float(pool[i]["duration"])
 
-    heap = [(-gain(i), str(pool[i].get("id")), i) for i in range(len(pool))]
+    def bound(i: int) -> float:
+        """The row's (negated) gain, rounded to nine decimals: gains equal up to rounding noise become EQUAL, so the
+        heap's own order (gain, then id) decides ties exactly, for any number of tied rows."""
+        return round(-gain(i), 9)
+
+    heap = [(bound(i), str(pool[i].get("id")), i) for i in range(len(pool))]
     heapq.heapify(heap)
     chosen, total = [], 0.0
-    pops, limit = 0, 50 * len(pool) + 1000  # a lazy greedy pops each row a few times; far beyond that is a defect
+    stale = (
+        0  # consecutive requeues without a row chosen or dropped: a correct lazy greedy cannot exceed the heap's size
+    )
     while heap:
-        pops += 1
-        if pops > limit:
-            raise RuntimeError("selection does not terminate (internal error): refusing to loop")
         g, key, i = heapq.heappop(heap)
         d, sp = float(pool[i]["duration"]), str(pool[i].get("speaker"))
         if total + d > budget_s or (speaker_cap_s is not None and per_spk[sp] + d > speaker_cap_s):
+            stale = 0
             continue  # does not fit: dropped for good (totals only grow)
-        fresh = -gain(i)
-        # its gain went down since it was queued, or it now ties with a smaller id: requeue. A tie is requeued AT
-        # the other row's stored gain, so that the id decides the order: requeued at its own value, a gain smaller
-        # by rounding noise put the row back on top and the loop never ended (found by the consumer-side
-        # integration test, 2026-12-13).
-        if heap and fresh > heap[0][0] + 1e-12:
+        fresh = bound(i)
+        if heap and (fresh, key) > (
+            heap[0][0],
+            heap[0][1],
+        ):  # another row is now ahead (lower gain, or equal gain and larger id)
             heapq.heappush(heap, (fresh, key, i))
+            stale += 1
+            if stale > 2 * len(heap) + 10:
+                raise RuntimeError("selection does not make progress (internal error): refusing to loop")
             continue
-        if heap and fresh >= heap[0][0] - 1e-12 and key > heap[0][1]:
-            heapq.heappush(heap, (max(fresh, heap[0][0]), key, i))
-            continue
+        stale = 0
         chosen.append(i)
         total += d
         per_spk[sp] += d

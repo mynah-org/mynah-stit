@@ -214,3 +214,74 @@ def test_tokens_without_speaker_are_not_used():
         and c["sensitivity"] == base["sensitivity"]
         and c["threshold"] == base["threshold"]
     )
+
+
+# --- follow-up review of 2026-12-13: defects of the fixes themselves and mutations that survived ----------------------
+def test_case_marked_as_a_number_counts_like_marked_as_a_truth_value():
+    """`marked` counted with bool() while the joint count required `is True`: tables that store 1 / 0 gave ten marked
+    tokens and a joint count of zero."""
+    c = cell()
+    toks = (
+        [tok("q", {"q": 0.8, "k": 0.05}, marked=1) for _ in range(4)]
+        + [tok("q", {"p": 0.7}, marked=1) for _ in range(3)]
+        + [tok("q", {"q": 0.8}, marked=0)]
+    )
+    j = I.joint(toks + [tok("k", {"k": 0.8}, marked=0)], "q", "k", c)
+    assert (j["marked"], j["identity"], j["marked_and_identity"]) == (7, 5, 4)
+    with pytest.raises(ValueError):
+        I.joint([tok("q", {"q": 0.8}, marked="yes")], "q", "k", c)
+
+
+def test_case_account_and_evidence_agree_on_what_is_deleted():
+    no_field = {"target": "q", "op": "sub", "posterior": {"q": 0.9}, "floor": 0.001}  # no `decoded` at all
+    assert I.account([no_field])["q"]["deleted"] == 1 and I.evidence(no_field, ["q"]) is None and I.deleted(no_field)
+
+
+def test_case_cells_are_json_and_old_pair_cells_are_not_identity():
+    import json
+
+    spk = [f"spk{i}" for i in range(80)]
+    toks = []
+    for s_ in spk:  # in the fit half almost every positive is deleted
+        fit = I.half(s_) == 0
+        toks += [
+            tok("q", {"q": 0.6}, s_) if not fit else tok("q", {}, s_, op="del"),
+            tok("k", {"k": 0.8, "q": 0.7}, s_),
+            tok("p", {"p": 0.9}, s_),
+        ]
+    c = I.calibrate(toks, "q", ["q"], ["q"], ["k"], control_targets=["p"])
+    json.dumps(c, allow_nan=False)  # no Infinity in a stored cell
+    assert c["status"] == I.REJECTED
+    legacy = {**cell(), "mode": I.PAIR, "negative_symbols": ["k"]}
+    t = tok("q", {"q": 0.8, "k": 0.05}, marked=True)
+    assert I.judge(t, legacy) is None and I.joint([t], "q", "k", legacy)["status"] == I.INCONCLUSIVE
+
+
+def test_case_controls_without_tokens_do_not_validate_and_misses_move_the_threshold():
+    """Two mutations that survived: 'no control class given' in place of 'no control class TESTED', and dropping the
+    positives without evidence from the threshold fit."""
+    only_q_k = [t for t in real_speech() if t["target"] in ("q", "k")]
+    c = I.calibrate(only_q_k, "q", ["q"], ["q"], ["k"], control_targets=["p"])  # p is named but has no token
+    assert c["status"] == I.NOT_TESTED and c["negative_controls"]["p"] == {"status": I.NOT_TESTED, "n": 0}
+    # fit half: positives 15 % missing, 5 % at -1.0, 80 % at +2.0; negatives 94.5 % missing, 5.5 % at -0.5.
+    # Counting the misses, the threshold +2.0 is best (0.80 + 1.00); dropping them makes -1.0 look best.
+    pos = [None] * 15 + [-1.0] * 5 + [2.0] * 80
+    neg = [None] * 189 + [-0.5] * 11
+    assert I._threshold(pos, neg) == 2.0
+    assert I._threshold([v for v in pos if v is not None], neg) == -1.0  # what the defective fit computed
+
+
+def test_more_malformed_evidence_inputs():
+    good = tok("q", {"q": 0.8, "k": 0.1})
+    for floor in (-0.1, float("nan"), float("inf")):
+        with pytest.raises(ValueError):
+            I.evidence({**good, "floor": floor}, ["q"])
+    for post in (
+        {"q": 0.8, "k": float("nan")},
+        {"q": 0.8, "k": float("inf")},
+        {"q": 0.8, "k": -0.5},
+        {"q": 0.8, "k": None},
+    ):
+        assert I.evidence({**good, "posterior": post}, ["q"]) is None
+    with pytest.raises(TypeError):
+        I.evidence(good, ["q"], I.PAIR, "k")  # a bare string for the negative symbols
