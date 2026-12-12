@@ -271,6 +271,14 @@ CAPABILITIES = [
        docs="docs/research/coverage-engine.md"),
     _c("stit.selection/0", "schema", EXPERIMENTAL, "a selection under a budget with its settings and coverage", "-",
        "-"),
+    _c("stit.receipt", "module", EXPERIMENTAL, "reproducibility receipt of a dataset construction: builder and "
+       "toolkit code by hash, source files, complete configuration, seeds, ordering rules, splits and exclusions, "
+       "objective, exact invocation, output hashes, licence records; re-hash check and a comparison of two builds",
+       "the builder's inputs, settings and output files", "stit.dataset-receipt/1",
+       "none: it records and re-hashes; a deterministic rebuild is two builds whose receipts compare equal",
+       invoke="from stit import receipt", module="stit.receipt", docs="docs/research/coverage-engine.md"),
+    _c("stit.dataset-receipt/1", "schema", EXPERIMENTAL, "what went into a dataset construction and what came out, "
+       "by hash", "-", "-"),
     _c("stit.regress", "module", EXPERIMENTAL, "outcome mapping of suite rows to PASS / WARN / FAIL / INCONCLUSIVE / "
        "UNSUPPORTED", "suite rows", "report"),
     _c("stit.coverage_loss", "module", EXPERIMENTAL, "per-language coverage before / after a manifest clean-up "

@@ -5,6 +5,12 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+- `stit.receipt` (schema `stit.dataset-receipt/1`): the reproducibility receipt of a dataset construction — builder
+  and toolkit code by hash, source files, complete configuration, seeds, ordering rules, splits and exclusions,
+  objective, exact invocation, output hashes, licence records. `check` re-hashes the files a receipt names;
+  `same_build` compares two builds (the deterministic-rebuild test of a builder).
+
 ### Fixed (third review, 2026-12-13: selector version 5)
 - `stit.select`: version 4 compared gains after rounding to nine DECIMALS, so a gain under 5e-10 became zero and a
   zero-gain row with a smaller id could be selected before a row with a small positive gain; rows whose small
