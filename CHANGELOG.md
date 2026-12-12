@@ -5,6 +5,14 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed (third review, 2026-12-13: selector version 5)
+- `stit.select`: version 4 compared gains after rounding to nine DECIMALS, so a gain under 5e-10 became zero and a
+  zero-gain row with a smaller id could be selected before a row with a small positive gain; rows whose small
+  gains differed by a third became equal. Gains are now compared at twelve significant digits (relative precision).
+  Selections made with versions up to 4 keep their recorded version.
+- `stit.identity`: no change of behaviour; the test of the finite threshold did not exercise the loop it was
+  written for (restoring the infinite candidate passed). A known-answer case now fails on that mutation.
+
 ### Fixed (follow-up review of the fixes, 2026-12-13: selector version 4, identity version 3)
 - `stit.select`: the termination guard of version 3 counted every pop and refused valid selections on pools whose
   rows share their phones; near-ties among three rows could still go to a larger id; a copy of the retention

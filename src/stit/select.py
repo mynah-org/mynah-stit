@@ -49,7 +49,7 @@ from collections import Counter
 
 from . import phonetics
 
-NAME, VERSION, SCHEMA = "select", "4", "stit.selection/0"  # 4: exact ties, progress guard (2026-12-13)
+NAME, VERSION, SCHEMA = "select", "5", "stit.selection/0"  # 5: ties at relative precision (third review, 2026-12-13); 4: exact ties, progress guard
 
 
 PROFILE_KEYS = {
@@ -218,9 +218,11 @@ def greedy(
         return g * quality[i] / float(pool[i]["duration"])
 
     def bound(i: int) -> float:
-        """The row's (negated) gain, rounded to nine decimals: gains equal up to rounding noise become EQUAL, so the
-        heap's own order (gain, then id) decides ties exactly, for any number of tied rows."""
-        return round(-gain(i), 9)
+        """The row's (negated) gain at twelve SIGNIFICANT digits: gains equal up to rounding noise become EQUAL, so
+        the heap's own order (gain, then id) decides ties exactly, for any number of tied rows. The precision is
+        relative: a fixed number of decimals (version 4: nine) turned every gain under 5e-10 into zero and let a
+        zero-gain row with a smaller id win; a positive gain stays positive and ordered at any scale."""
+        return -float(f"{gain(i):.12g}")
 
     heap = [(bound(i), str(pool[i].get("id")), i) for i in range(len(pool))]
     heapq.heapify(heap)

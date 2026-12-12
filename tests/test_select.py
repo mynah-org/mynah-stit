@@ -421,3 +421,30 @@ def test_case_repeats_are_counted_not_merely_deduplicated():
     assert [r["id"] for r in S.greedy(rows, 1.0, context=False, profile=prof)["rows"]] == ["b_double"]
     d = S.describe([{"id": "z", "ipa": "p", "duration": 0.0, "speaker": "s"}], [])
     assert d["largest_speaker_share"] is None  # no division by a zero total
+
+
+# --- third independent review of 2026-12-13 ---------------------------------------------------------------------------
+def test_case_a_very_small_positive_gain_still_beats_a_zero_gain():
+    """Version 4 rounded gains to nine DECIMALS: a gain under 5e-10 became zero and the zero-gain row with the smaller
+    id was selected instead."""
+    rows = [
+        {"id": "a", "ipa": "pa", "duration": 10.0, "speaker": "s", "quality": 0.0},
+        {"id": "b", "ipa": "pa", "duration": 10.0, "speaker": "s", "quality": 1e-9},
+    ]
+    assert [r["id"] for r in S.greedy(rows, 10.0, weights="uniform", context=False)["rows"]] == ["b"]
+
+
+def test_case_small_gains_keep_their_order_at_any_scale():
+    """Two rows whose gains differ by a third stay ordered when both are scaled down by quality (nine decimals made
+    them equal below about 1e-9 and the smaller id won)."""
+    for scale in (1.0, 1e-6, 1e-9, 1e-12, 1e-15):
+        rows = [
+            {"id": "a", "ipa": "pa", "duration": 10.0, "speaker": "s", "quality": 0.75 * scale},
+            {"id": "b", "ipa": "pa", "duration": 10.0, "speaker": "s", "quality": 1.0 * scale},
+        ]
+        assert [r["id"] for r in S.greedy(rows, 10.0, weights="uniform", context=False)["rows"]] == ["b"], scale
+
+
+def test_case_equal_gains_still_go_to_the_smaller_id_at_small_scale():
+    rows = [{"id": i, "ipa": "pa", "duration": 10.0, "speaker": "s", "quality": 3e-11} for i in ("c", "a", "b")]
+    assert [r["id"] for r in S.greedy(rows, 10.0, weights="uniform", context=False)["rows"]] == ["a"]

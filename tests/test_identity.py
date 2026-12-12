@@ -285,3 +285,15 @@ def test_more_malformed_evidence_inputs():
         assert I.evidence({**good, "posterior": post}, ["q"]) is None
     with pytest.raises(TypeError):
         I.evidence(good, ["q"], I.PAIR, "k")  # a bare string for the negative symbols
+
+
+# --- third independent review of 2026-12-13 ---------------------------------------------------------------------------
+def test_case_the_threshold_is_finite_when_refusing_everything_would_score_best():
+    """The earlier test of the finite threshold deleted EVERY positive of the fit half and returned before the loop:
+    restoring `finite + [inf]` passed. Here one positive has weak evidence, one is a miss and the negatives score
+    high, so "refuse everything" (infinity: sensitivity 0, specificity 1) beats every finite threshold (0.5 and 0)."""
+    import math
+
+    t = I._threshold([0.1, None], [0.9, 0.9, 0.9])
+    assert t is not None and math.isfinite(t) and t == 0.1
+    assert I._threshold([None, None], [0.9]) is None  # no positive has evidence: nothing to fit
