@@ -241,6 +241,26 @@ CAPABILITIES = [
        "consistency; the text normaliser is stit.content.norm (text_content v1)", "stit.asr/0", "observations / cells"),
     _c("stit.recognition", "module", EXPERIMENTAL, "recogniser runner interface, expected-vs-observed alignment, "
        "content measures, real-speech calibration", "stit.recognition/0", "observations / cells"),
+    _c("stit.identity", "module", EXPERIMENTAL, "absolute identity of expected segments from a recogniser's window "
+       "posteriors: correct / substituted / deleted accounting, a one-against-the-rest rule calibrated on real speech "
+       "(speaker-disjoint halves, negative controls from other consonant classes), and the joint reading 'base identity "
+       "AND modifier marking' with the twin's false alarms", "token rows from an external recogniser runner (target, "
+       "speaker, op, decoded, posterior, floor, marked)", "stit.identity/0 cells and joint readings",
+       "a cell must be VALIDATED on real speech before any reading uses it; generated speech is outside the calibrated "
+       "domain", invoke="from stit import identity", module="stit.identity", docs="docs/cases.md"),
+    _c("stit.identity/0", "schema", EXPERIMENTAL, "identity calibration cell / joint reading", "-", "-"),
+    _c("case:deleted-token-passes-identity", "case", EXPERIMENTAL, "a deleted segment (or one whose symbol is below "
+       "the extraction floor) tied with the floor and passed an identity threshold below zero; it must never be "
+       "positive and is counted as 'without evidence'", "token rows", "stit.identity judge / joint",
+       invoke="pytest tests/test_identity.py -k deleted", docs="docs/cases.md"),
+    _c("case:pair-rule-blind-to-third-sound", "case", EXPERIMENTAL, "a two-class posterior ratio (q against k) "
+       "accepts a q realised as p; identity is judged one against the rest", "token rows", "stit.identity evidence",
+       invoke="pytest tests/test_identity.py -k third_sound", docs="docs/cases.md"),
+    _c("case:pair-probe-is-not-identity", "case", EXPERIMENTAL, "a pair probe marking most targets is separation, "
+       "not identity: a damaged twin or a third sound also separates; the joint count requires the base identity on "
+       "the same token and an unvalidated identity rule makes the reading INCONCLUSIVE", "token rows + probe "
+       "judgments", "stit.identity joint", invoke="pytest tests/test_identity.py -k 'marking or inconclusive'",
+       docs="docs/cases.md"),
     _c("stit.regress", "module", EXPERIMENTAL, "outcome mapping of suite rows to PASS / WARN / FAIL / INCONCLUSIVE / "
        "UNSUPPORTED", "suite rows", "report"),
     _c("stit.coverage_loss", "module", EXPERIMENTAL, "per-language coverage before / after a manifest clean-up "

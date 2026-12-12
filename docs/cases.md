@@ -248,3 +248,25 @@ extend the content end only through contiguous frames above the clip's own noise
 + 6 dB); the start is symmetric. A clip without recognised content has no speech. The recogniser runs outside stit;
 validate the combination against an independent reference (for example a neural VAD) before a gate uses it.
 
+
+## case:deleted-token-passes-identity, case:pair-rule-blind-to-third-sound, case:pair-probe-is-not-identity
+
+Three evaluator defects from one acquisition study (a uvular stop q against k, pharyngealised sibilants against
+their plain twins), fixed in `stit.identity`:
+
+1. **A deleted segment passed the identity rule.** The rule was a log-ratio of two window posteriors with a floor
+   for absent symbols. A token whose expected symbol was absent got the floor on both sides, a ratio of zero, and
+   passed every threshold below zero: the share "judged q" was reported as 0.70 and was 0.35 after the fix. A token
+   without evidence is never positive; it stays in the denominator and is counted.
+2. **A two-class rule cannot see a third sound.** "q rather than k" accepted tokens realised as p. Identity is
+   judged against the best of every other symbol in the window.
+3. **A pair probe is not an identity measure.** The probe marked 338 of 433 expected q tokens while the calibrated
+   rule judged about a third of them q, and the plain twin k had moved toward ɡ: separation can come from damage to
+   either side. The joint reading counts a token only when the base identity AND the modifier / contrast judgment
+   hold on that token, reports the twin's false alarms and its substitutions beside it, and is INCONCLUSIVE when
+   the identity rule has no validated cell (too few tokens of a class per speaker half, failed negative controls).
+
+Calibration contract: real speech only, speaker-disjoint halves (threshold from one, rates from the other),
+negative controls from other consonant classes, at least 20 tokens per class and half. A contrast without enough
+plain tokens (for example h against ħ with a dozen plain tokens) is `not_tested`: collect real speech first.
+Reproduce: `pytest tests/test_identity.py`.

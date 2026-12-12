@@ -6,6 +6,11 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added (experimental)
+- `stit.identity` (schema `stit.identity/0`): absolute identity of expected segments with correct / substituted /
+  deleted accounting, a one-against-the-rest rule calibrated on real speech (speaker-disjoint halves, negative
+  controls from other consonant classes) and the joint reading "base identity AND modifier marking" with twin false
+  alarms. A token without evidence is never positive; an unvalidated rule makes the reading INCONCLUSIVE. Cases
+  `case:deleted-token-passes-identity`, `case:pair-rule-blind-to-third-sound`, `case:pair-probe-is-not-identity`.
 - `stit.speech_bounds` (schema `stit.speech_bounds/0`): level-independent speech-boundary estimates (speech start / end,
   effective speech duration, leading / trailing silence) with a peak- and noise-relative threshold and no absolute
   level floor. Cases `case:quiet-output-counted-as-silence`, `case:trailing-silence-is-not-length`.
