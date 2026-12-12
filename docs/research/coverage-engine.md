@@ -31,6 +31,14 @@ random baseline to test whether selection helped. Built from what exists, one co
 7. A dataset card generator: provenance, licence fields carried from the source manifest, coverage and selection
    settings, hashes.
 
+## Selection profiles (2026-12-12)
+`stit.select.PROFILES`: `breadth` (types), `depth` (a target number of examples per context), `balanced` (targets
+for phones and contexts with distinct speakers inside each), `rare_floor` (every phone to a minimum first),
+`retention` (protect named units — contrasts, plain twins, past regressions — with speaker diversity). A profile is
+a few settings (utility, targets, weights, speaker bonus), not a quality score. `stit.select.curves` compares
+profiles with the matched random baseline at several audio budgets and exposure thresholds, on CPU. A consumer
+records which properties predicted a training outcome in its own repository; nothing here assumes they do.
+
 ## Rules
 - Selection reads labels and metadata; it never reads calibration or evaluation rows (they are excluded before
   selection and counted in the report).

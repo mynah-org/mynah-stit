@@ -6,6 +6,10 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added (experimental)
+- `stit.select`: selection profiles (`breadth`, `depth`, `balanced`, `rare_floor`, `retention`) with a target
+  utility, per-unit targets, speaker diversity inside each target and protected units; `curves` for CPU comparisons
+  against the matched random baseline at several budgets and exposure thresholds; the description of a subset
+  counts phones and contexts by number of examples.
 - `stit.select` (schema `stit.selection/0`): selection of speech rows under an audio-hour budget by phone and
   context coverage (concave counts, rarity or custom weights, speaker cap, duration limits, held-out exclusion), its
   matched random baseline and a coverage description of any subset. First piece of the coverage engine

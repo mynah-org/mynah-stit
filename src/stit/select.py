@@ -18,6 +18,22 @@ contexts first) or a dict unit -> weight (model weaknesses, regression risks, co
 there gets that weight, the others 1). The concave count means the tenth example of a phone is worth less than the
 first: coverage first, then balance, never one speaker's favourite sentence repeated.
 
+Profiles (``PROFILES``; a profile is a small dict of the settings below, not a quality score): the SAME corpus
+gives different subsets for different objectives.
+    breadth    log utility, rarity weights: as many phone and context types as possible (the first selector)
+    depth      a target number of examples per context (5), then almost nothing: exposure, not variety
+    balanced   targets for phones (20) and contexts (3), with distinct speakers counted inside each target
+    rare_floor every phone gets a minimum exposure (20) before anything else counts; contexts weigh little
+    retention  protect a given set of units (``protect``: a model's validated contrasts, plain twins, past
+               regressions): each gets ``target`` examples from distinct speakers; everything else weighs little
+Utility of a unit seen c times: "log" = log(1 + c); "target" = min(c, T) / T plus a small residual beyond T
+(``residual``), so the T-th example is worth as much as the first and the next ones almost nothing. ``speaker_bonus``
+adds, per unit, a gain for each NEW speaker up to ``speaker_target`` (diversity inside a target, not only over the
+whole subset). Both stay monotone submodular, so the lazy greedy rule is unchanged.
+None of this says a subset trains a model better: ``curves`` gives the CPU comparison (coverage at several
+exposure thresholds and budgets, against the matched random baseline over seeds); the training comparison is the
+consumer's experiment.
+
 Constraints: total seconds <= budget; seconds per speaker <= ``speaker_cap_s``; duration limits; ``exclude``
 (ids, speakers or normalised texts that belong to calibration or evaluation: they are removed BEFORE selection, and
 the report counts them).
@@ -33,6 +49,42 @@ from collections import Counter
 from . import phonetics
 
 NAME, VERSION, SCHEMA = "select", "1", "stit.selection/0"
+
+
+PROFILE_KEYS = {
+    "utility",
+    "target",
+    "context_target",
+    "residual",
+    "weights",
+    "context_weight",
+    "speaker_bonus",
+    "speaker_target",
+    "protect",
+    "other_weight",
+}
+PROFILES = {
+    "breadth": {"utility": "log", "weights": "rare"},
+    "depth": {"utility": "target", "target": 20, "context_target": 5, "weights": "uniform"},
+    "balanced": {
+        "utility": "target",
+        "target": 20,
+        "context_target": 3,
+        "weights": "uniform",
+        "speaker_bonus": 0.5,
+        "speaker_target": 3,
+    },
+    "rare_floor": {"utility": "target", "target": 20, "context_target": 2, "weights": "uniform", "context_weight": 0.2},
+    "retention": {
+        "utility": "target",
+        "target": 10,
+        "context_target": 10,
+        "weights": "uniform",
+        "speaker_bonus": 1.0,
+        "speaker_target": 5,
+        "other_weight": 0.05,
+    },
+}
 
 
 def units_of(ipa: str, context: bool = True) -> list:
@@ -90,17 +142,51 @@ def greedy(
     exclude: dict | None = None,
     min_s: float = 0.0,
     max_s: float = 1e9,
+    profile: str | dict | None = None,
 ) -> dict:
     """Coverage selection: repeatedly take the row with the largest marginal gain per second that still fits (pure,
-    deterministic: ties go to the smaller id). Lazy evaluation keeps it fast (gains only shrink)."""
+    deterministic: ties go to the smaller id). Lazy evaluation keeps it fast (gains only shrink).
+
+    ``profile``: a name of ``PROFILES`` or a dict with any of utility, target, context_target, residual, weights,
+    context_weight, speaker_bonus, speaker_target, protect, other_weight (see the module text). Without a profile
+    the selector is the first one (log utility with ``weights``)."""
+    prof = dict(PROFILES[profile]) if isinstance(profile, str) else dict(profile or {})
+    unknown = set(prof) - PROFILE_KEYS
+    if unknown:
+        raise ValueError(f"unknown profile settings {sorted(unknown)}")
+    weights = prof.get("weights", weights)
     pool, removed = admissible(rows, exclude, min_s, max_s)
     us = [units_of(r["ipa"], context) for r in pool]
     w = _weights(us, weights)
+    protect = set(prof.get("protect") or ())
+    if protect:  # a retention objective: the protected units carry the weight, the rest a little
+        w = {u: (1.0 if u in protect else float(prof.get("other_weight", 0.05))) for u in w}
+    cw = float(prof.get("context_weight", 1.0))
+    if cw != 1.0:
+        w = {u: (v * cw if "+" in u else v) for u, v in w.items()}
+    utility, residual = prof.get("utility", "log"), float(prof.get("residual", 0.02))
+    t_phone, t_ctx = prof.get("target", 5), prof.get("context_target", prof.get("target", 5))
+    bonus, spk_target = float(prof.get("speaker_bonus", 0.0)), int(prof.get("speaker_target", 0))
     cnt: Counter = Counter()
     per_spk: Counter = Counter()
+    unit_spk: dict = {}
+
+    def step(u: str, c: int) -> float:
+        """Marginal utility of one more example of unit u seen c times."""
+        if utility == "log":
+            return math.log(2 + c) - math.log(1 + c)
+        t = t_ctx if "+" in u else t_phone
+        t = t.get(u, 1) if isinstance(t, dict) else t
+        return 1.0 / t if c < t else residual * (math.log(2 + c - t) - math.log(1 + c - t))
 
     def gain(i: int) -> float:
-        g = sum(w[u] * (math.log(2 + cnt[u]) - math.log(1 + cnt[u])) for u in us[i])
+        sp = str(pool[i].get("speaker"))
+        g = 0.0
+        for u in set(us[i]) if bonus else us[i]:
+            n = us[i].count(u) if bonus else 1
+            g += w[u] * sum(step(u, cnt[u] + k) for k in range(n))
+            if bonus and len(unit_spk.get(u, ())) < spk_target and sp not in unit_spk.get(u, ()):
+                g += w[u] * bonus
         return g * float(pool[i].get("quality", 1.0)) / float(pool[i]["duration"])
 
     heap = [(-gain(i), str(pool[i].get("id")), i) for i in range(len(pool))]
@@ -119,6 +205,9 @@ def greedy(
         total += d
         per_spk[sp] += d
         cnt.update(us[i])
+        if bonus:
+            for u in set(us[i]):
+                unit_spk.setdefault(u, set()).add(sp)
     sel = [pool[i] for i in chosen]
     return {
         "schema": SCHEMA,
@@ -131,6 +220,9 @@ def greedy(
             "weights": weights if isinstance(weights, str) else "custom",
             "min_s": min_s,
             "max_s": max_s,
+            "profile": profile
+            if isinstance(profile, str)
+            else ({**prof, "protect": sorted(protect)} if prof else None),
         },
         "removed_before_selection": removed,
         "pool_rows": len(pool),
@@ -240,3 +332,56 @@ def describe(sel: list, pool: list, context: bool = True) -> dict:
         "duration_s": {"q05": q(0.05), "q50": q(0.5), "q95": q(0.95)},
         "repeated_texts": sum(c - 1 for c in texts.values() if c > 1),
     }
+
+
+def curves(
+    rows: list,
+    budgets_s: list,
+    profiles=("breadth", "depth", "balanced", "rare_floor"),
+    seeds=(1, 2, 3, 4, 5),
+    speaker_cap_s: float | None = None,
+    exclude: dict | None = None,
+    min_s: float = 0.0,
+    max_s: float = 1e9,
+) -> dict:
+    """CPU comparison of selection profiles with the matched random baseline at several audio budgets (pure).
+
+    Per budget and method: phones and contexts present, contexts and phones by number of examples, the share of the
+    pool's context tokens whose type is held, speakers and the median row. The random baseline is the mean over
+    ``seeds`` with its minimum and maximum for the two headline counts. These are corpus statistics: whether a
+    profile trains a model better is not answered here."""
+    pool, _ = admissible(rows, exclude, min_s, max_s)
+    out = {"schema": SCHEMA, "pool_rows": len(pool), "budgets_s": list(budgets_s), "methods": {}}
+    kw = dict(speaker_cap_s=speaker_cap_s, exclude=exclude, min_s=min_s, max_s=max_s)
+
+    def brief(d):
+        return {
+            "rows": d["rows"],
+            "seconds": d["seconds"],
+            "speakers": d["speakers"],
+            "phones": d["phones"]["covered"],
+            "phones_at_least": d["phones"]["with_at_least"],
+            "contexts": d["contexts"]["covered"],
+            "contexts_at_least": d["contexts"]["with_at_least"],
+            "token_share": d["contexts"]["share_of_pool_tokens_covered"],
+            "median_row_s": d["duration_s"]["q50"],
+        }
+
+    for b in budgets_s:
+        rnd = [brief(random_matched(rows, b, s, **kw)["coverage"]) for s in seeds]
+        mean = {}
+        for k in ("rows", "seconds", "speakers", "phones", "contexts", "token_share", "median_row_s"):
+            mean[k] = round(sum(r[k] for r in rnd) / len(rnd), 3)
+        for k in ("phones_at_least", "contexts_at_least"):
+            mean[k] = {t: round(sum(r[k][t] for r in rnd) / len(rnd), 1) for t in rnd[0][k]}
+        mean["contexts_min_max"] = [min(r["contexts"] for r in rnd), max(r["contexts"] for r in rnd)]
+        mean["contexts_at_least_5_min_max"] = [
+            min(r["contexts_at_least"]["5"] for r in rnd),
+            max(r["contexts_at_least"]["5"] for r in rnd),
+        ]
+        out["methods"].setdefault("random", {})[str(b)] = mean
+        for name in profiles:
+            prof = name if isinstance(name, str) else name[1]
+            label = name if isinstance(name, str) else name[0]
+            out["methods"].setdefault(label, {})[str(b)] = brief(greedy(rows, b, profile=prof, **kw)["coverage"])
+    return out
