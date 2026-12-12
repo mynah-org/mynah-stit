@@ -157,7 +157,8 @@ def calibrate(
         "tokens_without_speaker": no_speaker,
         "positive_tokens_without_evidence": no_evidence_pos,
         "split": "speaker-disjoint halves (stable hash); threshold from the fit half, rates from the report half",
-        "limits": "real recordings only; one recogniser's window posteriors; generated speech is outside the calibrated domain",
+        "limits": "real recordings only; one recogniser's window posteriors; generated speech is outside the "
+        "calibrated domain",
     }
     if min(len(fit["pos"]), len(fit["neg"]), len(rep["pos"]), len(rep["neg"])) < min_per_half:
         return {

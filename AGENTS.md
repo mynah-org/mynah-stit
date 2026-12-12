@@ -12,6 +12,19 @@ stit (Speech Training Integrity Toolkit) checks speech training data and trainin
 It does not train, run a model, run ASR or edit data. Model-based measurements (phone recognisers, speaker models,
 hidden-state probes, VERSA) run in external runners (`examples/runners/`) and reach stit as observations.
 
+## Scope: a general speech analysis toolkit, not one model's evaluator
+
+STIT is model-agnostic. It analyses REAL speech datasets and GENERATED audio alike, and the long-term workflow is:
+dataset provenance, integrity, quality and redundancy; phonetic and articulatory coverage; speaker, context,
+acoustic and prosodic diversity; silence, segmentation, alignment and completion; **objective-driven selection of
+data under an audio-hour budget** (the same corpus gives different subsets for different objectives: an acquisition
+set, a compact replay set, a matched random baseline); calibrated measurements, evaluation and regression testing.
+External ASR, phone recognisers, aligners and DSP tools stay behind versioned runner interfaces with their
+calibration limits recorded. Grow it incrementally, from concrete experimental needs: audit and extend what exists
+(`stit capabilities`) before adding a module; no new framework. Every evaluation limitation found by a consumer
+project is a candidate improvement here; every validated improvement is available to all consumers at a pinned
+commit. The plan and the audit of existing pieces: `docs/research/coverage-engine.md`.
+
 ## Related projects (boundaries)
 
 STIT owns reusable analysis, calibration, integrity and regression tooling. UPB (https://github.com/mynah-org/upb)

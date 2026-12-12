@@ -6,6 +6,10 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added (experimental)
+- `stit.select` (schema `stit.selection/0`): selection of speech rows under an audio-hour budget by phone and
+  context coverage (concave counts, rarity or custom weights, speaker cap, duration limits, held-out exclusion), its
+  matched random baseline and a coverage description of any subset. First piece of the coverage engine
+  (docs/research/coverage-engine.md).
 - `stit.identity` (schema `stit.identity/0`): absolute identity of expected segments with correct / substituted /
   deleted accounting, a one-against-the-rest rule calibrated on real speech (speaker-disjoint halves, negative
   controls from other consonant classes) and the joint reading "base identity AND modifier marking" with twin false

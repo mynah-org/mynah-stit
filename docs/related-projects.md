@@ -9,6 +9,13 @@ kept in UPB (`docs/ECOSYSTEM.md`, the canonical copy) and in mynah-s2s (`docs/re
 | **UPB** — https://github.com/mynah-org/upb | phonetic representation learning; training and acquisition; the phonetic encoder; research checkpoints; model consolidation and releases | its `AGENTS.md`, `STATE.md`, `FINDINGS.md`, `docs/ECOSYSTEM.md` |
 | **mynah-s2s** — https://github.com/mynah-org/mynah-s2s | runtime integration; streaming inference; serving and performance; duplex speech-to-speech | its `README.md`, `docs/related-projects.md` |
 
+## What the consumers use STIT for (2026-12-12)
+UPB runs two tracks: supervised model evolution (new languages by real speech and replay, promoted generation by
+generation) and compositionality research. Both consume STIT: data selection under a budget and replay-set
+construction (`stit.select`), integrity and coverage of training manifests, calibrated identity and contrast
+measurements (`stit.identity`, `stit.contrast`), regression gates between generations (`stit regress`). The runtime
+uses the pre-training data checks. STIT stays general: nothing in it names a model of the other projects.
+
 ## Interfaces
 - **STIT is consumed as a package at a recorded commit.** UPB and the runtime's training pipelines install it
   (`pip install "git+https://github.com/mynah-org/mynah-stit@<commit>"`) and write the commit into every job's

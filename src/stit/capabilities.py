@@ -243,7 +243,8 @@ CAPABILITIES = [
        "content measures, real-speech calibration", "stit.recognition/0", "observations / cells"),
     _c("stit.identity", "module", EXPERIMENTAL, "absolute identity of expected segments from a recogniser's window "
        "posteriors: correct / substituted / deleted accounting, a one-against-the-rest rule calibrated on real speech "
-       "(speaker-disjoint halves, negative controls from other consonant classes), and the joint reading 'base identity "
+       "(speaker-disjoint halves, negative controls from other consonant classes), and the joint reading 'base "
+       "identity "
        "AND modifier marking' with the twin's false alarms", "token rows from an external recogniser runner (target, "
        "speaker, op, decoded, posterior, floor, marked)", "stit.identity/0 cells and joint readings",
        "a cell must be VALIDATED on real speech before any reading uses it; generated speech is outside the calibrated "
@@ -261,6 +262,15 @@ CAPABILITIES = [
        "the same token and an unvalidated identity rule makes the reading INCONCLUSIVE", "token rows + probe "
        "judgments", "stit.identity joint", invoke="pytest tests/test_identity.py -k 'marking or inconclusive'",
        docs="docs/cases.md"),
+    _c("stit.select", "module", EXPERIMENTAL, "objective-driven selection of speech rows under an audio-hour budget: "
+       "greedy phone / context coverage with rarity or custom weights, speaker cap, duration limits and exclusion of "
+       "held-out ids, speakers and texts; the matched random baseline; a coverage description of any subset",
+       "rows with id, ipa, duration, speaker (optional quality score)", "stit.selection/0 (selected rows + coverage)",
+       "none for the selection itself; 'selection helps' may be claimed only from a training comparison against "
+       "random_matched under the same budget", invoke="from stit import select", module="stit.select",
+       docs="docs/research/coverage-engine.md"),
+    _c("stit.selection/0", "schema", EXPERIMENTAL, "a selection under a budget with its settings and coverage", "-",
+       "-"),
     _c("stit.regress", "module", EXPERIMENTAL, "outcome mapping of suite rows to PASS / WARN / FAIL / INCONCLUSIVE / "
        "UNSUPPORTED", "suite rows", "report"),
     _c("stit.coverage_loss", "module", EXPERIMENTAL, "per-language coverage before / after a manifest clean-up "
