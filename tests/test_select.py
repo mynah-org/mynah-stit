@@ -114,3 +114,16 @@ def test_describe_reports_thin_coverage_and_repeats():
         and d["largest_speaker_share"] == 1.0
     )
     assert set(d["phones"]["with_fewer_than_5"]) == {"p", "a", "t"}
+
+
+def test_describe_reports_exposure_not_only_presence():
+    """A context seen once is covered but hardly learnable: the description counts contexts by how often they occur
+    and the share of the pool's spoken contexts that the subset holds."""
+    rows = [{"id": f"a{i}", "ipa": "pa ta", "duration": 2.0, "speaker": "s0"} for i in range(6)]
+    rows += [{"id": "b", "ipa": "ʃa ʒa", "duration": 2.0, "speaker": "s1"}]
+    d = S.describe(rows, rows)
+    cx = d["contexts"]
+    assert cx["covered"] == 6 and cx["with_at_least"] == {"2": 3, "3": 3, "5": 3, "10": 0}
+    assert cx["share_of_pool_tokens_covered"] == 1.0 and d["phones"]["with_at_least"]["5"] == 3
+    part = S.describe(rows[:6], rows)  # without the rare sentence: 3 of 6 context types, most of the tokens
+    assert part["contexts"]["covered"] == 3 and part["contexts"]["share_of_pool_tokens_covered"] == round(18 / 21, 4)

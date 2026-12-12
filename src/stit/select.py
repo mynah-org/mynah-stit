@@ -182,6 +182,17 @@ def random_matched(
     }
 
 
+def _at_least(counts, ks) -> dict:
+    return {str(k): sum(1 for c in counts.values() if c >= k) for k in ks}
+
+
+def _token_share(sel_counts, pool_counts):
+    """Share of the pool's context TOKENS whose context type is present in the subset: frequent contexts weigh by
+    their frequency (a subset can cover many rare types and still miss little of what is actually spoken)."""
+    total = sum(pool_counts.values())
+    return round(sum(c for u, c in pool_counts.items() if u in sel_counts) / total, 4) if total else None
+
+
 def describe(sel: list, pool: list, context: bool = True) -> dict:
     """What a subset covers of its pool: phones and contexts present, how thinly, speakers, durations, repeats
     (pure)."""
@@ -213,8 +224,19 @@ def describe(sel: list, pool: list, context: bool = True) -> dict:
             "missing": sorted(set(ph_p) - set(ph_s)),
             "with_fewer_than_5": sorted(u for u in ph_s if ph_s[u] < 5),
             "min_count": min(ph_s.values()) if ph_s else 0,
+            "with_at_least": _at_least(ph_s, (5, 20, 50)),
+            "tokens": sum(ph_s.values()),
         },
-        "contexts": {"in_pool": len(cx_p), "covered": len(cx_s)} if context else None,
+        # how many contexts are seen ONCE is not how many are learnable: the count of contexts with at least k
+        # examples says how much of the coverage carries enough exposure
+        "contexts": {
+            "in_pool": len(cx_p),
+            "covered": len(cx_s),
+            "with_at_least": _at_least(cx_s, (2, 3, 5, 10)),
+            "share_of_pool_tokens_covered": _token_share(cx_s, cx_p),
+        }
+        if context
+        else None,
         "duration_s": {"q05": q(0.05), "q50": q(0.5), "q95": q(0.95)},
         "repeated_texts": sum(c - 1 for c in texts.values() if c > 1),
     }
