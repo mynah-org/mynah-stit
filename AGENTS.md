@@ -12,6 +12,14 @@ stit (Speech Training Integrity Toolkit) checks speech training data and trainin
 It does not train, run a model, run ASR or edit data. Model-based measurements (phone recognisers, speaker models,
 hidden-state probes, VERSA) run in external runners (`examples/runners/`) and reach stit as observations.
 
+## Related projects (boundaries)
+
+STIT owns reusable analysis, calibration, integrity and regression tooling. UPB (https://github.com/mynah-org/upb)
+owns phonetic model research, training, checkpoints and releases; mynah-s2s
+(https://github.com/mynah-org/mynah-s2s) owns the runtime. Interfaces and what belongs where:
+`docs/related-projects.md`. Do not copy a measurement from UPB into STIT without fixtures, a calibration record and a
+case; do not import from a sibling checkout.
+
 ## Repository, install and versioning
 
 - Canonical repository: https://github.com/mynah-org/mynah-stit (branch `main`). Not on PyPI.
