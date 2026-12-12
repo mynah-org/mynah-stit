@@ -44,6 +44,7 @@ def test_a_receipt_names_code_inputs_settings_and_outputs_by_hash(tmp_path):
     assert rec["invocation"]["argv"] == ["builder.py", "source.jsonl", "--seed", "1"]
     stored = json.loads((d / "RECEIPT.json").read_text())
     assert stored == rec and R.check(d / "RECEIPT.json") == {"status": "MATCH", "problems": [], "checked": 2}
+    assert rec["sources"][0]["path"] == str(d / "source.jsonl")  # absolute as given: found where it is
 
 
 def test_check_reports_a_changed_or_missing_file_and_never_skips(tmp_path):
@@ -91,6 +92,19 @@ def test_an_incomplete_receipt_is_refused(tmp_path):
         {"licences": [], "notes": ""},
         {"config": {"x": float("nan")}},
         {"schema": "other/1"},
+        {"toolkit": {}},
+        {"toolkit": None},
+        {"splits": None},
+        {"objective": {}},
+        {"exclusions": []},
+        {"licences": [{}]},
+        {"licences": [{"source": "x"}]},
+        {"invocation": {"argv": [1]}},
+        {"ordering": [""]},
+        {"outputs": [{"path": "/etc/hosts", "sha256": "a" * 64}]},
+        {"outputs": [{"path": "../x", "sha256": "a" * 64}]},
+        {"outputs": [{"path": "a/m.jsonl", "sha256": "a" * 64}, {"path": "a/m.jsonl", "sha256": "b" * 64}]},
+        {"outputs": [{"path": "m.jsonl", "sha256": "a" * 64, "bytes": -1}]},
     ):
         with pytest.raises(ValueError):
             R.validate({**rec, **change})
@@ -106,3 +120,50 @@ def test_the_implementation_digest_changes_with_the_code(tmp_path, monkeypatch):
     one = R.implementation()
     (pkg / "select.py").write_text("y = 2\n")
     assert len({before, one, R.implementation()}) == 3
+
+
+def test_outputs_are_compared_by_relative_path_and_sources_in_order(tmp_path):
+    a, _ = build(tmp_path / "a")
+    two = json.loads(json.dumps(a))
+    two["outputs"] = [{"path": "train/m.jsonl", "sha256": "a" * 64}, {"path": "eval/m.jsonl", "sha256": "b" * 64}]
+    swapped = json.loads(json.dumps(two))
+    swapped["outputs"] = [{"path": "train/m.jsonl", "sha256": "b" * 64}, {"path": "eval/m.jsonl", "sha256": "a" * 64}]
+    assert R.same_build(two, swapped) == ["outputs:eval/m.jsonl", "outputs:train/m.jsonl"]  # same file NAME, two files
+    s2 = json.loads(json.dumps(a))
+    s2["sources"] = [{"path": "x", "sha256": "1" * 64}, {"path": "y", "sha256": "2" * 64}]
+    s3 = json.loads(json.dumps(s2))
+    s3["sources"].reverse()
+    assert R.same_build(s2, s3) == ["sources"]  # the roles of two inputs swapped
+    py = json.loads(json.dumps(a))
+    py["toolkit"]["python"] = "0.0.0"
+    st = json.loads(json.dumps(a))
+    st["status"] = "FAILED"
+    assert R.same_build(a, py) == ["toolkit.python"] and R.same_build(a, st) == ["status"]
+
+
+def test_check_finds_sources_under_a_root_only_when_they_are_relative_and_refuses_a_failed_build(tmp_path):
+    rec, d = build(tmp_path)
+    rec["sources"] = [R.file_record(d / "source.jsonl", root=d)]
+    assert rec["sources"][0]["path"] == "source.jsonl"
+    R.write(d / "RECEIPT.json", rec)
+    assert R.check(d / "RECEIPT.json")["problems"] == ["sources: source.jsonl is relative and no root was given"]
+    assert R.check(d / "RECEIPT.json", sources_root=d)["status"] == "MATCH"
+    assert R.check(d / "RECEIPT.json", sources_root=d / "elsewhere")["problems"] == ["sources: source.jsonl is missing"]
+    rec2, d2 = build(tmp_path / "abs")
+    out = R.check(d2 / "RECEIPT.json", sources_root=tmp_path)
+    assert out["status"] == "MISMATCH" and "a root cannot relocate it" in out["problems"][0]
+    rec["status"] = "FAILED"
+    R.write(d / "RECEIPT.json", rec)
+    assert R.check(d / "RECEIPT.json", sources_root=d)["problems"] == ["the build's own status is 'FAILED'"]
+    rec["status"] = "COMPLETE"
+    rec["outputs"][0]["rows"] = 99
+    R.write(d / "RECEIPT.json", rec)
+    assert "another number of rows" in R.check(d / "RECEIPT.json", sources_root=d)["problems"][0]
+
+
+def test_a_selector_from_another_copy_of_the_package_is_refused(tmp_path):
+    import types
+
+    other = types.SimpleNamespace(NAME="select", VERSION="9", SCHEMA="x", __file__=str(tmp_path / "stit" / "select.py"))
+    with pytest.raises(ValueError):
+        R.toolkit(other)
