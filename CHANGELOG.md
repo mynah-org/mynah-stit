@@ -5,6 +5,13 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed (selector version 3)
+- `stit.select` version 2 could loop for ever: a row requeued for the smaller-id tie-break kept its own gain, and
+  when that was smaller than the next row's by rounding noise it returned to the top of the heap each time. A
+  regression of the version-2 tie-break fix, found by a consumer's end-to-end test (not by this repository's unit
+  tests). The tie is now requeued at the other row's gain; a selection that pops far more often than it has rows
+  raises instead of looping. Selections that version 2 completed are unaffected.
+
 ### Fixed (independent code review of 2026-12-13; evaluator and selector versions raised to 2)
 - `stit.select`: repeated units inside a row were each scored as a first example (a row repeating one phone beat a
   more varied one); exclusion texts were compared without the rows' normalisation and unknown exclusion keys were

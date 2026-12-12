@@ -49,7 +49,7 @@ from collections import Counter
 
 from . import phonetics
 
-NAME, VERSION, SCHEMA = "select", "2", "stit.selection/0"  # 2: review of 2026-12-13 (repeated units, ties)
+NAME, VERSION, SCHEMA = "select", "3", "stit.selection/0"  # 3: tie requeue that could not terminate (2026-12-13)
 
 
 PROFILE_KEYS = {
@@ -208,15 +208,25 @@ def greedy(
     heap = [(-gain(i), str(pool[i].get("id")), i) for i in range(len(pool))]
     heapq.heapify(heap)
     chosen, total = [], 0.0
+    pops, limit = 0, 50 * len(pool) + 1000  # a lazy greedy pops each row a few times; far beyond that is a defect
     while heap:
+        pops += 1
+        if pops > limit:
+            raise RuntimeError("selection does not terminate (internal error): refusing to loop")
         g, key, i = heapq.heappop(heap)
         d, sp = float(pool[i]["duration"]), str(pool[i].get("speaker"))
         if total + d > budget_s or (speaker_cap_s is not None and per_spk[sp] + d > speaker_cap_s):
             continue  # does not fit: dropped for good (totals only grow)
         fresh = -gain(i)
-        # its gain went down since it was queued, or it now ties with a smaller id: requeue
-        if heap and (fresh > heap[0][0] + 1e-12 or (fresh >= heap[0][0] - 1e-12 and key > heap[0][1])):
+        # its gain went down since it was queued, or it now ties with a smaller id: requeue. A tie is requeued AT
+        # the other row's stored gain, so that the id decides the order: requeued at its own value, a gain smaller
+        # by rounding noise put the row back on top and the loop never ended (found by the consumer-side
+        # integration test, 2026-12-13).
+        if heap and fresh > heap[0][0] + 1e-12:
             heapq.heappush(heap, (fresh, key, i))
+            continue
+        if heap and fresh >= heap[0][0] - 1e-12 and key > heap[0][1]:
+            heapq.heappush(heap, (max(fresh, heap[0][0]), key, i))
             continue
         chosen.append(i)
         total += d

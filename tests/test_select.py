@@ -319,3 +319,25 @@ def test_rare_floor_reaches_every_phone_of_the_pool():
     )
     ph = floor["coverage"]["phones"]
     assert ph["missing"] == [] and ph["with_at_least"]["5"] == ph["in_pool"]
+
+
+def test_case_ties_within_rounding_noise_terminate():
+    """Regression of the tie-break fix itself: a row whose recomputed gain tied with the next one within rounding
+    noise, but was smaller by that noise, was requeued on top of the heap for ever. Many equal rows with float
+    durations and weights make such ties."""
+    r = random.Random(1)
+    phones = ["pa", "ta", "ka", "ʃi", "ʒu", "ŋo", "ʁe", "θa", "ða", "mi", "nu", "lo"]
+    rows = [
+        {
+            "id": f"{1000 + k}_{i:06d}",
+            "ipa": " ".join(r.choice(phones) for _ in range(6)),
+            "duration": r.choice([6.0, 9.0, 12.0]),
+            "speaker": str(k),
+        }
+        for k in range(12)
+        for i in range(24)
+    ]
+    for weights in ("rare", "uniform"):
+        out = S.greedy(rows, 1800.0, speaker_cap_s=150.0, weights=weights)
+        assert 0 < out["coverage"]["seconds"] <= 1800.0
+    assert S.greedy(rows, 900.0, profile="depth")["coverage"]["rows"] > 0
