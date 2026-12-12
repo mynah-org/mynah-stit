@@ -25,6 +25,16 @@ calibration limits recorded. Grow it incrementally, from concrete experimental n
 project is a candidate improvement here; every validated improvement is available to all consumers at a pinned
 commit. The plan and the audit of existing pieces: `docs/research/coverage-engine.md`.
 
+## Independent verification (binding)
+A new or materially changed measurement, calibration, selector or gate is independently reviewed before a consumer
+may treat its output as authoritative — whoever wrote it. Required where applicable: known-answer fixtures with an
+independent reference calculation, adversarial edge cases and negative controls, regression tests shown to FAIL on
+the defective implementation, tested denominators / missing observations / failure handling, an end-to-end check
+with a consumer, and a statement of retrospective impact when a defect is found (version raised, changelog entry,
+which outputs of the old version remain valid). Passing tests is not correctness. The full policy is kept in the
+UPB repository (`docs/REVIEW_POLICY.md`, https://github.com/mynah-org/upb); the status of each capability is its
+row in `docs/capabilities.md` and the changelog.
+
 ## Related projects (boundaries)
 
 STIT owns reusable analysis, calibration, integrity and regression tooling. UPB (https://github.com/mynah-org/upb)
