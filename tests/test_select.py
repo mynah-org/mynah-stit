@@ -182,7 +182,7 @@ def test_speaker_bonus_spreads_each_unit_over_speakers():
     spread = S.greedy(
         rows,
         10.0,
-        profile={"utility": "target", "target": 5, "weights": "uniform", "speaker_bonus": 1.0, "speaker_target": 4},
+        profile={"utility": "target", "target": 5, "weights": "uniform", "speaker_bonus": 1.0, "speaker_target": 5},
     )["rows"]
     assert len({r["speaker"] for r in plain}) == 1 and len({r["speaker"] for r in spread}) == 5
 
@@ -220,3 +220,102 @@ def test_curves_compare_profiles_with_the_random_baseline_at_each_budget():
         and r["contexts_min_max"][0] <= r["contexts"] <= r["contexts_min_max"][1]
     )
     assert out["methods"]["depth"]["240.0"]["contexts_at_least"]["5"] >= r["contexts_at_least_5_min_max"][0]
+
+
+# --- regression cases from the independent code review of 2026-12-13 ------------------------------------------------
+def test_case_repeats_inside_a_row_are_counted_as_repeats():
+    """Every occurrence of a unit in a row was scored as a first example, so a row repeating one phone beat a row
+    with two different phones."""
+    rows = [
+        {"id": "rep", "ipa": "p p p", "duration": 2.0, "speaker": "s0"},
+        {"id": "div", "ipa": "p t", "duration": 2.0, "speaker": "s1"},
+    ]
+    prof = {"utility": "target", "target": 1, "residual": 0.0, "weights": "uniform"}
+    assert [r["id"] for r in S.greedy(rows, 2.0, context=False, profile=prof)["rows"]] == ["div"]
+    rows = [
+        {"id": "rep", "ipa": "pa pa pa", "duration": 2.0, "speaker": "s0"},
+        {"id": "div", "ipa": "pa ti k", "duration": 2.0, "speaker": "s1"},
+    ]
+    assert [r["id"] for r in S.greedy(rows, 2.0, context=False, weights="uniform")["rows"]] == ["div"]
+
+
+def test_case_held_out_texts_are_matched_after_normalisation_and_exclude_keys_are_checked():
+    """Exclusion texts were compared raw against normalised rows, and a misspelled key excluded nothing."""
+    rows = [
+        {"id": "u1", "text": "Hello  World", "ipa": "x a", "duration": 2.0, "speaker": "s1"},
+        {"id": "u2", "text": "other", "ipa": "p a", "duration": 2.0, "speaker": "s2"},
+    ]
+    for held in (["Hello World"], ["hello  world"], ["HELLO WORLD"]):
+        keep, why = S.admissible(rows, {"texts": held})
+        assert [r["id"] for r in keep] == ["u2"] and why == {"excluded_text": 1}
+    for bad in ({"speaker": ["s1"]}, {"text": ["other"]}):
+        try:
+            S.admissible(rows, bad)
+            raise AssertionError("accepted a misspelled exclude key")
+        except ValueError:
+            pass
+
+
+def test_ties_go_to_the_smaller_id_even_after_a_requeue():
+    rows = [
+        {"id": "0", "ipa": "p k", "duration": 1.0, "speaker": "s"},
+        {"id": "b", "ipa": "p t", "duration": 1.0, "speaker": "s"},
+        {"id": "a", "ipa": "t", "duration": 1.0, "speaker": "s"},
+    ]
+    prof = {"utility": "target", "target": 1, "residual": 0.0, "weights": "uniform"}
+    assert [r["id"] for r in S.greedy(rows, 2.0, context=False, profile=prof)["rows"]] == ["0", "a"]
+
+
+def test_invalid_profiles_are_refused_and_edge_budgets_do_not_crash():
+    rows = corpus()
+    for bad in (
+        {"utility": "linear"},
+        {"utility": "target", "target": 0},
+        {"residual": -1},
+        {"other_weight": 0.1},
+        "retention",
+    ):
+        try:
+            S.greedy(rows, 60.0, profile=bad)
+            raise AssertionError(f"accepted {bad}")
+        except ValueError:
+            pass
+    out = S.curves(rows, [1.0], profiles=("breadth",), seeds=(1, 2))  # a budget below the shortest row
+    assert out["methods"]["random"]["1.0"]["rows"] == 0 and out["methods"]["random"]["1.0"]["median_row_s"] is None
+    assert S.greedy(rows, 60.0, profile={"utility": "target", "target": 100, "residual": 0.02})["coverage"]["rows"] > 0
+    two = [
+        {"id": "a", "ipa": "pa", "duration": 2.0, "speaker": "s"},
+        {"id": "b", "ipa": "pa", "duration": 4.0, "speaker": "s"},
+    ]
+    assert S.describe(two, [])["duration_s"]["q50"] == 2.0  # the median of two rows is not the maximum
+
+
+def test_target_utility_differs_from_the_log_utility_on_asymmetric_rows():
+    """With the target utility "pata" pays until its phones and contexts have five examples, then nothing, and the
+    selection switches; the log utility keeps taking it."""
+    prof = {"utility": "target", "target": 5, "context_target": 5, "weights": "uniform", "residual": 0.0}
+    rows = [{"id": f"a{i:02d}", "ipa": "pata", "duration": 2.0, "speaker": f"s{i}"} for i in range(30)]
+    rows += [{"id": f"b{i:02d}", "ipa": "ʃ", "duration": 2.0, "speaker": f"t{i}"} for i in range(30)]
+    order = [r["ipa"] for r in S.greedy(rows, 24.0, profile=prof)["rows"]]
+    assert order[:5] == ["pata"] * 5 and order[5:10] == ["ʃ"] * 5
+    log_order = [r["ipa"] for r in S.greedy(rows, 24.0, profile={"utility": "log", "weights": "uniform"})["rows"]]
+    assert log_order[:6] == ["pata"] * 6  # the log utility keeps paying for the sixth example; the target does not
+
+
+def test_quality_scales_the_gain_and_a_missing_score_is_neutral():
+    two = [
+        {"id": "a", "ipa": "ʃa", "duration": 2.0, "speaker": "s0", "quality": 0.01},
+        {"id": "b", "ipa": "pa", "duration": 2.0, "speaker": "s1"},
+    ]
+    assert [r["id"] for r in S.greedy(two, 2.0, weights="uniform")["rows"]] == ["b"]  # the low-quality row loses
+    assert [r["id"] for r in S.greedy([{**two[0], "quality": None}, two[1]], 2.0, weights="uniform")["rows"]] == ["a"]
+
+
+def test_rare_floor_reaches_every_phone_of_the_pool():
+    floor = S.greedy(
+        skewed(),
+        400.0,
+        profile={"utility": "target", "target": 6, "context_target": 2, "weights": "uniform", "context_weight": 0.2},
+    )
+    ph = floor["coverage"]["phones"]
+    assert ph["missing"] == [] and ph["with_at_least"]["5"] == ph["in_pool"]

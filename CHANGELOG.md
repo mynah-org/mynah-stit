@@ -5,6 +5,19 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed (independent code review of 2026-12-13; evaluator and selector versions raised to 2)
+- `stit.select`: repeated units inside a row were each scored as a first example (a row repeating one phone beat a
+  more varied one); exclusion texts were compared without the rows' normalisation and unknown exclusion keys were
+  ignored (held-out text could enter a selection); ties did not go to the smaller id after a requeue; an unknown
+  utility fell back silently; a large target with a residual made the gain non-monotone; `curves` crashed on an
+  empty selection; quantiles were biased upward. Subsets selected with version 1 keep their MEASURED coverage
+  (`describe` was not affected) but were not the optimum of the documented objective.
+- `stit.identity`: a cell could be VALIDATED without negative controls or in the pair mode; positives without
+  evidence were dropped from the threshold fit and a sentinel made the reported rates disagree with `judge`
+  (inverted when no positive had evidence); a token with nothing decoded could still be positive; `joint` reported
+  COMPLETE without any target token or with a cell calibrated for another segment. One decision function now
+  serves the fit, the rates, the controls and `judge`.
+
 ### Added (experimental)
 - `stit.select`: selection profiles (`breadth`, `depth`, `balanced`, `rare_floor`, `retention`) with a target
   utility, per-unit targets, speaker diversity inside each target and protected units; `curves` for CPU comparisons

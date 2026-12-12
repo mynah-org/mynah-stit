@@ -24,8 +24,9 @@ gives different subsets for different objectives.
     depth      a target number of examples per context (5), then almost nothing: exposure, not variety
     balanced   targets for phones (20) and contexts (3), with distinct speakers counted inside each target
     rare_floor every phone gets a minimum exposure (20) before anything else counts; contexts weigh little
-    retention  protect a given set of units (``protect``: a model's validated contrasts, plain twins, past
-               regressions): each gets ``target`` examples from distinct speakers; everything else weighs little
+    retention  protect a given set of units (``protect``, REQUIRED with this profile: a model's validated contrasts,
+               plain twins, past regressions): each gets ``target`` examples from distinct speakers; everything else
+               weighs ``other_weight`` (0.05 by default)
 Utility of a unit seen c times: "log" = log(1 + c); "target" = min(c, T) / T plus a small residual beyond T
 (``residual``), so the T-th example is worth as much as the first and the next ones almost nothing. ``speaker_bonus``
 adds, per unit, a gain for each NEW speaker up to ``speaker_target`` (diversity inside a target, not only over the
@@ -48,7 +49,7 @@ from collections import Counter
 
 from . import phonetics
 
-NAME, VERSION, SCHEMA = "select", "1", "stit.selection/0"
+NAME, VERSION, SCHEMA = "select", "2", "stit.selection/0"  # 2: review of 2026-12-13 (repeated units, ties)
 
 
 PROFILE_KEYS = {
@@ -82,7 +83,6 @@ PROFILES = {
         "weights": "uniform",
         "speaker_bonus": 1.0,
         "speaker_target": 5,
-        "other_weight": 0.05,
     },
 }
 
@@ -103,7 +103,11 @@ def admissible(rows: list, exclude: dict | None = None, min_s: float = 0.0, max_
     ``exclude`` = {"ids": [...], "speakers": [...], "texts": [...]}: held-out material never enters a training
     selection. A row without a positive duration or without labels is removed and counted."""
     ex = exclude or {}
-    ids, spk, txt = set(map(str, ex.get("ids", ()))), set(map(str, ex.get("speakers", ()))), set(ex.get("texts", ()))
+    bad = set(ex) - {"ids", "speakers", "texts"}
+    if bad:  # a misspelled key would silently exclude nothing
+        raise ValueError(f"unknown exclude keys {sorted(bad)} (ids, speakers, texts)")
+    ids, spk = set(map(str, ex.get("ids", ()))), set(map(str, ex.get("speakers", ())))
+    txt = {" ".join(str(t).lower().split()) for t in ex.get("texts", ())}  # the same normalisation as the rows'
     keep, why = [], Counter()
     for r in rows:
         d = float(r.get("duration") or 0.0)
@@ -159,6 +163,8 @@ def greedy(
     us = [units_of(r["ipa"], context) for r in pool]
     w = _weights(us, weights)
     protect = set(prof.get("protect") or ())
+    if profile == "retention" and not protect:
+        raise ValueError("the retention profile needs protect: pass {**PROFILES['retention'], 'protect': [...]}")
     if protect:  # a retention objective: the protected units carry the weight, the rest a little
         w = {u: (1.0 if u in protect else float(prof.get("other_weight", 0.05))) for u in w}
     cw = float(prof.get("context_weight", 1.0))
@@ -167,6 +173,14 @@ def greedy(
     utility, residual = prof.get("utility", "log"), float(prof.get("residual", 0.02))
     t_phone, t_ctx = prof.get("target", 5), prof.get("context_target", prof.get("target", 5))
     bonus, spk_target = float(prof.get("speaker_bonus", 0.0)), int(prof.get("speaker_target", 0))
+    if utility not in ("log", "target"):
+        raise ValueError(f"unknown utility {utility!r} (log, target)")
+    targets = [x for t in (t_phone, t_ctx) for x in (t.values() if isinstance(t, dict) else [t])]
+    if any(not x >= 1 for x in targets) or residual < 0 or bonus < 0 or spk_target < 0:
+        raise ValueError("targets must be >= 1; residual, speaker_bonus and speaker_target must be >= 0")
+    if "other_weight" in prof and not protect:
+        raise ValueError("other_weight without protect: a retention profile needs the units to protect")
+    us_counts = [sorted(Counter(u).items()) for u in us]  # (unit, occurrences in the row): repeats count as repeats
     cnt: Counter = Counter()
     per_spk: Counter = Counter()
     unit_spk: dict = {}
@@ -177,17 +191,19 @@ def greedy(
             return math.log(2 + c) - math.log(1 + c)
         t = t_ctx if "+" in u else t_phone
         t = t.get(u, 1) if isinstance(t, dict) else t
-        return 1.0 / t if c < t else residual * (math.log(2 + c - t) - math.log(1 + c - t))
+        if c < t:
+            return 1.0 / t
+        return min(1.0 / t, residual * (math.log(2 + c - t) - math.log(1 + c - t)))  # never above the pre-target step
 
     def gain(i: int) -> float:
         sp = str(pool[i].get("speaker"))
         g = 0.0
-        for u in set(us[i]) if bonus else us[i]:
-            n = us[i].count(u) if bonus else 1
+        for u, n in us_counts[i]:  # the k-th repeat of a unit inside the row is worth the k-th step, not the first
             g += w[u] * sum(step(u, cnt[u] + k) for k in range(n))
             if bonus and len(unit_spk.get(u, ())) < spk_target and sp not in unit_spk.get(u, ()):
                 g += w[u] * bonus
-        return g * float(pool[i].get("quality", 1.0)) / float(pool[i]["duration"])
+        q = pool[i].get("quality")
+        return g * (1.0 if q is None else float(q)) / float(pool[i]["duration"])
 
     heap = [(-gain(i), str(pool[i].get("id")), i) for i in range(len(pool))]
     heapq.heapify(heap)
@@ -198,7 +214,8 @@ def greedy(
         if total + d > budget_s or (speaker_cap_s is not None and per_spk[sp] + d > speaker_cap_s):
             continue  # does not fit: dropped for good (totals only grow)
         fresh = -gain(i)
-        if heap and fresh > heap[0][0] + 1e-12:  # its gain went down since it was queued: requeue
+        # its gain went down since it was queued, or it now ties with a smaller id: requeue
+        if heap and (fresh > heap[0][0] + 1e-12 or (fresh >= heap[0][0] - 1e-12 and key > heap[0][1])):
             heapq.heappush(heap, (fresh, key, i))
             continue
         chosen.append(i)
@@ -304,12 +321,12 @@ def describe(sel: list, pool: list, context: bool = True) -> dict:
     for r in sel:
         spk_s[str(r.get("speaker"))] += float(r["duration"])
     texts = Counter(_norm_text(r) for r in sel)
-    q = (lambda p: dur[min(len(dur) - 1, int(p * len(dur)))]) if dur else (lambda p: None)
+    q = (lambda p: dur[int(p * (len(dur) - 1))]) if dur else (lambda p: None)
     return {
         "rows": len(sel),
         "seconds": round(sum(dur), 3),
         "speakers": len(spk),
-        "largest_speaker_share": round(max(spk_s.values()) / sum(dur), 4) if dur else None,
+        "largest_speaker_share": round(max(spk_s.values()) / sum(dur), 4) if dur and sum(dur) > 0 else None,
         "phones": {
             "in_pool": len(ph_p),
             "covered": len(ph_s),
@@ -371,7 +388,8 @@ def curves(
         rnd = [brief(random_matched(rows, b, s, **kw)["coverage"]) for s in seeds]
         mean = {}
         for k in ("rows", "seconds", "speakers", "phones", "contexts", "token_share", "median_row_s"):
-            mean[k] = round(sum(r[k] for r in rnd) / len(rnd), 3)
+            vals = [r[k] for r in rnd if r[k] is not None]  # an empty selection has no median
+            mean[k] = round(sum(vals) / len(vals), 3) if vals else None
         for k in ("phones_at_least", "contexts_at_least"):
             mean[k] = {t: round(sum(r[k][t] for r in rnd) / len(rnd), 1) for t in rnd[0][k]}
         mean["contexts_min_max"] = [min(r["contexts"] for r in rnd), max(r["contexts"] for r in rnd)]
