@@ -35,6 +35,13 @@ which outputs of the old version remain valid). Passing tests is not correctness
 UPB repository (`docs/REVIEW_POLICY.md`, https://github.com/mynah-org/upb); the status of each capability is its
 row in `docs/capabilities.md` and the changelog.
 
+## Dataset reproducibility (binding)
+A tool that builds a training or evaluation subset writes a reproducibility receipt with `stit.receipt` (builder
+and toolkit code by hash, sources by hash, complete configuration, seeds, ordering rules, splits and exclusions,
+objective, exact command line, output hashes, licence record) and is accepted with a deterministic-rebuild test:
+two builds of one construction compare equal (`stit.receipt.same_build`). A selector change raises its version;
+selections made with an older version keep theirs and are never silently rebuilt.
+
 ## Related projects (boundaries)
 
 STIT owns reusable analysis, calibration, integrity and regression tooling. UPB (https://github.com/mynah-org/upb)
