@@ -76,6 +76,11 @@ Sections are reported separately: `integrity` (hard), `preconditions` (voice pro
 `paired_interval_calibration: NOT_CALIBRATED` unless the gate cites a calibration study (`compare.calibrated_by`).
 `--exploratory` reports everything and promotes nothing (verdict INFO, exit 0).
 
+The paired core also reports a worst-case interval over every attempted unit (`paired_version: 3`). A gate may opt into
+that bound with `compare.missing: "attempted"`; binary values use `[0, 1]`, while numeric values must declare a
+finite `compare.value_range: [low, high]` containing all observed values. The default remains `"excess"` for
+compatibility with earlier reports.
+
 ## 6. Training-audio scan (`stit scan`)
 
 `stit scan MANIFEST --out-dir DIR --workers N` measures every unique row once (a weighted manifest's repeats are

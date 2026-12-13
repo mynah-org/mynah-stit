@@ -212,3 +212,20 @@ def test_warnings_are_opt_in_and_scale_with_the_margin():
     assert gross.language_status(cmp_)["verdict"] == "INCONCLUSIVE"                # default: no warning
     assert gross.language_status(cmp_, warn_point=True)["verdict"] == "INVESTIGATE"
     assert gross.language_status(cmp_, warn_point=2.0)["verdict"] == "INCONCLUSIVE"
+
+
+def test_suite_can_opt_into_attempted_population_bound_without_changing_default():
+    from stit import suite
+    items = [f"s{i}" for i in range(200)] + [f"u{i}" for i in range(10)] + [f"v{i}" for i in range(10)]
+    ev = {"name": "test", "version": "1"}
+    co = {i: {"status": "MEASURED", "value": False, "evaluator": ev, "scope": {}}
+          for i in items[:200] + items[200:210]}
+    bo = {i: {"status": "MEASURED", "value": False, "evaluator": ev, "scope": {}}
+          for i in items[:200] + items[210:]}
+    base = {"id": "x", "missing_as": "unknown",
+            "compare": {"margin": 0.02, "min_units": 10, "min_items": 20}}
+    old = suite._compare(base, items, co, bo, lambda i: i)
+    assert old["would_be"] == "PASS"
+    strict = dict(base, compare=dict(base["compare"], missing="attempted"))
+    new = suite._compare(strict, items, co, bo, lambda i: i)
+    assert new["would_be"] == "INCONCLUSIVE" and new["attempted_units"] == 220

@@ -8,7 +8,7 @@ RESEARCH SLICE (docs/research/evaluation-slice.md). A suite is data, not code:
         "by": "lang",                     # one row per language ("lang"), per condition ("condition") or "all"
         "langs": ["*"], "condition": null,
         "max_rate": 0.02, "warn_rate": 0.01,          # absolute, on the candidate (rate of value == true)
-        "compare": {"max_increase": 0.01, "alpha": 0.05},   # paired against the baseline (optional)
+        "compare": {"max_increase": 0.01, "alpha": 0.05, "missing": "excess"},  # paired (optional)
         "min_n": 20, "max_abstain": 0.2, "missing_as": "failed",
         "needs": ["clean_fp", "sensitivity"]}]}      # calibration tests the evaluator must have passed
 
@@ -30,7 +30,9 @@ Three classes of rows, kept apart in code (``row["class"]``, ``row["compare"]["c
   above ``max_rate`` -> PRIORITY_WARNING, above ``warn_rate`` -> INVESTIGATE (both suite level WARNING, non-blocking),
   else WITHIN_TOLERANCE (level NOT_CALIBRATED: neither a pass nor a block); ``would_be`` keeps FAIL / WARNING / PASS.
 - STATISTICAL INFERENCE (``"statistical_inference"``): the paired comparison (``stit.paired`` over units: sign test,
-  interval, rule of three, ``compare.margin``, minimum evidence). Uncalibrated by default: core FAIL -> INVESTIGATE
+  interval, rule of three, ``compare.margin``, minimum evidence). ``compare.missing: attempted`` opts into the
+  attempted-population bound; the default ``excess`` preserves earlier reports. Uncalibrated by default: core FAIL
+  -> INVESTIGATE
   (WARNING, non-blocking), core PASS / INCONCLUSIVE -> NOT_CALIBRATED; ``would_be`` keeps the core verdict and the
   interval stays in the row. Only ``compare.confirmatory: true`` with a ``compare.calibrated_by`` reference (the
   calibration study that licenses this row) restores PASS / FAIL / INCONCLUSIVE (INCONCLUSIVE then blocks like
@@ -163,7 +165,8 @@ def _compare(t: dict, items: list, co: dict, bo: dict, unit_of) -> dict:
         raise ValueError(f"{t['id']}: compare.confirmatory needs compare.calibrated_by (the calibration study)")
     res = paired.compare(pairs, "binary", margin=c.get("margin"), alpha=c.get("alpha", 0.05),
                          min_units=c.get("min_units", 10), min_items=c.get("min_items", 20), boot=c.get("boot", 2000),
-                         interval=c.get("interval", "t"))
+                         interval=c.get("interval", "t"), missing=c.get("missing", "excess"),
+                         value_range=c.get("value_range"))
     res["table"] = dict(sorted(table.items()))
     res["p_sign_units"] = res["p_sign"]                    # name kept for readers of earlier reports
     res["increase"] = res.get("mean_change")

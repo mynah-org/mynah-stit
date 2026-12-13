@@ -87,7 +87,7 @@ metrics).
 |---|---|---|
 | Energy speech / silence boundaries (`_est` fields everywhere) | NOT VERIFIED against listening or a VAD | as the check that uses them; never ground truth |
 | `eos-margin` margins and first crossings | accounting verified on real logits; speech ends there were single estimates | INVESTIGATE |
-| Paired regression core `stit.paired` | NOT CALIBRATED on real checkpoint pairs (6–8 % false FAIL at the margin vs 2.5 % nominal, driven by a few catastrophic sentences) | INFO (NOT_CALIBRATED with `would_be`); never a confirmatory PASS / FAIL |
+| Paired regression core `stit.paired` | NOT CALIBRATED on real checkpoint pairs (6–8 % false FAIL at the margin vs 2.5 % nominal, driven by a few catastrophic sentences); version 3 bounds unchanged comparisons by independent units and can report a worst-case attempted-population interval (`missing="attempted"`, numeric values require `value_range`) | INFO (NOT_CALIBRATED with `would_be`); never a confirmatory PASS / FAIL |
 | Per-language statistical rows of `stit.gross` / suites | NOT CALIBRATED; hi / rw / am and rows under 20 sentences are "not established" | INFO / INVESTIGATE |
 | Thresholds' predictive value for model behaviour | measured not predictive (failure-modes §6–7) | — |
 

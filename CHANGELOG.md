@@ -11,6 +11,13 @@ All notable changes to this project are documented here. The format follows
   objective, exact invocation, output hashes, licence records. `check` re-hashes the files a receipt names;
   `same_build` compares two builds (the deterministic-rebuild test of a builder).
 
+### Fixed (paired population bounds, 2026-12-13)
+- `stit.paired` reports `paired_version: 3` and bounds an unchanged binary comparison by independent units rather
+  than repeated items. It also reports a worst-case upper interval over every attempted unit; binary values use
+  `[0, 1]`, while numeric values require an explicit `value_range`. Existing verdicts keep the historical default
+  `missing="excess"`; callers opt into the stricter attempted-population verdict with `missing="attempted"`.
+- Previous reports remain tied to their recorded STIT revision and are not silently recalculated.
+
 ### Fixed (third review, 2026-12-13: selector version 5)
 - `stit.select`: version 4 compared gains after rounding to nine DECIMALS, so a gain under 5e-10 became zero and a
   zero-gain row with a smaller id could be selected before a row with a small positive gain; rows whose small

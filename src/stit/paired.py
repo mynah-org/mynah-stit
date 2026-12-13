@@ -26,6 +26,7 @@ turns the check off for values without a known bound).
 """
 from __future__ import annotations
 
+import math
 import random
 
 from .recurrence import mcnemar_exact
@@ -95,7 +96,10 @@ def compare(pairs: list, kind: str = "binary", margin: float | None = None, alph
     unk_b = sum(1 for _, c, b in pairs if b is None and c is not None)
     excess = max(0, unk_c - unk_b) / len(pairs) if pairs else 0.0
     if missing not in ("excess", "attempted"):
-        raise ValueError("missing: 'excess' (the candidate's extra abstentions) or 'attempted' (every pair without both values)")
+        raise ValueError(
+            "missing: 'excess' (the candidate's extra abstentions) or "
+            "'attempted' (every pair without both values)"
+        )
     vals = list(per_unit.values())
     worse, better = sum(v > 0 for v in vals), sum(v < 0 for v in vals)
     out = {"kind": kind, "units": len(vals), "items": used, "items_unknown": unknown, "units_worse": worse,
@@ -113,7 +117,9 @@ def compare(pairs: list, kind: str = "binary", margin: float | None = None, alph
         # rests on the units (corrected 2026-12-13; before, 3 / items: see docs/paired.md "version 2").
         lo, hi = 0.0, round(3 / len(vals), 6)
         out["bound"] = "rule of three (no unit changed)"
-        out["items_changed_inside_unchanged_units"] = sum(1 for _, c, b in pairs if c is not None and b is not None and float(c) != float(b))
+        out["items_changed_inside_unchanged_units"] = sum(
+            1 for _, c, b in pairs if c is not None and b is not None and float(c) != float(b)
+        )
     else:
         if interval == "t":
             lo, hi = t_interval(vals)
@@ -137,7 +143,15 @@ def compare(pairs: list, kind: str = "binary", margin: float | None = None, alph
     rng = value_range if value_range is not None else ((0.0, 1.0) if kind == "binary" else None)
     out["attempted_population_upper"] = None
     if pairs and rng is not None:
-        lo_v, hi_v = float(rng[0]), float(rng[1])
+        try:
+            lo_v, hi_v = float(rng[0]), float(rng[1])
+        except (IndexError, TypeError, ValueError) as exc:
+            raise ValueError("value_range must contain two finite numbers with low < high") from exc
+        if not math.isfinite(lo_v) or not math.isfinite(hi_v) or lo_v >= hi_v:
+            raise ValueError("value_range must contain two finite numbers with low < high")
+        observed = [float(v) for _, c, b in pairs for v in (c, b) if v is not None]
+        if any(v < lo_v or v > hi_v for v in observed):
+            raise ValueError("value_range must contain every observed value")
         wacc: dict = {}
         for u, c, b in pairs:
             if higher_is_worse:
@@ -158,12 +172,23 @@ def compare(pairs: list, kind: str = "binary", margin: float | None = None, alph
     if margin is not None:
         if lo > margin:
             v, why = FAIL, f"the whole interval is above the margin {margin}"
-        elif hi <= margin and enough and missing == "attempted" and unknown and out["attempted_population_upper"] is None:
-            v, why = INCONCLUSIVE, f"{unknown} of {len(pairs)} pairs lack a value and no value range bounds them (numeric values need value_range)"
+        elif (
+            hi <= margin
+            and enough
+            and missing == "attempted"
+            and unknown
+            and out["attempted_population_upper"] is None
+        ):
+            v, why = INCONCLUSIVE, (
+                f"{unknown} of {len(pairs)} pairs lack a value and no value range bounds them "
+                "(numeric values need value_range)"
+            )
         elif hi <= margin and enough and missing == "attempted" and out["attempted_population_upper"] is not None \
                 and out["attempted_population_upper"] > margin:
-            v, why = INCONCLUSIVE, f"{unknown} of {len(pairs)} pairs lack a value in one system or both: assigned adversely, " \
-                                   f"the change could reach {out['attempted_population_upper']}, beyond the margin {margin}"
+            v, why = INCONCLUSIVE, (
+                f"{unknown} of {len(pairs)} pairs lack a value in one system or both: assigned adversely, "
+                f"the change could reach {out['attempted_population_upper']}, beyond the margin {margin}"
+            )
         elif hi <= margin and enough and unknown_bound is not None and hi + excess * unknown_bound > margin:
             v, why = INCONCLUSIVE, f"the candidate abstains on {excess:.1%} more items than the baseline, " \
                                    f"which could hide a worsening beyond the margin {margin}"

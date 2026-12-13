@@ -143,10 +143,11 @@ Exit codes: 0 PASS / WARNING, 1 FAIL / NOT_MEASURED, 2 HOLD, 3 usage or input er
 - UPB (`mynah-org/upb`) consumes STIT at a PINNED revision installed on its two workers. The canonical record of
   that pin, of what is installed and of what is only local is UPB's `docs/PINS.md`; UPB's live state and its
   cumulative checklist are in its `STATE.md` (sections "LIVE STATE" and "CUMULATIVE CHECKLIST").
-- This branch (`feature/dataset-receipt`) holds the pinned revision `fac6630` and, after it, local commits that are
-  NOT installed and not pushed: the paired comparison's unit-based zero-change bound and the attempted-population
-  bound (`src/stit/paired.py`, `tests/test_paired.py`). Open before they are pushed: the default of `missing` for
-  margin verdicts, `regress` passing it, the owner's review. A metric change is a new version (`paired_version`).
+- This branch (`feature/dataset-receipt`) contains the reviewed paired comparison's unit-based zero-change bound and
+  attempted-population bound (`src/stit/paired.py`, `tests/test_paired.py`), with `paired_version: 3`. The historical
+  default remains `missing="excess"`; suite gates can opt into `missing="attempted"`. The workers remain on the
+  previously installed revision `fac6630` until the controlled installation is approved and verified. A metric change
+  is a new version (`paired_version`).
 - Measurement work owed to UPB and meant to live here (UPB `STATE.md`, checklist D and G): expected-position
   rosters with missingness bounds (`universe`), a calibrated completion check per language, receipts built from
   the parsed buffer, identity fixtures for third sounds and deletions.
