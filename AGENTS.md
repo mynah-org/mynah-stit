@@ -138,3 +138,18 @@ When comparing checkpoints, use matched items (`stit gate --overlap`) and do not
 milestone as the measure of an intervention (`stit ema-inertia`).
 
 Exit codes: 0 PASS / WARNING, 1 FAIL / NOT_MEASURED, 2 HOLD, 3 usage or input error.
+
+## Coordination with UPB (13 December 2026)
+- UPB (`mynah-org/upb`) consumes STIT at a PINNED revision installed on its two workers. The canonical record of
+  that pin, of what is installed and of what is only local is UPB's `docs/PINS.md`; UPB's live state and its
+  cumulative checklist are in its `STATE.md` (sections "LIVE STATE" and "CUMULATIVE CHECKLIST").
+- This branch (`feature/dataset-receipt`) holds the pinned revision `fac6630` and, after it, local commits that are
+  NOT installed and not pushed: the paired comparison's unit-based zero-change bound and the attempted-population
+  bound (`src/stit/paired.py`, `tests/test_paired.py`). Open before they are pushed: the default of `missing` for
+  margin verdicts, `regress` passing it, the owner's review. A metric change is a new version (`paired_version`).
+- Measurement work owed to UPB and meant to live here (UPB `STATE.md`, checklist D and G): expected-position
+  rosters with missingness bounds (`universe`), a calibrated completion check per language, receipts built from
+  the parsed buffer, identity fixtures for third sounds and deletions.
+- Independent reviews are run from UPB with its documented procedure (`docs/agent-workflow.md` there): a
+  scientific reviewer with an inline prompt, and a read-only implementation reviewer on an exported copy of the
+  files (`tools/review/opencode_review.sh`), each stored with its prompt and a reconciliation.
