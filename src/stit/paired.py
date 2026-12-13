@@ -88,7 +88,7 @@ def t_interval(values: list, conf: float = 0.95) -> tuple:
 def compare(pairs: list, kind: str = "binary", margin: float | None = None, alpha: float = 0.05,
             min_units: int = 10, min_items: int = 20, higher_is_worse: bool = True, boot: int = 2000,
             interval: str = "t", unknown_bound: float | None = 1.0, sd_floor: float | None = None,
-            missing: str = "excess") -> dict:
+            missing: str = "excess", value_range: tuple | None = None) -> dict:
     """The paired verdict and its evidence (pure). See the module docstring."""
     per_unit, used, unknown = unit_differences(pairs, higher_is_worse)
     unk_c = sum(1 for _, c, b in pairs if c is None and b is not None)
@@ -129,16 +129,39 @@ def compare(pairs: list, kind: str = "binary", margin: float | None = None, alph
         # interval is on the per-item scale for binary and numeric values alike; an earlier version divided binary
         # bounds again by the items per unit, which shrank them k-fold for units of k items (fixed 2026-11-27)
     out["interval95"] = [lo, hi]
-    # over the ATTEMPTED population: every pair without both values assigned adversely (candidate worse by the bound).
-    # Balanced missingness (as many candidate-only as baseline-only unknowns) hides nothing from this number.
-    if pairs and unknown_bound is not None:
-        out["attempted_population_upper"] = round(hi * used / len(pairs) + unknown / len(pairs) * unknown_bound, 6)
-    out["paired_version"] = 2
+    # over the ATTEMPTED population (version 3 of this field, 2026-12-13): every unit that was attempted, each missing
+    # value replaced by the end of the value range that is WORST for the candidate (a missing candidate value = the
+    # worst value, a missing baseline value = the best one), then the same interval over those per-unit means. One
+    # population (units), one interval. Binary values have the range (0, 1); numeric values need `value_range`, and
+    # without it there is no bound (None) — a missing numeric value has no finite worst case by default.
+    rng = value_range if value_range is not None else ((0.0, 1.0) if kind == "binary" else None)
+    out["attempted_population_upper"] = None
+    if pairs and rng is not None:
+        lo_v, hi_v = float(rng[0]), float(rng[1])
+        wacc: dict = {}
+        for u, c, b in pairs:
+            if higher_is_worse:
+                d = (hi_v if c is None else float(c)) - (lo_v if b is None else float(b))
+            else:
+                d = (hi_v if b is None else float(b)) - (lo_v if c is None else float(c))
+            sw, kw = wacc.get(u, (0.0, 0))
+            wacc[u] = (sw + d, kw + 1)
+        wvals = [sw / kw for sw, kw in wacc.values()]
+        if all(v == 0 for v in wvals):
+            out["attempted_population_upper"] = round(3 / len(wvals), 6)
+        elif len(wvals) >= 2:
+            wl, wh = (bootstrap_mean(wvals, boot) if interval == "boot" else t_interval(wvals))
+            out["attempted_population_upper"] = wh
+        out["attempted_units"] = len(wvals)
+    out["paired_version"] = 3
     enough = len(vals) >= min_units and used >= min_items
     if margin is not None:
         if lo > margin:
             v, why = FAIL, f"the whole interval is above the margin {margin}"
-        elif hi <= margin and enough and missing == "attempted" and unknown_bound is not None and out["attempted_population_upper"] > margin:
+        elif hi <= margin and enough and missing == "attempted" and unknown and out["attempted_population_upper"] is None:
+            v, why = INCONCLUSIVE, f"{unknown} of {len(pairs)} pairs lack a value and no value range bounds them (numeric values need value_range)"
+        elif hi <= margin and enough and missing == "attempted" and out["attempted_population_upper"] is not None \
+                and out["attempted_population_upper"] > margin:
             v, why = INCONCLUSIVE, f"{unknown} of {len(pairs)} pairs lack a value in one system or both: assigned adversely, " \
                                    f"the change could reach {out['attempted_population_upper']}, beyond the margin {margin}"
         elif hi <= margin and enough and unknown_bound is not None and hi + excess * unknown_bound > margin:

@@ -90,12 +90,35 @@ def test_opposite_changes_inside_a_unit_are_reported_and_bounded_by_units():
 
 
 def test_balanced_missingness_is_bounded_over_the_attempted_population():
-    """200 unchanged pairs, ten candidate-only and ten baseline-only unknowns: the excess is zero, yet assigning the
-    unknowns adversely allows a worsening of about 0.1 over the 220 attempted pairs."""
+    """200 unchanged pairs, ten candidate-only and ten baseline-only unknowns: the excess is zero, yet a missing
+    candidate value may be a failure. Assigned adversely, ten of the 220 attempted units worsen (about 0.045)."""
     pairs = [(f"s{i}", 0, 0) for i in range(200)] + [(f"u{i}", None, 0) for i in range(10)] + [(f"v{i}", 0, None) for i in range(10)]
     old = paired.compare(pairs, margin=0.02)
     assert old["unknown_excess"] == 0 and old["verdict"] == "PASS"               # the default guard is unchanged (and blind to this)
-    assert old["attempted_population_upper"] > 0.02                              # ... but the number is always reported
+    assert old["attempted_units"] == 220 and old["attempted_population_upper"] > 0.045   # the bound is always reported, on units
     new = paired.compare(pairs, margin=0.02, missing="attempted")
     assert new["verdict"] == "INCONCLUSIVE" and "assigned adversely" in new["reason"]
     assert paired.compare([(f"s{i}", 0, 0) for i in range(200)], margin=0.02, missing="attempted")["verdict"] == "PASS"
+
+
+def test_the_attempted_bound_uses_the_worst_end_of_the_range_for_each_missing_side():
+    # a missing BASELINE value beside a candidate success cannot worsen the candidate (the best baseline is a success too)
+    only_base = [(f"s{i}", 0, 0) for i in range(200)] + [(f"v{i}", 0, None) for i in range(10)]
+    assert paired.compare(only_base, margin=0.02, missing="attempted")["attempted_population_upper"] == round(3 / 210, 6)
+    # ... beside a candidate FAILURE it can: the baseline may have succeeded
+    fail_base = [(f"s{i}", 0, 0) for i in range(200)] + [(f"v{i}", 1, None) for i in range(10)]
+    assert paired.compare(fail_base, margin=0.02, missing="attempted")["verdict"] == "INCONCLUSIVE"
+    # lower-is-worse values: a missing candidate is the LOWEST value
+    low = [(f"s{i}", 1, 1) for i in range(200)] + [(f"u{i}", None, 1) for i in range(10)]
+    r = paired.compare(low, margin=0.02, missing="attempted", higher_is_worse=False)
+    assert r["attempted_population_upper"] > 0.045 and r["verdict"] == "INCONCLUSIVE"
+
+
+def test_numeric_values_need_a_range_before_missing_ones_can_be_bounded():
+    pairs = [(f"s{i}", 0.20 + 0.001 * (i % 3), 0.20) for i in range(60)] + [(f"u{i}", None, 0.2) for i in range(5)]
+    r = paired.compare(pairs, kind="numeric", margin=0.05, missing="attempted")
+    assert r["attempted_population_upper"] is None and r["verdict"] == "INCONCLUSIVE" and "value_range" in r["reason"]
+    r = paired.compare(pairs, kind="numeric", margin=0.05, missing="attempted", value_range=(0.0, 1.0))
+    assert r["attempted_population_upper"] > 0.05 and r["verdict"] == "INCONCLUSIVE"
+    r = paired.compare(pairs[:60], kind="numeric", margin=0.05, missing="attempted")          # nothing missing: no range needed
+    assert r["verdict"] == "PASS"
