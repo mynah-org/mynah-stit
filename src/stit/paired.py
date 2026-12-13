@@ -9,7 +9,7 @@ Per unit the candidate - baseline difference is averaged over the unit's items. 
 - a 95 % t interval of the mean per-unit difference over units (default; the percentile bootstrap ``boot``,
   optional, over-rejects with few units; ``hall`` / ``bca`` / ``boot_t`` / ``t_floor`` are the skew-aware
   candidates of ``stit.robust``, ``t_floor`` with a per-unit ``sd_floor``);
-- for binary values with no unit changing at all, the exact zero-count bound (rule of three: 3 / n items) instead of a
+- for binary values with no unit changing at all, the exact zero-count bound (rule of three: 3 / n UNITS) instead of a
   degenerate [0, 0] interval.
 Verdict against a declared non-inferiority ``margin`` (the largest acceptable worsening):
   PASS          the whole interval is below the margin AND the minimum evidence holds;
@@ -87,12 +87,15 @@ def t_interval(values: list, conf: float = 0.95) -> tuple:
 
 def compare(pairs: list, kind: str = "binary", margin: float | None = None, alpha: float = 0.05,
             min_units: int = 10, min_items: int = 20, higher_is_worse: bool = True, boot: int = 2000,
-            interval: str = "t", unknown_bound: float | None = 1.0, sd_floor: float | None = None) -> dict:
+            interval: str = "t", unknown_bound: float | None = 1.0, sd_floor: float | None = None,
+            missing: str = "excess") -> dict:
     """The paired verdict and its evidence (pure). See the module docstring."""
     per_unit, used, unknown = unit_differences(pairs, higher_is_worse)
     unk_c = sum(1 for _, c, b in pairs if c is None and b is not None)
     unk_b = sum(1 for _, c, b in pairs if b is None and c is not None)
     excess = max(0, unk_c - unk_b) / len(pairs) if pairs else 0.0
+    if missing not in ("excess", "attempted"):
+        raise ValueError("missing: 'excess' (the candidate's extra abstentions) or 'attempted' (every pair without both values)")
     vals = list(per_unit.values())
     worse, better = sum(v > 0 for v in vals), sum(v < 0 for v in vals)
     out = {"kind": kind, "units": len(vals), "items": used, "items_unknown": unknown, "units_worse": worse,
@@ -104,8 +107,13 @@ def compare(pairs: list, kind: str = "binary", margin: float | None = None, alph
         out.update(verdict=NOT_MEASURED, reason="no item measured in both systems")
         return out
     if kind == "binary" and worse + better == 0:
-        lo, hi = 0.0, round(3 / used, 6)                        # rule of three: no failure difference observed
+        # rule of three on the INDEPENDENT sampling units, not on the items: repeating an unchanged unit k times adds
+        # no evidence (20 unchanged sentences x 10 repetitions bound the change at 3 / 20, not 3 / 200). A unit whose
+        # items changed in opposite directions has a zero mean too: it is counted and reported, and the bound still
+        # rests on the units (corrected 2026-12-13; before, 3 / items: see docs/paired.md "version 2").
+        lo, hi = 0.0, round(3 / len(vals), 6)
         out["bound"] = "rule of three (no unit changed)"
+        out["items_changed_inside_unchanged_units"] = sum(1 for _, c, b in pairs if c is not None and b is not None and float(c) != float(b))
     else:
         if interval == "t":
             lo, hi = t_interval(vals)
@@ -121,10 +129,18 @@ def compare(pairs: list, kind: str = "binary", margin: float | None = None, alph
         # interval is on the per-item scale for binary and numeric values alike; an earlier version divided binary
         # bounds again by the items per unit, which shrank them k-fold for units of k items (fixed 2026-11-27)
     out["interval95"] = [lo, hi]
+    # over the ATTEMPTED population: every pair without both values assigned adversely (candidate worse by the bound).
+    # Balanced missingness (as many candidate-only as baseline-only unknowns) hides nothing from this number.
+    if pairs and unknown_bound is not None:
+        out["attempted_population_upper"] = round(hi * used / len(pairs) + unknown / len(pairs) * unknown_bound, 6)
+    out["paired_version"] = 2
     enough = len(vals) >= min_units and used >= min_items
     if margin is not None:
         if lo > margin:
             v, why = FAIL, f"the whole interval is above the margin {margin}"
+        elif hi <= margin and enough and missing == "attempted" and unknown_bound is not None and out["attempted_population_upper"] > margin:
+            v, why = INCONCLUSIVE, f"{unknown} of {len(pairs)} pairs lack a value in one system or both: assigned adversely, " \
+                                   f"the change could reach {out['attempted_population_upper']}, beyond the margin {margin}"
         elif hi <= margin and enough and unknown_bound is not None and hi + excess * unknown_bound > margin:
             v, why = INCONCLUSIVE, f"the candidate abstains on {excess:.1%} more items than the baseline, " \
                                    f"which could hide a worsening beyond the margin {margin}"

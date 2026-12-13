@@ -162,7 +162,7 @@ def power(row: dict, t: dict) -> dict | None:
         if str(c.get("bound", "")).startswith("rule of three"):
             need = -(-3 // m) if m > 0 else None
             return dict(base, status="low_power", units_needed=int(need) if need else None,
-                        note="no unit changed: rule of three, 3 / margin items")
+                        note="no unit changed: rule of three, 3 / margin UNITS")
         half = hi - est
         need = int(-(-n * (half / (m - est)) ** 2 // 1)) if m > est and n else None
         return dict(base, status="low_power", units_needed=need,

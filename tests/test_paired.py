@@ -70,3 +70,32 @@ def test_binary_interval_is_on_the_item_scale_for_multi_item_units():
     assert a["interval95"] == b["interval95"]                     # the unit is what is independent, not the item
     lo, hi = b["interval95"]
     assert lo < b["mean_change"] == round(8 / 24, 6) < hi        # the interval contains the rate change it estimates
+
+
+def test_repeating_unchanged_units_does_not_manufacture_a_margin_pass():
+    """Independent review of 2026-12-13: 20 unchanged sentences repeated 10 times passed a 0.02 margin (3 / 200)."""
+    once = [(f"s{i}", 0, 0) for i in range(20)]
+    r1 = paired.compare(once, margin=0.02)
+    r10 = paired.compare(once * 10, margin=0.02)
+    assert r1["interval95"][1] == 0.15 and r10["interval95"][1] == 0.15          # the same 20 units, the same bound
+    assert r1["verdict"] == "INCONCLUSIVE" and r10["verdict"] == "INCONCLUSIVE"
+    assert paired.compare([(f"s{i}", 0, 0) for i in range(200)], margin=0.02)["verdict"] == "PASS"   # 200 independent units do pass
+
+
+def test_opposite_changes_inside_a_unit_are_reported_and_bounded_by_units():
+    pairs = [(f"s{i}", c, b) for i in range(20) for c, b in ((1, 0), (0, 1))] + [(f"s{i}", 0, 0) for i in range(20) for _ in range(8)]
+    r = paired.compare(pairs, margin=0.02)
+    assert r["units_worse"] == 0 and r["units_better"] == 0 and r["items_changed_inside_unchanged_units"] == 40
+    assert r["interval95"][1] == 0.15 and r["verdict"] == "INCONCLUSIVE"
+
+
+def test_balanced_missingness_is_bounded_over_the_attempted_population():
+    """200 unchanged pairs, ten candidate-only and ten baseline-only unknowns: the excess is zero, yet assigning the
+    unknowns adversely allows a worsening of about 0.1 over the 220 attempted pairs."""
+    pairs = [(f"s{i}", 0, 0) for i in range(200)] + [(f"u{i}", None, 0) for i in range(10)] + [(f"v{i}", 0, None) for i in range(10)]
+    old = paired.compare(pairs, margin=0.02)
+    assert old["unknown_excess"] == 0 and old["verdict"] == "PASS"               # the default guard is unchanged (and blind to this)
+    assert old["attempted_population_upper"] > 0.02                              # ... but the number is always reported
+    new = paired.compare(pairs, margin=0.02, missing="attempted")
+    assert new["verdict"] == "INCONCLUSIVE" and "assigned adversely" in new["reason"]
+    assert paired.compare([(f"s{i}", 0, 0) for i in range(200)], margin=0.02, missing="attempted")["verdict"] == "PASS"
