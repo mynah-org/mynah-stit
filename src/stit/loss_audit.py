@@ -38,7 +38,8 @@ def trainable_objective_weights(trainable: list[str], model_prefixes: tuple[str,
         if outside or any(fnmatch.fnmatch(name, p) for p in patterns):
             hits.append(name)
     if not hits:
-        return [Finding("objective.trainable_loss_weight", PASS, f"{len(trainable)} trainable parameters, none belongs to the objective")]
+        return [Finding("objective.trainable_loss_weight", PASS,
+                        f"{len(trainable)} trainable parameters, none belongs to the objective")]
     return [Finding("objective.trainable_loss_weight", FAIL,
                     f"{len(hits)} trainable parameter(s) belong to the objective, not to the model",
                     "freeze them at a documented reference value and keep them out of the optimiser, the clipped "
@@ -83,13 +84,16 @@ def common_linear_drift(series: dict[str, list[tuple[float, float]]], *, min_ser
     spread = (slopes[-1] - slopes[0]) / abs(median)
     same_sign = slopes[0] * slopes[-1] > 0
     if not same_sign or spread > max_spread:
-        return [Finding("loss.common_linear_drift", PASS, f"slopes of {len(fits)} linear series differ (spread {spread:.2f})",
+        return [Finding("loss.common_linear_drift", PASS,
+                        f"slopes of {len(fits)} linear series differ (spread {spread:.2f})",
                         kind="statistical", value=round(spread, 3), threshold=max_spread)]
     return [Finding("loss.common_linear_drift", WARNING,
-                    f"{len(fits)} loss series move linearly with the same slope ({median:.3g} per step, spread {spread:.2f}): "
+                    f"{len(fits)} loss series move linearly with the same slope "
+                    f"({median:.3g} per step, spread {spread:.2f}): "
                     "a shared additive term may be drifting",
                     "check for a trainable weight inside the objective; compare runs on the unweighted terms or on "
-                    "free-running measures, not on these series", kind="statistical", value=median, threshold=max_spread,
+                    "free-running measures, not on these series", kind="statistical", value=median,
+                    threshold=max_spread,
                     examples=[f"{k}: {v:.3g}" for k, v in sorted(fits.items())])]
 
 

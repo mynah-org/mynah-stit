@@ -41,7 +41,8 @@ def test_real_learning_curves_do_not_trigger():
                  "unseen": _curve(0.46, +2e-6, steps)}
     assert L.common_linear_drift(different)[0].level == PASS                # linear, different slopes
     assert L.common_linear_drift({"dev": _curve(0.28, -8e-6, steps)})[0].level == PASS   # nothing to compare
-    short = {k: v[:3] for k, v in {"a": _curve(1, -1e-5, steps), "b": _curve(2, -1e-5, steps), "c": _curve(3, -1e-5, steps)}.items()}
+    curves = {"a": _curve(1, -1e-5, steps), "b": _curve(2, -1e-5, steps), "c": _curve(3, -1e-5, steps)}
+    short = {k: v[:3] for k, v in curves.items()}
     assert L.common_linear_drift(short)[0].level == PASS                    # too few points
 
 
