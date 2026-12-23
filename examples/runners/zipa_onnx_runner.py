@@ -115,7 +115,8 @@ def main() -> int:
     ap.add_argument("--allow-noncommercial", action="store_true")
     a = ap.parse_args()
     if "-ns" in a.name and not a.allow_noncommercial:
-        print("the 'ns' ZIPA checkpoints are CC BY-NC-SA 4.0; pass --allow-noncommercial for research use", file=sys.stderr)
+        print("the 'ns' ZIPA checkpoints are CC BY-NC-SA 4.0; pass --allow-noncommercial for research use",
+              file=sys.stderr)
         return 3
 
     import numpy as np
@@ -167,8 +168,10 @@ def main() -> int:
                 if x.size < 1600:
                     rec.update(status="ABSTAINED", reason=f"audio shorter than 0.1 s ({x.size} samples)")
                 else:
-                    feats = fbank.extract_batch([torch.from_numpy(x).unsqueeze(0)], sampling_rate=16000)[0].unsqueeze(0)
-                    out = session.run(None, {"x": feats.numpy(), "x_lens": np.array([feats.shape[1]], dtype=np.int64)})[0][0]
+                    feats = fbank.extract_batch([torch.from_numpy(x).unsqueeze(0)],
+                                                sampling_rate=16000)[0].unsqueeze(0)
+                    out = session.run(None, {"x": feats.numpy(),
+                                             "x_lens": np.array([feats.shape[1]], dtype=np.int64)})[0][0]
                     pieces, spans, vals = greedy(out, tokens)
                     phones, pspans = join_pieces(pieces, spans)
                     sec = (x.size / 16000) / max(out.shape[0], 1)
@@ -176,7 +179,7 @@ def main() -> int:
                     conf = None
                     if logp:
                         conf, k = [], 0
-                        for ph, (p0, p1) in zip(phones, pspans):
+                        for _ph, (p0, p1) in zip(phones, pspans):
                             vs = []
                             while k < len(spans) and spans[k][0] >= p0 and spans[k][1] <= p1:
                                 vs += vals[k]
@@ -185,7 +188,8 @@ def main() -> int:
                     rec.update(phones=phones, pieces=pieces, confidence=conf, audio_sha256=sha256_file(path),
                                times=[[round(p0 * sec, 3), round((p1 + 1) * sec, 3)] for p0, p1 in pspans])
             except Exception as e:  # one unreadable file must not stop the run; it is an ERROR record, not a skip
-                rec.update(status="ERROR", reason=f"{type(e).__name__}: {e}"[:300], phones=None, times=None, confidence=None)
+                rec.update(status="ERROR", reason=f"{type(e).__name__}: {e}"[:300], phones=None, times=None,
+                           confidence=None)
             f.write(json.dumps(rec, ensure_ascii=False, sort_keys=True) + "\n")
             f.flush()
             n += 1
