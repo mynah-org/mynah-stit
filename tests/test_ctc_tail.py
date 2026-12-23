@@ -302,3 +302,44 @@ def test_mapping_lists_collapsed_and_dropped_phones():
     inv = {"<pad>": 0, "k": 1, "a": 2, "t": 3}
     m = ct.map_phones(["kʼ", "a", "tː", "ᵑ"], inv, {"equiv": {"kʼ": "k", "ᵑ": []}})
     assert m["collapsed"] == [["kʼ", ["k"], "equiv"], ["tː", ["t"], "unlength"]] and m["dropped"] == ["ᵑ"]
+
+
+def test_phone_frames_owner_aware_fail_closed():
+    # identity owner: exact frames per phone, blanks excluded
+    path = [-1, 0, 0, 1, -1, 2, 2, 2]
+    assert ct.phone_frames(path, [0, 1, 2], 3) == [[1, 2], [3], [5, 6, 7]]
+    assert ct.phone_spans(path, [0, 1, 2], 3) == [(1, 3), (3, 4), (5, 8)]
+    # split owner: tokens 0,1 belong to phone 0 -> frames merged exactly
+    assert ct.phone_frames(path, [0, 0, 1], 2) == [[1, 2, 3], [5, 6, 7]]
+    # dropped phone: owner skips index 1 -> empty frames, no crash
+    assert ct.phone_frames(path, [0, 2, 2], 3)[1] == []
+    # fail-closed: None path, extended-state misuse, owner out of range
+    import pytest
+    with pytest.raises(ValueError):
+        ct.phone_frames(None, [0], 1)
+    with pytest.raises(ValueError):
+        ct.phone_frames([1, 3, 5], [0, 1, 2], 3)   # extended-state indices
+    with pytest.raises(ValueError):
+        ct.phone_frames(path, [0, 5], 3)
+
+
+def test_viterbi_states_rejects_blank_and_oov_targets():
+    import pytest
+    lp = _peaky([1, 2])
+    with pytest.raises(ValueError):
+        ct.viterbi_states(lp, [1, BLANK], BLANK)
+    with pytest.raises(ValueError):
+        ct.viterbi_states(lp, [1, 999], BLANK)
+
+
+def test_map_phones_nfc_collision_fails_closed():
+    import pytest, unicodedata
+    precomposed = "ã"                       # single codepoint
+    decomposed = unicodedata.normalize("NFD", "ã")   # a + combining tilde
+    assert precomposed != decomposed
+    inv = {precomposed: 1, decomposed: 2, "a": 3}
+    with pytest.raises(ValueError):
+        ct.map_phones(["a"], inv)
+    # same id for both spellings is NOT a collision
+    m = ct.map_phones(["ã"], {precomposed: 1, decomposed: 1, "a": 3})
+    assert m["ids"] == [1]

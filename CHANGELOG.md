@@ -5,6 +5,15 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added (experimental)
+- `stit.ctc_tail.phone_frames` / `phone_spans`: canonical exact labelled
+  frames per phone from a `viterbi_states` path, owner-aware (split/drop
+  aware) and fail-closed (None path, out-of-range states, bad owner raise
+  ValueError). Added on the UPB pin lineage after the S69-04 consumer
+  extended-state mismatch; `viterbi_states` now rejects blank/OOV targets
+  and `map_phones` refuses NFC inventory collisions instead of silently
+  overwriting.
+
 ### Added
 - `stit.receipt` (schema `stit.dataset-receipt/1`): the reproducibility receipt of a dataset construction — builder
   and toolkit code by hash, source files, complete configuration, seeds, ordering rules, splits and exclusions,

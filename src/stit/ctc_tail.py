@@ -118,6 +118,10 @@ def viterbi_states(logp, targets, blank: int, k: int | None = None):
     verdict."""
     lp = np.asarray(logp, dtype=np.float64)
     tg = [int(x) for x in targets][: (len(targets) if k is None else k)]
+    if blank in tg:
+        raise ValueError("viterbi_states: blank id inside targets (CTC targets must exclude blank)")
+    if tg and (min(tg) < 0 or max(tg) >= lp.shape[1]):
+        raise ValueError("viterbi_states: target id outside logp vocabulary")
     T, L = lp.shape[0], len(tg)
     if T == 0 or T < min_frames(tg):
         return None
@@ -144,6 +148,44 @@ def viterbi_states(logp, targets, blank: int, k: int | None = None):
         s -= int(bp[t, s])
         path.append(s)
     return [(-1 if s % 2 == 0 else s // 2) for s in path[::-1]]
+
+def phone_frames(path, owner, n_phones):
+    """Exact labelled frames per phone from a `viterbi_states` path.
+
+    `path`: label positions (-1 blank, 0..len(owner)-1 token index).
+    `owner[i]`: phone index token i came from (1-to-1 identity when the
+    mapping had no splits/drops). Returns list of n_phones frame lists
+    (empty for dropped/zero-frame phones). Fail-closed: raises
+    ValueError on a None path, out-of-range states (the S69-04
+    extended-state misuse fails here deterministically), or owner
+    entries outside [0, n_phones). This is the canonical primitive;
+    span summaries derive from it without pooling internal blanks.
+    """
+    if path is None:
+        raise ValueError("phone_frames: path is None (infeasible alignment); "
+                         "handle abstention explicitly before calling")
+    owner = [int(o) for o in owner]
+    if any(o < 0 or o >= n_phones for o in owner):
+        raise ValueError("phone_frames: owner index outside [0, n_phones)")
+    frames = [[] for _ in range(n_phones)]
+    for t, s in enumerate(path):
+        if s == -1:
+            continue
+        if s < -1 or s >= len(owner):
+            raise ValueError(
+                f"phone_frames: state {s} at frame {t} outside "
+                f"{{-1}} union [0, {len(owner)}) — extended-state indices "
+                f"(2j+1) are not label positions; see viterbi_states")
+        frames[owner[s]].append(t)
+    return frames
+
+
+def phone_spans(path, owner, n_phones):
+    """(start, end_exclusive) span per phone from its labelled frames
+    (see `phone_frames`); None for phones with no labelled frame. For
+    split phones the span is the bounding box and may include internal
+    blank frames — use `phone_frames` when exact frames matter."""
+    return [(f[0], f[-1] + 1) if f else None for f in phone_frames(path, owner, n_phones)]
 
 
 # ------------------------------------------------------------------ expected phones and the notation mapping layer
@@ -179,7 +221,15 @@ def map_phones(phones: list, inventory: dict, cfg: dict | None = None) -> dict:
     c = {**DEFAULTS, **(cfg or {})}
     # tokens are compared in NFC on both sides: an inventory may spell a nasal vowel as base + combining tilde while
     # the canonical phones use the precomposed letter (the same phone, a different byte string)
-    inventory = {unicodedata.normalize("NFC", k): v for k, v in inventory.items()}
+    _nfc = {}
+    for k, v in inventory.items():
+        nk = unicodedata.normalize("NFC", k)
+        if nk in _nfc and _nfc[nk] != v:
+            raise ValueError(
+                f"map_phones: NFC collision in inventory: {nk!r} maps to both "
+                f"{_nfc[nk]} and {v} (refusing silent overwrite)")
+        _nfc[nk] = v
+    inventory = _nfc
     inv_rev = {v: k for k, v in inventory.items()}
     ids, owner, used, unmapped, collapsed, dropped = [], [], {}, [], [], []
 
