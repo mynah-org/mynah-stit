@@ -333,7 +333,9 @@ def test_viterbi_states_rejects_blank_and_oov_targets():
 
 
 def test_map_phones_nfc_collision_fails_closed():
-    import pytest, unicodedata
+    import unicodedata
+
+    import pytest
     precomposed = "ã"                       # single codepoint
     decomposed = unicodedata.normalize("NFD", "ã")   # a + combining tilde
     assert precomposed != decomposed
