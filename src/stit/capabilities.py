@@ -189,6 +189,10 @@ CAPABILITIES = [
     _c("stit.observation", "module", EXPERIMENTAL, "the observation schema", "-", "-"),
     _c("stit.contrast", "module", RESEARCH, "cue validation on real speech and paired minimal-pair comparison",
        "tokens", "registry / comparison", "validated cells per context"),
+    _c("stit.independence", "module", EXPERIMENTAL, "evaluator independence: CIRCULAR / RELATED / UNKNOWN / "
+       "INDEPENDENT relation between an evaluator and the models a system was trained against (weights sha256, "
+       "declared lineage)", "evaluator and training-signal identities", "relation + findings",
+       docs="docs/research/phonetic-backends.md"),
     _c("stit.phonetics", "module", RESEARCH, "phonetic round-trip core: segmentation, alignment, per-feature "
        "recogniser calibration on real speech (USABLE / UNRELIABLE / NOT_MEASURED: inventory cannot emit)",
        "expected IPA + recognised phones", "cells / comparison", "real-speech recall and J per language x feature"),
@@ -202,6 +206,14 @@ CAPABILITIES = [
        "before a gate uses it", invoke="python -c 'from stit import speech_bounds'", docs="docs/cases.md"),
     _c("stit.speech_bounds/0", "schema", EXPERIMENTAL, "speech-boundary measures (total_s, speech_start_s_est, "
        "speech_end_s_est, effective_speech_s_est, lead_s_est, trail_s_est, speech_found)", "-", "-"),
+    _c("stit.continuation", "module", EXPERIMENTAL, "what a generation does after its content: complete, complete "
+       "plus silence, repeated vowel, repeated speech, extra content, incomplete content (from a phone transcript, "
+       "the expected phones and a speech-end estimate)", "expected phones, recogniser phones (+ times), duration, "
+       "speech end", "stit.continuation/0 class and measures",
+       "validate per recogniser and language on real recordings with constructed tails before a gate uses it",
+       invoke="python -c 'from stit import continuation'", docs="docs/research/phonetic-backends.md"),
+    _c("stit.continuation/0", "schema", EXPERIMENTAL, "continuation class and measures (content_error, "
+       "final_missing, tail_phones, tail_start_s, trailing_silence_s, tail shares, tail_repeat_error)", "-", "-"),
     _c("stit.content", "module", DEVCAL, "text tail error rate, prefix truncation, tail repeat", "ASR rows",
        "observations", "selftest-text cells"),
     _c("stit.gross", "module", DEVCAL, "gross content failure (CER >= .5) rows and per-language decision", "CER rows",
@@ -300,6 +312,20 @@ CAPABILITIES = [
        "and confidences from a wav2vec2 CTC phone model", "generation manifest", "stit.recognition/0",
        "calibrate-recognition per language; phones outside its vocabulary are UNSUPPORTED",
        deps=("torch", "transformers", "scipy"), invoke="python examples/runners/phone_recognizer_runner.py --help"),
+    _c("examples/runners/zipa_onnx_runner.py", "runner", RESEARCH, "phone transcripts from a ZIPA Zipformer CTC "
+       "ONNX model on filterbanks (no self-supervised encoder): a second, independent phone recogniser; CPU",
+       "manifest with audio", "stit.recognition/0", "its own calibration cells per language, never merged with "
+       "another recogniser's; no tie-bar affricates; non-commercial checkpoints refused unless asked for",
+       deps=("onnxruntime", "torch", "lhotse", "scipy"), invoke="python examples/runners/zipa_onnx_runner.py --help"),
+    _c("examples/runners/allophant_runner.py", "runner", RESEARCH, "phone transcripts composed from articulatory "
+       "attribute classifiers for a given inventory (clicks, ejectives, implosives where the inventory has them) plus "
+       "the attribute tiers; CPU", "manifest with audio, language or expected IPA", "stit.recognition/0",
+       "calibrate per language; RELATED to XLS-R systems (stit.independence); an inventory taken from the reference "
+       "is weaker evidence; attribute tiers are unaligned and uncalibrated",
+       deps=("allophant", "torch", "scipy"), invoke="python examples/runners/allophant_runner.py --help"),
+    _c("stit.audiomeasures/0", "schema", EXPERIMENTAL, "batch audio measures: one stable record per distinct "
+       "audio content, reusing stit.acoustic, stit.speech_bounds and stit.prompt_quality on a single decode",
+       "audio files", "STIT audiomeasures JSONL (stit.audiomeasures/0)", module="stit.audiomeasures"),
     _c("examples/runners/hidden_state_probe_runner.py", "runner", EXPERIMENTAL, "a linear probe on a CTC model's "
        "hidden states at forced-aligned phone positions (e.g. Tamil retroflex vs alveolar)", "manifest of real or "
        "generated speech + probe weights", "contrast tokens JSONL (for contrast-validate) or scores",

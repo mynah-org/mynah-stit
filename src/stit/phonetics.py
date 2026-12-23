@@ -29,11 +29,17 @@ DEFAULT_EQUIV = {"g": "ɡ", ":": "ː", "ʦ": "t\u0361s", "ʧ": "t\u0361ʃ", "ʤ"
 # against (None: every phone without the feature).
 IMPLOSIVE, CLICK, RETRO = set("ɓɗʄɠʛ"), set("ǀǃǁǂʘ"), set("ʈɖɳʂʐɻɭɽ")
 VOWEL = set("aeiouyɑɐɒæɛɜəɘɪɨɔøœɵʉʊʌɯɤɞɶ")
+RHOTIC = set("rɾɹɻʀɽ")
 AFFR = ("ts", "dz", "tʃ", "dʒ", "tɕ", "dʑ", "tʂ", "dʐ", "pf", "tɬ", "dɮ")
 
 
 def _base(p: str) -> str:
     return p[0] if p else ""
+
+
+def _is_consonant(p: str) -> bool:
+    b = _base(p)
+    return bool(b) and b.isalpha() and b not in VOWEL
 
 
 FEATURES = {
@@ -48,8 +54,28 @@ FEATURES = {
     "front_rounded": lambda p: _base(p) in set("yøœʏ"),
     "open_mid": lambda p: _base(p) in set("ɛɔ"),
     "affricate": lambda p: p.startswith(AFFR),
+    # quantity split by segment class (``length`` above stays the union: existing cells keep their meaning)
+    "vowel_length": lambda p: _base(p) in VOWEL and "ː" in p,
+    "geminate": lambda p: _is_consonant(p) and "ː" in p,
+    # secondary articulation and phonation, as written on the phone
+    "labialized": lambda p: _is_consonant(p) and "ʷ" in p,
+    "palatalized": lambda p: _is_consonant(p) and "ʲ" in p,
+    "pharyngealized": lambda p: _is_consonant(p) and "ˤ" in p,
+    "velarized": lambda p: _is_consonant(p) and ("ˠ" in p or _base(p) == "ɫ"),
+    "breathy": lambda p: "\u0324" in unicodedata.normalize("NFD", p),
+    "creaky": lambda p: "\u0330" in unicodedata.normalize("NFD", p),
+    "rhotic": lambda p: _base(p) in RHOTIC,
 }
 PLAIN = {
+    "vowel_length": lambda p: _base(p) in VOWEL and "ː" not in p,
+    "geminate": lambda p: _is_consonant(p) and "ː" not in p,
+    "labialized": lambda p: _is_consonant(p) and "ʷ" not in p,
+    "palatalized": lambda p: _is_consonant(p) and "ʲ" not in p,
+    "pharyngealized": lambda p: _is_consonant(p) and "ˤ" not in p,
+    "velarized": lambda p: _is_consonant(p) and "ˠ" not in p and _base(p) != "ɫ",
+    "breathy": lambda p: _base(p) in VOWEL and "\u0324" not in unicodedata.normalize("NFD", p),
+    "creaky": lambda p: _base(p) in VOWEL and "\u0330" not in unicodedata.normalize("NFD", p),
+    "rhotic": lambda p: _base(p) in set("lɫɭʎdjw"),
     "length": lambda p: "ː" not in p,
     "aspiration": lambda p: _base(p) in set("ptkcqbdɡɟʈɖ") and "ʰ" not in p and "ʱ" not in p,
     "ejective": lambda p: _base(p) in set("ptkcqs") and "ʼ" not in p,
@@ -70,17 +96,19 @@ def canon(ipa: str, equiv: dict | None = None, untie: bool = True) -> str:
     return s.replace("͡", "").replace("͜", "") if untie else s
 
 
-def segment(ipa, keep_tone: bool = False, equiv: dict | None = None) -> list:
+def segment(ipa, keep_tone: bool = False, equiv: dict | None = None, prefix: bool = False) -> list:
     """IPA string (or a list of phone tokens) -> canonical phones (pure).
 
     Stress and syllable marks are dropped (no current recogniser emits them; stress is an acoustic measure here, not
     a symbol check). Tone letters are kept as separate items only with ``keep_tone``. Two identical consecutive phones
     become one long phone (``tt`` -> ``tː``), so both geminate notations compare equal; word boundaries are ignored.
+    ``prefix`` (off by default: existing cells were computed without it) keeps a prenasal / click-accompaniment
+    letter with its base (``ᵑǀ`` is one phone, not ``ᵑ`` + ``ǀ``), as the segmentation contract does.
     """
     if isinstance(ipa, (list, tuple)):        # already tokenised (a recogniser's phone tokens): one item = one phone
         words = [[canon(x, equiv) for x in ipa]]
     else:
-        words = [[canon(x) for x in _phones(w)] for w in canon(ipa, equiv, untie=False).split()]
+        words = [[canon(x) for x in _phones(w, prefix=prefix)] for w in canon(ipa, equiv, untie=False).split()]
     out = []
     for word in words:
         for p in word:
@@ -173,7 +201,7 @@ def representable(feature: str, inventory) -> bool:
 
 
 def calibrate(rows: list, features=None, inventory=None, min_marked: int = 30, min_recall: float = 0.7,
-              min_j: float = 0.5, equiv: dict | None = None) -> dict:
+              min_j: float = 0.5, equiv: dict | None = None, prefix: bool = False) -> dict:
     """Per (language, feature): may this recogniser judge this feature? Decided on REAL speech only (pure).
 
     ``rows``: [{"lang", "ref" (expected IPA), "hyp" (recognised IPA)}] from real recordings. A cell is USABLE when the
@@ -185,7 +213,7 @@ def calibrate(rows: list, features=None, inventory=None, min_marked: int = 30, m
     feats = list(features or FEATURES)
     per_lang: dict = {}
     for row in rows:
-        pairs = align(segment(row["ref"], equiv=equiv), segment(row["hyp"], equiv=equiv))
+        pairs = align(segment(row["ref"], equiv=equiv, prefix=prefix), segment(row["hyp"], equiv=equiv, prefix=prefix))
         L = per_lang.setdefault(row["lang"], {"pairs": [], "items": 0})
         L["pairs"] += pairs
         L["items"] += 1
@@ -217,7 +245,7 @@ def calibrate(rows: list, features=None, inventory=None, min_marked: int = 30, m
 
 
 def compare(base_rows: list, cand_rows: list, calibration: dict, features=None, equiv: dict | None = None,
-            min_marked: int = 20) -> dict:
+            min_marked: int = 20, prefix: bool = False) -> dict:
     """Checkpoint-to-checkpoint round trip on the SAME items (key, lang, ref, hyp) for two systems (pure).
 
     Only calibrated USABLE cells are scored; every other requested cell is NOT_MEASURED with its reason. Per USABLE
@@ -240,9 +268,9 @@ def compare(base_rows: list, cand_rows: list, calibration: dict, features=None, 
                 continue
             only_a = only_b = both = neither = 0
             for b, c in items:
-                ref = segment(b["ref"], equiv=equiv)
-                ka = _kept_positions(ref, segment(b["hyp"], equiv=equiv), f)
-                kb = _kept_positions(ref, segment(c["hyp"], equiv=equiv), f)
+                ref = segment(b["ref"], equiv=equiv, prefix=prefix)
+                ka = _kept_positions(ref, segment(b["hyp"], equiv=equiv, prefix=prefix), f)
+                kb = _kept_positions(ref, segment(c["hyp"], equiv=equiv, prefix=prefix), f)
                 for pos in ka:
                     x, y = ka[pos], kb.get(pos, False)
                     both += x and y
@@ -265,9 +293,9 @@ def compare(base_rows: list, cand_rows: list, calibration: dict, features=None, 
                                         "listen to the tokens lost only by the candidate before promotion",
                                         kind="statistical", group=lang))
         for b, c in items:
-            ref = segment(b["ref"], equiv=equiv)
-            pa_all += align(ref, segment(b["hyp"], equiv=equiv))
-            pb_all += align(ref, segment(c["hyp"], equiv=equiv))
+            ref = segment(b["ref"], equiv=equiv, prefix=prefix)
+            pa_all += align(ref, segment(b["hyp"], equiv=equiv, prefix=prefix))
+            pb_all += align(ref, segment(c["hyp"], equiv=equiv, prefix=prefix))
         floor = calibration["cells"].get(f"{lang}|PER", {}).get("per")
         out[f"{lang}|PER"] = {"status": INFO, "base": error_rates(pa_all)["per"], "cand": error_rates(pb_all)["per"],
                               "real_speech_floor": floor}

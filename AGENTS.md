@@ -154,3 +154,21 @@ Exit codes: 0 PASS / WARNING, 1 FAIL / NOT_MEASURED, 2 HOLD, 3 usage or input er
 - Independent reviews are run from UPB with its documented procedure (`docs/agent-workflow.md` there): a
   scientific reviewer with an inline prompt, and a read-only implementation reviewer on an exported copy of the
   files (`tools/review/opencode_review.sh`), each stored with its prompt and a reconciliation.
+## Continuous research contract (2026-12-05)
+
+For every evaluator or gate used in research:
+- inspect `stit capabilities` and existing calibration first; reuse or extend
+  STIT instead of creating a parallel scorer;
+- record the language, contrast, acoustic condition, calibration revision,
+  real-speech references, held-out split, positive intervention, negative
+  control, thresholds and evaluator hash;
+- report missing coverage as `UNSUPPORTED` or `INCONCLUSIVE`; an uncalibrated
+  metric may be exploratory evidence but cannot independently justify PASS;
+- retain failed, missing and malformed observations in the attempted universe,
+  and preserve the original verdict when a later correction is appended.
+Research provenance must also retain the hypothesis and alternatives, source
+and dependency identities, parent checkpoint, tokenizer and feature-schema
+hashes, manifest/G2P/licensing provenance, training configuration and seed,
+raw observations, generated artifacts, uncertainty and the next action. STIT
+changes are versioned and tested; frozen historical reports are never changed
+silently. These rules do not make STIT a runtime dependency of speech engines.

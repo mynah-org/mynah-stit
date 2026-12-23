@@ -293,6 +293,9 @@ The numbers match the source project's reference tools exactly on real manifests
 
 - [docs/related-projects.md](docs/related-projects.md): how STIT relates to UPB (phonetic model research) and
   mynah-s2s (speech-to-speech runtime): who owns what, and the versioned interfaces between them.
+- [docs/guide.md](docs/guide.md): architecture map, Python API + CLI reference per area, verified synthetic-audio
+  quickstart, install/tests/troubleshooting, pin-vs-HEAD compatibility, and the minimal adoption + listening-pack
+  contract for other projects.
 - [docs/capabilities.md](docs/capabilities.md): the capability matrix and the decisions each output may support.
 - [docs/methodology.md](docs/methodology.md): the four layers (dataset integrity, effective supervision, capability
   regression, checkpoint recovery), the real case behind each, the order of use and runnable commands.

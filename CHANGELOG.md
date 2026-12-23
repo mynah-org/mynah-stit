@@ -19,14 +19,12 @@ All notable changes to this project are documented here. The format follows
   and toolkit code by hash, source files, complete configuration, seeds, ordering rules, splits and exclusions,
   objective, exact invocation, output hashes, licence records. `check` re-hashes the files a receipt names;
   `same_build` compares two builds (the deterministic-rebuild test of a builder).
-
 ### Fixed (paired population bounds, 2026-12-13)
 - `stit.paired` reports `paired_version: 3` and bounds an unchanged binary comparison by independent units rather
   than repeated items. It also reports a worst-case upper interval over every attempted unit; binary values use
   `[0, 1]`, while numeric values require an explicit `value_range`. Existing verdicts keep the historical default
   `missing="excess"`; callers opt into the stricter attempted-population verdict with `missing="attempted"`.
 - Previous reports remain tied to their recorded STIT revision and are not silently recalculated.
-
 ### Fixed (third review, 2026-12-13: selector version 5)
 - `stit.select`: version 4 compared gains after rounding to nine DECIMALS, so a gain under 5e-10 became zero and a
   zero-gain row with a smaller id could be selected before a row with a small positive gain; rows whose small
@@ -34,7 +32,6 @@ All notable changes to this project are documented here. The format follows
   Selections made with versions up to 4 keep their recorded version.
 - `stit.identity`: no change of behaviour; the test of the finite threshold did not exercise the loop it was
   written for (restoring the infinite candidate passed). A known-answer case now fails on that mutation.
-
 ### Fixed (follow-up review of the fixes, 2026-12-13: selector version 4, identity version 3)
 - `stit.select`: the termination guard of version 3 counted every pop and refused valid selections on pools whose
   rows share their phones; near-ties among three rows could still go to a larger id; a copy of the retention
@@ -47,14 +44,12 @@ All notable changes to this project are documented here. The format follows
 - Tests added for mutations that the first fix's tests let live (controls named but not tested, misses dropped
   from the threshold fit, repeats merely deduplicated). One invariant is stated as NOT proven by a test: the cap
   on the post-target step is not observable through the lazy loop.
-
 ### Fixed (selector version 3)
 - `stit.select` version 2 could loop for ever: a row requeued for the smaller-id tie-break kept its own gain, and
   when that was smaller than the next row's by rounding noise it returned to the top of the heap each time. A
   regression of the version-2 tie-break fix, found by a consumer's end-to-end test (not by this repository's unit
   tests). The tie is now requeued at the other row's gain; a selection that pops far more often than it has rows
   raises instead of looping. Selections that version 2 completed are unaffected.
-
 ### Fixed (independent code review of 2026-12-13; evaluator and selector versions raised to 2)
 - `stit.select`: repeated units inside a row were each scored as a first example (a row repeating one phone beat a
   more varied one); exclusion texts were compared without the rows' normalisation and unknown exclusion keys were
@@ -67,7 +62,6 @@ All notable changes to this project are documented here. The format follows
   (inverted when no positive had evidence); a token with nothing decoded could still be positive; `joint` reported
   COMPLETE without any target token or with a cell calibrated for another segment. One decision function now
   serves the fit, the rates, the controls and `judge`.
-
 ### Added (experimental)
 - `stit.select`: selection profiles (`breadth`, `depth`, `balanced`, `rare_floor`, `retention`) with a target
   utility, per-unit targets, speaker diversity inside each target and protected units; `curves` for CPU comparisons
@@ -82,6 +76,12 @@ All notable changes to this project are documented here. The format follows
   controls from other consonant classes) and the joint reading "base identity AND modifier marking" with twin false
   alarms. A token without evidence is never positive; an unvalidated rule makes the reading INCONCLUSIVE. Cases
   `case:deleted-token-passes-identity`, `case:pair-rule-blind-to-third-sound`, `case:pair-probe-is-not-identity`.
+- `stit.independence`: relation between an evaluator and the models a system was trained against (CIRCULAR on equal
+  weights, RELATED on shared lineage, UNKNOWN when lineage is not declared, INDEPENDENT otherwise); a circular
+  evaluator is NOT_MEASURED for that system. `stit.phonetics`: feature predicates `vowel_length`, `geminate`,
+  `labialized`, `palatalized`, `pharyngealized`, `velarized`, `breathy`, `creaky`, `rhotic` (same two-sided
+  real-speech rule; `length` unchanged). docs/research/phonetic-backends.md: candidate backends with code / weights /
+  data licences, rules, coverage matrix v0.
 - `stit.speech_bounds` (schema `stit.speech_bounds/0`): level-independent speech-boundary estimates (speech start / end,
   effective speech duration, leading / trailing silence) with a peak- and noise-relative threshold and no absolute
   level floor. Cases `case:quiet-output-counted-as-silence`, `case:trailing-silence-is-not-length`.
