@@ -49,7 +49,8 @@ from collections import Counter
 
 from . import phonetics
 
-NAME, VERSION, SCHEMA = "select", "5", "stit.selection/0"  # 5: ties at relative precision (third review, 2026-12-13); 4: exact ties, progress guard
+# 5: ties at relative precision (third review, 2026-12-13); 4: exact ties, progress guard
+NAME, VERSION, SCHEMA = "select", "5", "stit.selection/0"
 
 
 PROFILE_KEYS = {

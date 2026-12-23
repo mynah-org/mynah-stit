@@ -149,7 +149,8 @@ def validate(rec: dict) -> None:
         if not isinstance(rec[k], list) or not rec[k]:
             raise ValueError(f"receipt needs at least one entry in {k}")
         for f in rec[k]:
-            if not isinstance(f, dict) or not isinstance(f.get("path"), str) or not f["path"] or not _is_sha(f.get("sha256")):
+            if (not isinstance(f, dict) or not isinstance(f.get("path"), str)
+                    or not f["path"] or not _is_sha(f.get("sha256"))):
                 raise ValueError(f"{k}: every file needs a path and a sha256")
             if "bytes" in f and (not isinstance(f["bytes"], int) or isinstance(f["bytes"], bool) or f["bytes"] < 0):
                 raise ValueError(f"{k}: bytes must be a non-negative integer")
@@ -166,7 +167,8 @@ def validate(rec: dict) -> None:
     for k in ("splits", "exclusions", "objective"):
         if not isinstance(rec[k], dict) or not rec[k]:
             raise ValueError(f"{k}: a non-empty object is required")
-    if not isinstance(rec["ordering"], list) or not rec["ordering"] or not all(isinstance(x, str) and x for x in rec["ordering"]):
+    if (not isinstance(rec["ordering"], list) or not rec["ordering"]
+            or not all(isinstance(x, str) and x for x in rec["ordering"])):
         raise ValueError("ordering: state how iteration orders and ties are fixed")
     argv = rec["invocation"].get("argv") if isinstance(rec["invocation"], dict) else None
     if not isinstance(argv, list) or not argv or not all(isinstance(x, str) for x in argv):
@@ -174,7 +176,8 @@ def validate(rec: dict) -> None:
     if not isinstance(rec["licences"], list):
         raise ValueError("licences must be a list (empty only with the reason in notes)")
     for lic in rec["licences"]:
-        if not isinstance(lic, dict) or not str(lic.get("source") or "").strip() or not str(lic.get("licence") or "").strip():
+        if (not isinstance(lic, dict) or not str(lic.get("source") or "").strip()
+                or not str(lic.get("licence") or "").strip()):
             raise ValueError("licences: every record needs a source and a licence")
     if not rec["licences"] and not str(rec.get("notes") or "").strip():
         raise ValueError("no licence record: say why in notes")

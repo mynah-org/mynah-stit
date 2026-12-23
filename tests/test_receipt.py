@@ -38,7 +38,9 @@ def build(tmp, seed=1, body=b"row\n"):
 def test_a_receipt_names_code_inputs_settings_and_outputs_by_hash(tmp_path):
     rec, d = build(tmp_path)
     assert rec["schema"] == "stit.dataset-receipt/1"
-    assert rec["outputs"] == [{"path": "P1.jsonl", "sha256": hashlib.sha256(b"row\nrow\n").hexdigest(), "bytes": 8, "rows": 2}]
+    assert rec["outputs"] == [{"path": "P1.jsonl",
+                               "sha256": hashlib.sha256(b"row\nrow\n").hexdigest(),
+                               "bytes": 8, "rows": 2}]
     assert rec["toolkit"]["selector"] == {"name": "select", "version": S.VERSION, "schema": S.SCHEMA}
     assert len(rec["toolkit"]["implementation"]) == 64 and rec["toolkit"]["implementation"] == R.implementation()
     assert rec["invocation"]["argv"] == ["builder.py", "source.jsonl", "--seed", "1"]
