@@ -194,6 +194,10 @@ CAPABILITIES = [
        "expected IPA + recognised phones", "cells / comparison", "real-speech recall and J per language x feature"),
     _c("stit.ctc_tail", "module", DEVCAL, "CTC prefix-end posterior and edit scores (acoustic tail verifier)",
        "recogniser log-posteriors", "observations", "frozen confirmation on read speech"),
+    _c("stit.ctc_completeness", "module", EXPERIMENTAL, "multi-leg CTC completeness (terminal margin, internal "
+       "deletion LLR, penalized free-tail/insertion extra-speech LLRs); experimental, synthetic-screened only",
+       "recogniser log-posteriors", "stit.ctc_completeness/0 measures",
+       "real-audio DEV/CAL/LOCK calibration per docs/research/ctc-completeness.md"),
     _c("stit.speech_bounds", "module", EXPERIMENTAL, "level-independent speech-boundary estimates per clip: speech "
        "start / end, effective speech duration, leading / trailing silence (noise- and peak-relative threshold, no "
        "absolute level floor); measure_hybrid anchors them on a recogniser's content span", "mono audio (+ content "
@@ -202,6 +206,8 @@ CAPABILITIES = [
        "before a gate uses it", invoke="python -c 'from stit import speech_bounds'", docs="docs/cases.md"),
     _c("stit.speech_bounds/0", "schema", EXPERIMENTAL, "speech-boundary measures (total_s, speech_start_s_est, "
        "speech_end_s_est, effective_speech_s_est, lead_s_est, trail_s_est, speech_found)", "-", "-"),
+    _c("stit.ctc_completeness/0", "schema", EXPERIMENTAL, "completeness measures (completeness_verdict, "
+       "tail_margin, internal_del_llr, extra_tail_llr, extra_insert_llr)", "-", "-"),
     _c("stit.content", "module", DEVCAL, "text tail error rate, prefix truncation, tail repeat", "ASR rows",
        "observations", "selftest-text cells"),
     _c("stit.gross", "module", DEVCAL, "gross content failure (CER >= .5) rows and per-language decision", "CER rows",
